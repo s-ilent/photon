@@ -27,8 +27,11 @@ Rules:
 - The canvas stays uncluttered; overlays carry transient state only (loading,
   error), one at a time.
 - Panels are toggled, not rebuilt; toggling preserves their state.
-- Layout state (panel sizes, open windows) persists across restarts so the app
-  looks like the last session. **Not yet wired** — `Todo.md`.
+- Layout state persists across restarts so the app looks like the last
+  session: the sidebar width and open/closed state, and whether Preferences,
+  Image Information and Convert are open. Stored in `config.ron`; the sidebar
+  width is clamped to `200..=half the window` when applied, and a resize is
+  committed on drag end (no per-frame config writes).
 
 ## 2. Menus
 

@@ -96,6 +96,17 @@ pub struct AppSettings {
     pub sidebar_side: Side,
     /// Which side of the sidebar its text entries align against.
     pub sidebar_align: Side,
+    /// Persisted layout (UI-DESIGN §1): sidebar width in points, clamped into
+    /// the usable range when applied; `200.0` matches the panel default.
+    pub sidebar_width: f32,
+    /// Whether the file-list sidebar is shown.
+    pub sidebar_open: bool,
+    /// Open state of the Preferences window.
+    pub preferences_open: bool,
+    /// Open state of the Image Information window.
+    pub info_open: bool,
+    /// Open state of the Batch Convert window.
+    pub convert_open: bool,
     /// Per-command shortcut overrides as `(cli_name, shortcut text)` deltas
     /// from the defaults; `None` text = explicitly unbound (Roadmap §10).
     pub shortcut_overrides: Vec<(String, Option<String>)>,
@@ -120,6 +131,11 @@ impl Default for AppSettings {
             sort_mode: SortMode::default(),
             sidebar_side: Side::Left,
             sidebar_align: Side::Left,
+            sidebar_width: 200.0,
+            sidebar_open: false,
+            preferences_open: false,
+            info_open: false,
+            convert_open: false,
             shortcut_overrides: Vec::new(),
             mouse_presets: crate::app::MousePresets::default(),
         }

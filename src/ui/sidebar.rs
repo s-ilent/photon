@@ -2,6 +2,27 @@ use crate::app;
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
+/// Panel id shared by the panel and its resize interaction.
+pub(crate) const PANEL_ID: &str = "sidebar";
+
+/// Minimum sidebar width in points; matches the panel's `min_size`.
+pub(crate) const MIN_WIDTH: f32 = 200.0;
+
+/// Clamp a persisted or captured sidebar width into the usable range. The
+/// upper bound is half the window so a stale value cannot squeeze the canvas
+/// away; a NaN width falls back to the minimum.
+pub(crate) fn clamp_width(width: f32, window_width: f32) -> f32 {
+    if width.is_nan() {
+        return MIN_WIDTH;
+    }
+    let max = if window_width.is_finite() {
+        (window_width * 0.5).max(MIN_WIDTH)
+    } else {
+        MIN_WIDTH
+    };
+    width.clamp(MIN_WIDTH, max)
+}
+
 impl app::PhotonApp {
     pub(crate) fn ui_sidebar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
@@ -207,5 +228,21 @@ mod tests {
         let mut width_of = measurer();
         let elided = middle_elide("abcdef", 15.0, "", &mut width_of);
         assert_eq!(elided, "\u{2026}");
+    }
+
+    #[test]
+    fn width_clamp_keeps_the_sidebar_usable() {
+        // Below the minimum.
+        assert_eq!(clamp_width(120.0, 1024.0), MIN_WIDTH);
+        // A normal width passes through.
+        assert_eq!(clamp_width(300.0, 1024.0), 300.0);
+        // Above half the window.
+        assert_eq!(clamp_width(900.0, 1024.0), 512.0);
+        // A window narrower than twice the minimum still allows the minimum.
+        assert_eq!(clamp_width(300.0, 300.0), MIN_WIDTH);
+        // Non-finite values fall back to something usable.
+        assert_eq!(clamp_width(f32::NAN, 1024.0), MIN_WIDTH);
+        assert_eq!(clamp_width(f32::INFINITY, 1024.0), 512.0);
+        assert_eq!(clamp_width(300.0, f32::NAN), MIN_WIDTH);
     }
 }

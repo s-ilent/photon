@@ -58,13 +58,29 @@ impl PhotonApp {
             return;
         };
         self.settings = parse_config(&text);
+        self.apply_persisted_layout();
         self.saved_settings = Some(self.settings.clone());
+    }
+
+    /// Copy persisted layout state into the live UI fields. The live fields
+    /// stay the source of truth; [`Self::save_config_if_changed`] copies them
+    /// back before comparing.
+    fn apply_persisted_layout(&mut self) {
+        self.sidebar_open = self.settings.sidebar_open;
+        self.settings_open = self.settings.preferences_open;
+        self.info_open = self.settings.info_open;
+        self.batch.open = self.settings.convert_open;
     }
 
     /// Write the config file when settings differ from the last write.
     /// Called every frame; the comparison is trivially cheap. Writes go
     /// through a temp file so a crash can't truncate the config.
     pub(crate) fn save_config_if_changed(&mut self) {
+        self.settings.sidebar_open = self.sidebar_open;
+        self.settings.preferences_open = self.settings_open;
+        self.settings.info_open = self.info_open;
+        self.settings.convert_open = self.batch.open;
+
         if self.saved_settings.as_ref() == Some(&self.settings) {
             return;
         }
@@ -116,6 +132,11 @@ mod tests {
             sort_mode: SortMode::FileSizeSmallest,
             sidebar_side: crate::app::Side::Right,
             sidebar_align: crate::app::Side::Right,
+            sidebar_width: 384.0,
+            sidebar_open: true,
+            preferences_open: true,
+            info_open: true,
+            convert_open: true,
             shortcut_overrides: vec![
                 ("next".into(), Some("Ctrl+N".into())),
                 ("fullscreen".into(), None),
@@ -131,6 +152,35 @@ mod tests {
 
         let parsed = parse_config(&serialize_settings(&settings));
         assert_eq!(parsed, settings);
+    }
+
+    #[test]
+    fn layout_state_roundtrips() {
+        let settings = AppSettings {
+            sidebar_width: 384.0,
+            sidebar_open: true,
+            preferences_open: true,
+            info_open: true,
+            convert_open: true,
+            ..AppSettings::default()
+        };
+        let parsed = parse_config(&serialize_settings(&settings));
+        assert_eq!(parsed, settings);
+        assert_eq!(parsed.sidebar_width, 384.0);
+        assert!(parsed.sidebar_open);
+        assert!(parsed.preferences_open);
+        assert!(parsed.info_open);
+        assert!(parsed.convert_open);
+    }
+
+    #[test]
+    fn old_config_without_layout_state_gets_defaults() {
+        let parsed = parse_config("(\n    dark_mode: false,\n)");
+        assert_eq!(parsed.sidebar_width, 200.0);
+        assert!(!parsed.sidebar_open);
+        assert!(!parsed.preferences_open);
+        assert!(!parsed.info_open);
+        assert!(!parsed.convert_open);
     }
 
     #[test]

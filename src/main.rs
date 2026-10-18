@@ -85,13 +85,29 @@ impl eframe::App for app::PhotonApp {
 
         if self.sidebar_open {
             let panel = match self.settings.sidebar_side {
-                app::Side::Right => egui::Panel::right("sidebar"),
-                app::Side::Left => egui::Panel::left("sidebar"),
+                app::Side::Right => egui::Panel::right(ui::sidebar::PANEL_ID),
+                app::Side::Left => egui::Panel::left(ui::sidebar::PANEL_ID),
             };
-            panel
+            // The saved width seeds the panel on the first frame; egui keeps
+            // the live size in panel memory afterwards.
+            let width =
+                ui::sidebar::clamp_width(self.settings.sidebar_width, ctx.content_rect().width());
+            let shown = panel
                 .resizable(true)
-                .min_size(200.0)
+                .min_size(ui::sidebar::MIN_WIDTH)
+                .default_size(width)
                 .show_inside(ui, |ui| self.ui_sidebar(ui));
+            // Commit on drag end only, so a resize does not rewrite config.ron
+            // every frame.
+            let resize_done = ctx
+                .read_response(egui::Id::new(ui::sidebar::PANEL_ID).with("__resize"))
+                .is_some_and(|response| response.drag_stopped());
+            if resize_done {
+                self.settings.sidebar_width = ui::sidebar::clamp_width(
+                    shown.response.rect.width(),
+                    ctx.content_rect().width(),
+                );
+            }
         }
 
         // 3. Central Workspace

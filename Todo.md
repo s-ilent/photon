@@ -110,10 +110,13 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
       answer Ctrl+C/V — egui-winit rewrites those keys into command events —
       so rebinding manages the extra raw-key binding. **Mouse-mode mapping**
       (the other half) landed 2026-10-18.
-- [ ] **Layout persistence** (`UI-DESIGN.md` §1) — panel sizes, open windows
-      and splitter positions survive restart via egui memory persistence
-      (`persistence` + eframe storage); settings currently carry only app
-      options, not layout.
+- [x] **Layout persistence** (`UI-DESIGN.md` §1) — DONE 2026-10-18: the
+      sidebar width (committed on drag end, clamped to `200..=half the window`
+      when applied) and open/closed state, plus the Preferences, Image
+      Information and Convert windows' open flags, persist in `config.ron` as
+      `AppSettings` fields (`#[serde(default)]` keeps old files loadable). No
+      egui-memory persistence; the panel width is seeded through
+      `default_size`. Root window geometry stays out of scope (Roadmap §10).
 - [x] **Exif auto-rotate on load** (`Roadmap.md` §3) — DONE 2026-10-11: applied
       at decode in `image_loader.rs` via the `image` crate's
       `into_decoder`/`orientation`/`apply_orientation` (no new dep); dimensions
