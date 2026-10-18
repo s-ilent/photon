@@ -269,7 +269,7 @@ const PALETTE_KEY: &str = "photon_palette";
 /// The active palette. Falls back to Dracula dark before the first
 /// [`PhotonApp::apply_theme`] (and in tests that never apply a theme).
 pub(crate) fn palette(ctx: &egui::Context) -> Palette {
-    ctx.data(|data| data.get_temp::<Palette>(egui::Id::new(PALETTE_KEY)))
+    ctx.data(|data| data.get_temp::<Palette>(egui::Id::unique(PALETTE_KEY)))
         .unwrap_or_else(Palette::dracula_dark)
 }
 
@@ -346,7 +346,7 @@ impl crate::app::PhotonApp {
         visuals.widgets.open.corner_radius = radius;
 
         ctx.set_visuals(visuals);
-        ctx.data_mut(|data| data.insert_temp(egui::Id::new(PALETTE_KEY), *palette));
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique(PALETTE_KEY), *palette));
         apply_style(ctx, font_size);
     }
 
@@ -409,6 +409,11 @@ impl crate::app::PhotonApp {
 fn apply_style(ctx: &egui::Context, font_size: f32) {
     let mut style = (*ctx.global_style()).clone();
     style.interaction.selectable_labels = false;
+    // egui 0.37 widened its default button padding and interact height
+    // (0.34: (4, 1) and 18). Photon's chrome and the Batch Convert window's
+    // height budget are laid out against the 0.34 metrics, so pin them.
+    style.spacing.button_padding = egui::vec2(4.0, 1.0);
+    style.spacing.interact_size.y = 18.0;
     for text_style in [
         egui::TextStyle::Body,
         egui::TextStyle::Monospace,
@@ -622,7 +627,14 @@ mod tests {
         for (name, palette) in variants() {
             crate::app::PhotonApp::apply_theme(&ctx, &palette, 14.0);
             let style = ctx.global_style();
-            assert_eq!(style.spacing, egui::Spacing::default(), "{name}: spacing");
+            // Everything is egui's default except the two metrics pinned to
+            // the pre-0.37 values (see `apply_style`).
+            let expected = egui::Spacing {
+                button_padding: egui::vec2(4.0, 1.0),
+                interact_size: egui::vec2(40.0, 18.0),
+                ..egui::Spacing::default()
+            };
+            assert_eq!(style.spacing, expected, "{name}: spacing");
             assert_eq!(
                 style.visuals.widgets.inactive.corner_radius,
                 egui::CornerRadius::same(WIDGET_RADIUS),

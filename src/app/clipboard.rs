@@ -47,6 +47,20 @@ fn displayed_layer(layers: &[Vec<u8>], layer: usize) -> Option<&Vec<u8>> {
     layers.get(layer).or_else(|| layers.last())
 }
 
+/// Convert an egui [`egui::ColorImage`] to straight (un-premultiplied) RGBA8,
+/// the layout the loader worker, the savers and arboard expect. `Color32`
+/// stores premultiplied bytes, so an alpha-255 source round-trips exactly and
+/// a translucent one is re-derived (losing RGB under alpha 0, where the
+/// premultiplied representation holds no colour).
+pub(crate) fn color_image_to_rgba(image: &egui::ColorImage) -> (Vec<u8>, u32, u32) {
+    let [width, height] = image.size;
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for pixel in &image.pixels {
+        rgba.extend_from_slice(&pixel.to_srgba_unmultiplied());
+    }
+    (rgba, width as u32, height as u32)
+}
+
 /// Resolve the "current" RGBA bytes + dimensions for the displayed image —
 /// specifically the displayed layer (cubemap face / array entry). Uses
 /// `pasted_rgba` for pasted images, `active_rgba` for the loaded image the
@@ -152,6 +166,26 @@ impl PhotonApp {
         });
     }
 
+    /// Send decoded pixel bytes to the loader worker as a paste; shared by the
+    /// clipboard read and the `Event::PasteImage` path.
+    fn begin_paste(&mut self, rgba: Vec<u8>, width: u32, height: u32, ctx: &egui::Context) {
+        if self.request_sender.is_some() {
+            self.is_pasted = true;
+            self.is_loading = true;
+            self.target_path = None; // Important so check_load_complete knows it's the paste
+            self.error_overlay = None;
+            self.clear_edit_history();
+            if let Some(sender) = &self.request_sender {
+                let _ = sender.send(WorkerMessage::Paste {
+                    rgba,
+                    width,
+                    height,
+                });
+            }
+            ctx.request_repaint();
+        }
+    }
+
     pub(crate) fn paste_from_clipboard(&mut self, ctx: &eframe::egui::Context) {
         let mut clipboard = match Clipboard::new() {
             Ok(c) => c,
@@ -165,28 +199,22 @@ impl PhotonApp {
             Ok(img) => {
                 let width = img.width as u32;
                 let height = img.height as u32;
-                let rgba = img.bytes.to_vec();
-
-                if self.request_sender.is_some() {
-                    self.is_pasted = true;
-                    self.is_loading = true;
-                    self.target_path = None; // Important so check_load_complete knows it's the paste
-                    self.error_overlay = None;
-                    self.clear_edit_history();
-                    if let Some(sender) = &self.request_sender {
-                        let _ = sender.send(WorkerMessage::Paste {
-                            rgba,
-                            width,
-                            height,
-                        });
-                    }
-                    ctx.request_repaint();
-                }
+                self.begin_paste(img.bytes.to_vec(), width, height, ctx);
             }
             Err(e) => {
                 log::info!("No image in clipboard or failed to get image: {}", e);
             }
         }
+    }
+
+    /// Paste an image egui-winit read from the clipboard (`Event::PasteImage`).
+    pub(crate) fn paste_color_image(
+        &mut self,
+        image: &egui::ColorImage,
+        ctx: &eframe::egui::Context,
+    ) {
+        let (rgba, width, height) = color_image_to_rgba(image);
+        self.begin_paste(rgba, width, height, ctx);
     }
 }
 
@@ -208,6 +236,25 @@ mod tests {
 
         app.current_layer = 2;
         assert_eq!(current_rgba(&app).unwrap().0, vec![3, 3, 3, 3]);
+    }
+
+    #[test]
+    fn color_image_converts_to_straight_rgba() {
+        // Opaque red and a half-alpha green; Color32 is premultiplied, the
+        // worker and savers take straight RGBA.
+        let image =
+            egui::ColorImage::from_rgba_unmultiplied([2, 1], &[255, 0, 0, 255, 0, 255, 0, 128]);
+        let (rgba, width, height) = color_image_to_rgba(&image);
+        assert_eq!((width, height), (2, 1));
+        assert_eq!(&rgba[0..4], &[255, 0, 0, 255]);
+        let green = &rgba[4..8];
+        assert_eq!(green[3], 128);
+        for (got, want) in green.iter().zip([0u8, 255, 0]) {
+            assert!(
+                (*got as i32 - want as i32).abs() <= 1,
+                "un-premultiplied green {green:?} should recover {want}"
+            );
+        }
     }
 
     #[test]

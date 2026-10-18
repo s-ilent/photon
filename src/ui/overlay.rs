@@ -5,7 +5,7 @@ use egui_phosphor::regular as icons;
 impl PhotonApp {
     pub(crate) fn ui_status_overlay(&self, ctx: &egui::Context, state: StatusOverlay) {
         let palette = theme::palette(ctx);
-        egui::Area::new(egui::Id::new("status_overlay"))
+        egui::Area::new(egui::Id::unique("status_overlay"))
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             // Background order: above the canvas, below tool windows — the
             // overlay must never sit on top of an open window.

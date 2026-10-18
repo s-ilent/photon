@@ -53,6 +53,25 @@ pub(crate) fn take_commands(
     commands
 }
 
+/// Take the clipboard image egui-winit attached to this frame's Ctrl+V, if
+/// any (it emits `Event::PasteImage` when the clipboard holds no usable text).
+/// The event is consumed either way so no widget sees it. Conversion to RGBA8
+/// is the caller's job — see `app::clipboard::color_image_to_rgba`.
+pub(crate) fn take_pasted_image(ctx: &egui::Context) -> Option<std::sync::Arc<egui::ColorImage>> {
+    ctx.input_mut(|i| {
+        let mut pasted = None;
+        i.events.retain_mut(|event| {
+            if let egui::Event::PasteImage(image) = event {
+                pasted = Some(image.clone());
+                false
+            } else {
+                true
+            }
+        });
+        pasted
+    })
+}
+
 /// Append `command` unless a binding for it already fired this frame, so a
 /// command bound to two keys (e.g. Space and →) still yields one entry.
 fn push_once(commands: &mut Vec<Command>, command: Command) {
@@ -98,6 +117,28 @@ mod tests {
         let commands = with_events(vec![egui::Event::Paste("pixels".into())]);
         assert!(commands.contains(&Command::Paste));
         assert!(!commands.contains(&Command::Copy));
+    }
+
+    /// A clipboard image reaches the app through `take_pasted_image`, not as
+    /// a text paste.
+    #[test]
+    fn paste_image_event_is_taken_and_not_a_text_paste() {
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            events: vec![egui::Event::PasteImage(std::sync::Arc::new(
+                egui::ColorImage::filled([1, 1], egui::Color32::RED),
+            ))],
+            ..Default::default()
+        };
+        ctx.begin_pass(raw);
+        let image = take_pasted_image(&ctx).expect("the event carries the image");
+        assert_eq!(image.size, [1, 1]);
+        assert!(take_pasted_image(&ctx).is_none(), "the event is consumed");
+        assert!(
+            take_commands(&ctx, commands::default_bindings()).is_empty(),
+            "an image paste must not dispatch the text Paste command"
+        );
+        let _ = ctx.end_pass();
     }
 
     /// Fallback for backends that deliver the raw key instead of rewriting it.

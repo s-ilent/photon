@@ -24,11 +24,17 @@ fn harness_with<'a>(
     palette: Palette,
     body: impl FnMut(&mut egui::Ui) + 'a,
 ) -> egui_kittest::Harness<'a> {
-    let mut harness = egui_kittest::Harness::new_ui(body);
-    harness.set_size(egui::vec2(size[0], size[1]));
-    // The real windows carry the app fonts (phosphor icons) and theme; without
-    // them the icon glyphs render as tofu and colours cannot be judged.
-    crate::app::PhotonApp::load_custom_font(&harness.ctx);
+    // Fonts must be installed before the harness's first pass: it runs the
+    // body once while building, and 0.37 panics on a glyph no font can draw.
+    // The theme is applied after construction because the builder sets its own
+    // theme after `context_setup`, which would overwrite the palette's style.
+    // The render checks themselves are about painting, so the accessible-name
+    // audit (a kittest 0.37 default) stays off.
+    let harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(size[0], size[1]))
+        .with_context_setup(crate::app::PhotonApp::load_custom_font)
+        .with_accessibility_check(false)
+        .build_ui(body);
     crate::app::PhotonApp::apply_theme(
         &harness.ctx,
         &palette,
@@ -150,7 +156,7 @@ fn render_info_bar() {
     app.current_color_space = Some(crate::image_loader::ColorSpace::Srgb);
     app.mode = crate::app::MouseMode::Select;
     render("info_bar.png", [900.0, 40.0], |ui| {
-        egui::Panel::bottom("info").show_inside(ui, |ui| app.ui_info_bar(ui));
+        egui::Panel::bottom("info").show(ui, |ui| app.ui_info_bar(ui));
     });
 }
 
@@ -184,14 +190,14 @@ fn main_window_app() -> PhotonApp {
 
 fn main_window_body(app: &mut PhotonApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    egui::Panel::top("menubar").show_inside(ui, |ui| app.ui_menu_bar(ui, &ctx));
-    egui::Panel::top("toolbar").show_inside(ui, |ui| app.ui_toolbar(ui, &ctx));
-    egui::Panel::bottom("info").show_inside(ui, |ui| app.ui_info_bar(ui));
+    egui::Panel::top("menubar").show(ui, |ui| app.ui_menu_bar(ui, &ctx));
+    egui::Panel::top("toolbar").show(ui, |ui| app.ui_toolbar(ui, &ctx));
+    egui::Panel::bottom("info").show(ui, |ui| app.ui_info_bar(ui));
     egui::Panel::left("sidebar")
         .resizable(true)
         .min_size(200.0)
-        .show_inside(ui, |ui| app.ui_sidebar(ui));
-    egui::CentralPanel::default().show_inside(ui, |_| {});
+        .show(ui, |ui| app.ui_sidebar(ui));
+    egui::CentralPanel::default().show(ui, |_| {});
 }
 
 #[test]
@@ -255,7 +261,7 @@ fn render_overlays() {
         let app = PhotonApp::new();
         let state = state.clone();
         render(name, [960.0, 560.0], move |ui| {
-            egui::CentralPanel::default().show_inside(ui, |_| {});
+            egui::CentralPanel::default().show(ui, |_| {});
             app.ui_status_overlay(ui.ctx(), state.clone());
         });
     }

@@ -269,7 +269,7 @@ mod tests {
         let mut app = app::PhotonApp::new();
         egui_kittest::Harness::new_ui(move |ui| {
             let ctx = ui.ctx().clone();
-            egui::Panel::top("menubar").show_inside(ui, |ui| app.ui_menu_bar(ui, &ctx));
+            egui::Panel::top("menubar").show(ui, |ui| app.ui_menu_bar(ui, &ctx));
         })
     }
 

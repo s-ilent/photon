@@ -52,7 +52,7 @@ impl app::PhotonApp {
                         self.binding_capture = None;
                         return;
                     }
-                    egui::CentralPanel::default().show_inside(ui, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
                         self.preferences_body(ui);
                     });
                 } else {
@@ -555,7 +555,7 @@ fn form_field(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
 /// native viewport wraps the body.
 #[cfg(test)]
 pub(crate) fn render_check_preferences_body(app: &mut app::PhotonApp, ui: &mut egui::Ui) {
-    egui::CentralPanel::default().show_inside(ui, |ui| {
+    egui::CentralPanel::default().show(ui, |ui| {
         app.preferences_body(ui);
     });
 }

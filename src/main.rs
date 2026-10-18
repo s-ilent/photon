@@ -13,7 +13,7 @@ use std::sync::Arc;
 impl eframe::App for app::PhotonApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // Owned Context (an Arc internally): panel closures below get `&mut ui`
-        // via show_inside, so a borrow of `ui` must not be held across them.
+        // via Panel::show, so a borrow of `ui` must not be held across them.
         let ctx = ui.ctx().clone();
         // 0. Initial Setup (First Frame)
         static STARTUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -48,7 +48,14 @@ impl eframe::App for app::PhotonApp {
         // key, and while a text field owns the keyboard: typing in the recipe
         // field must not navigate, and its Ctrl+C/V go to the TextEdit (which
         // consumes the rewritten Copy/Paste events itself).
+        // A clipboard image pasted with Ctrl+V arrives as its own event
+        // (egui-winit emits it when the clipboard has no text). Consume it
+        // before dispatch so it cannot be mistaken for a text paste.
+        let pasted_image = input::take_pasted_image(&ctx);
         if self.binding_capture.is_none() && !ctx.egui_wants_keyboard_input() {
+            if let Some(image) = pasted_image {
+                self.paste_color_image(&image, &ctx);
+            }
             for command in input::take_commands(&ctx, &self.bindings) {
                 self.run_command(command, &ctx);
             }
@@ -57,8 +64,8 @@ impl eframe::App for app::PhotonApp {
         // Drag-and-drop: open a dropped folder, or a dropped file together
         // with its parent folder (same as the Open dialog).
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-        if let Some(path) = dropped.iter().find_map(|f| f.path.clone()) {
-            self.open_path(path);
+        if let Some(file) = dropped.first() {
+            self.open_path(file.path().to_path_buf());
         }
 
         // 0. Image Information Window
@@ -78,13 +85,13 @@ impl eframe::App for app::PhotonApp {
         self.save_config_if_changed();
 
         // 1. Top Menu Bar (registry-driven)
-        egui::Panel::top("menubar").show_inside(ui, |ui| self.ui_menu_bar(ui, &ctx));
+        egui::Panel::top("menubar").show(ui, |ui| self.ui_menu_bar(ui, &ctx));
 
         // 1. Top Toolbar (App State & Settings)
-        egui::Panel::top("toolbar").show_inside(ui, |ui| self.ui_toolbar(ui, &ctx));
+        egui::Panel::top("toolbar").show(ui, |ui| self.ui_toolbar(ui, &ctx));
 
         // 2. Bottom Info Bar (Image Data)
-        egui::Panel::bottom("info").show_inside(ui, |ui| self.ui_info_bar(ui));
+        egui::Panel::bottom("info").show(ui, |ui| self.ui_info_bar(ui));
 
         if self.sidebar_open {
             let panel = match self.settings.sidebar_side {
@@ -99,11 +106,11 @@ impl eframe::App for app::PhotonApp {
                 .resizable(true)
                 .min_size(ui::sidebar::MIN_WIDTH)
                 .default_size(width)
-                .show_inside(ui, |ui| self.ui_sidebar(ui));
+                .show(ui, |ui| self.ui_sidebar(ui));
             // Commit on drag end only, so a resize does not rewrite config.ron
             // every frame.
             let resize_done = ctx
-                .read_response(egui::Id::new(ui::sidebar::PANEL_ID).with("__resize"))
+                .read_response(egui::Id::unique(ui::sidebar::PANEL_ID).with("__resize"))
                 .is_some_and(|response| response.drag_stopped());
             if resize_done {
                 self.settings.sidebar_width = ui::sidebar::clamp_width(
@@ -114,7 +121,7 @@ impl eframe::App for app::PhotonApp {
         }
 
         // 3. Central Workspace
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             if self.is_loading_dir {
                 self.ui_status_overlay(
                     &ctx,
@@ -168,7 +175,11 @@ fn main() -> eframe::Result<()> {
                 .with_resizable(true)
                 .with_decorations(true),
             wgpu_options: WgpuConfiguration {
-                present_mode: wgpu::PresentMode::Mailbox,
+                surface: egui_wgpu::SurfaceConfig {
+                    present_mode: wgpu::PresentMode::Mailbox,
+                    // 0.34 left the queued-frame count to wgpu's default.
+                    desired_maximum_frame_latency: None,
+                },
                 // Raise the texture-size ceiling where the adapter supports
                 // it (most desktop GPUs do 16384; the worker's oversized
                 // guard reads the live limit, so it adapts automatically).

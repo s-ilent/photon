@@ -351,7 +351,7 @@ pub(crate) fn show(ctx: &egui::Context, batch: &mut BatchState, images: &[PathBu
                     batch.conflict = None;
                     return;
                 }
-                egui::CentralPanel::default().show_inside(ui, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     batch_window_body(ui, batch, images);
                 });
             } else {
@@ -377,7 +377,7 @@ pub(crate) fn show(ctx: &egui::Context, batch: &mut BatchState, images: &[PathBu
 /// table's share, the stack scrolls instead.
 fn batch_window_body(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBuf]) {
     poll_rename_probes(ui.ctx(), batch);
-    let lower_id = egui::Id::new("batch_lower_height");
+    let lower_id = egui::Id::unique("batch_lower_height");
     let full = ui.available_rect_before_wrap();
     let lower_last = ui
         .ctx()
@@ -979,7 +979,7 @@ fn conflict_dialog(ctx: &egui::Context, batch: &mut BatchState) {
     let path = pending.target.display().to_string();
     let mut choice = None;
     let palette = theme::palette(ctx);
-    egui::Modal::new(egui::Id::new("batch_overwrite_prompt")).show(ctx, |ui| {
+    egui::Modal::new(egui::Id::unique("batch_overwrite_prompt")).show(ctx, |ui| {
         ui.label(
             egui::RichText::new(format!("Overwrite \u{201c}{file_name}\u{201d}?"))
                 .strong()
@@ -1226,7 +1226,7 @@ pub(crate) fn render_check_body(
     batch: &mut BatchState,
     images: &[std::path::PathBuf],
 ) {
-    egui::CentralPanel::default().show_inside(ui, |ui| {
+    egui::CentralPanel::default().show(ui, |ui| {
         batch_window_body(ui, batch, images);
     });
 }

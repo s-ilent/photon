@@ -137,7 +137,7 @@ pub(crate) fn menu_shortcut_item(
     let Some(shortcut) = shortcut.filter(|text| !text.is_empty()) else {
         return ui.add_enabled(enabled, egui::Button::new(label));
     };
-    let id = ui.id().with(("menu_keycaps", label, shortcut));
+    let id = egui::IdSalt::new(("menu_keycaps", label, shortcut));
     let layout = ui
         .add_enabled_ui(enabled, |ui| {
             egui::Button::new(label)
