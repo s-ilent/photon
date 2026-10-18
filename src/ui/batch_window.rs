@@ -11,7 +11,7 @@ use crate::app::batch::{
 use crate::app::image_op::{self, FilterKind, ImageOp, ResampleFilter};
 use crate::app::theme;
 use crate::app::{BatchMessage, BatchState, PendingConflict, PhotonApp};
-use crate::ui::{form_label, FORM_SPACING};
+use crate::ui::{form_field, form_label, FORM_SPACING};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icons;
@@ -102,6 +102,16 @@ fn filter_label(filter: ResampleFilter) -> &'static str {
         ResampleFilter::Gaussian => "Gaussian",
         ResampleFilter::Lanczos3 => "Lanczos3",
     }
+}
+
+/// Index of the Resize choice in [`OperationChoice::ALL`]; the render check
+/// opens the dialog already on it to show the parameter rows.
+#[cfg(test)]
+pub(crate) fn resize_choice_index() -> usize {
+    OperationChoice::ALL
+        .iter()
+        .position(|choice| *choice == OperationChoice::Resize)
+        .expect("Resize is a choice")
 }
 
 fn operation_label(op: &ImageOp) -> String {
@@ -349,6 +359,7 @@ pub(crate) fn show(ctx: &egui::Context, batch: &mut BatchState, images: &[PathBu
                     // Dropping the prompt answers No, so a run blocked on it
                     // finishes instead of waiting for a window nobody sees.
                     batch.conflict = None;
+                    batch.add_step_open = false;
                     return;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
@@ -414,8 +425,6 @@ fn batch_window_body(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
                 .show(ui, |ui| {
                     output_section(ui, batch);
                     ui.separator();
-                    rename_section(ui, batch);
-                    ui.separator();
                     operations_section(ui, batch);
                     ui.separator();
                     recipe_section(ui, batch);
@@ -425,6 +434,7 @@ fn batch_window_body(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
     );
     ui.ctx()
         .data_mut(|d| d.insert_temp(lower_id, stack.response.rect.height()));
+    add_step_dialog(ui.ctx(), batch);
     conflict_dialog(ui.ctx(), batch);
 }
 
@@ -454,12 +464,154 @@ fn header_label(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).color(theme::palette(ui.ctx()).subdued));
 }
 
-/// The file list table, with the add/clear actions above it and the count.
-/// The actions come first so the table can simply fill the height that is
-/// left — no estimates.
+/// The file list table, with its add/clear actions below it and the count on
+/// the same row. The action row's height is reserved before the table is
+/// built, so the table fills exactly the space that is left.
 fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBuf]) {
     let width = ui.available_width();
     let mut remove: Option<usize> = None;
+
+    // The preview column appears only for a mask that parses; a malformed mask
+    // is reported in the Rename section instead of as a column of errors.
+    let parsed = (!batch.rename_mask.trim().is_empty())
+        .then(|| batch::parse_mask(&batch.rename_mask).ok())
+        .flatten();
+    let show_preview = parsed.is_some();
+    let show_rename_status = !batch.rename_status.is_empty();
+
+    // Fill the remaining height and scroll internally, so a large window gets
+    // a tall table instead of dead space below the content. The action row
+    // below the table is one button-high line plus the item spacing. The table
+    // is boxed into that budget: its header and the scroll area's internals
+    // would otherwise make it overflow into the stack below.
+    let actions_height =
+        ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
+    let table_height =
+        (ui.available_height() - actions_height - ui.spacing().item_spacing.y).max(40.0);
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, table_height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            hide_column_dividers(ui);
+            // Percentage columns: the initial width follows the window share,
+            // the user can drag it, and Path (remainder) absorbs the rest. The
+            // salt names the column composition, so a preview/status column
+            // appearing or vanishing cannot reuse widths stored for the other
+            // composition.
+            let mut table = TableBuilder::new(ui)
+                .id_salt((
+                    "batch_file_list",
+                    show_preview,
+                    show_rename_status,
+                ))
+                .striped(true)
+                .resizable(true)
+                .column(
+                    Column::initial(width * if show_preview { 0.22 } else { 0.28 })
+                        .resizable(true)
+                        .clip(true),
+                );
+            if show_preview {
+                table = table.column(
+                    Column::initial(width * 0.36)
+                        .resizable(true)
+                        .clip(true),
+                );
+            }
+            // The path takes what is left and is the absorber, so the fixed
+            // status columns never leave the window. It must be non-resizable:
+            // a resizable remainder keeps its stored width instead of absorbing.
+            table = table.column(Column::remainder().resizable(false).clip(true));
+            table = table.column(Column::exact(26.0).resizable(false).clip(true));
+            if show_rename_status {
+                table = table.column(Column::exact(26.0).resizable(false).clip(true));
+            }
+            table
+                .column(Column::exact(26.0).resizable(false).clip(true))
+                .max_scroll_height(table_height)
+                // TableBuilder defaults the body to a 200 pt minimum, which in a
+                // short window would overflow the budget the table was given.
+                .min_scrolled_height(0.0)
+                .auto_shrink([false, false])
+                .header(20.0, |mut header| {
+                    header.col(|ui| {
+                        header_label(ui, "Filename");
+                    });
+                    if show_preview {
+                        header.col(|ui| {
+                            header_label(ui, "New name");
+                        });
+                    }
+                    header.col(|ui| {
+                        header_label(ui, "Path");
+                    });
+                    header.col(|_ui| {});
+                    if show_rename_status {
+                        header.col(|_ui| {});
+                    }
+                    header.col(|_ui| {});
+                })
+                .body(|body| {
+                    body.rows(22.0, batch.files.len(), |mut row| {
+                        let index = row.index();
+                        let path = &batch.files[index];
+                        row.col(|ui| {
+                            let name = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| path.display().to_string());
+                            ui.label(name);
+                        });
+                        if let Some(parsed) = &parsed {
+                            row.col(|ui| {
+                                preview_cell(ui, parsed, batch, index, path);
+                            });
+                        }
+                        row.col(|ui| {
+                            let parent = path
+                                .parent()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_default();
+                            ui.label(parent).on_hover_text(path.display().to_string());
+                        });
+                        row.col(|ui| {
+                            let status = batch.statuses.get(index).unwrap_or(&None);
+                            let (icon, color) = status_icon(&theme::palette(ui.ctx()), status);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(egui::RichText::new(icon).color(color))
+                                        .on_hover_text(status_label(status));
+                                },
+                            );
+                        });
+                        if show_rename_status {
+                            row.col(|ui| {
+                                rename_status_cell(
+                                    ui,
+                                    batch.rename_status.get(index).and_then(|s| s.as_ref()),
+                                );
+                            });
+                        }
+                        row.col(|ui| {
+                            if ui.small_button(icons::X).clicked() {
+                                remove = Some(index);
+                            }
+                        });
+                    });
+                });
+        },
+    );
+    if let Some(index) = remove {
+        let path = batch.files.remove(index);
+        batch.rename_probes.remove(&path);
+        if index < batch.statuses.len() {
+            batch.statuses.remove(index);
+        }
+        if index < batch.rename_status.len() {
+            batch.rename_status.remove(index);
+        }
+    }
 
     ui.horizontal(|ui| {
         if ui.button("Add files\u{2026}").clicked() {
@@ -483,119 +635,6 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
             ui.label(format!("{} file(s)", batch.files.len()));
         });
     });
-
-    // The preview column appears only for a mask that parses; a malformed mask
-    // is reported in the Rename section instead of as a column of errors.
-    let parsed = (!batch.rename_mask.trim().is_empty())
-        .then(|| batch::parse_mask(&batch.rename_mask).ok())
-        .flatten();
-    let show_preview = parsed.is_some();
-    let show_rename_status = !batch.rename_status.is_empty();
-
-    // Fill the remaining height and scroll internally, so a large window gets
-    // a tall table instead of dead space below the content.
-    let table_height = ui.available_height().max(40.0);
-    ui.scope(|ui| {
-        hide_column_dividers(ui);
-        // Exact (non-resizable) widths: a resizable column keeps its first-frame
-        // width, and the preview column's content would then push the fixed
-        // status columns past the window edge at small sizes. Exact shares
-        // re-fit every frame, so the table stays inside the window.
-        let mut table = TableBuilder::new(ui)
-            .id_salt("batch_file_list")
-            .striped(true)
-            .resizable(false)
-            .column(Column::exact(
-                width * if show_preview { 0.22 } else { 0.28 },
-            ));
-        if show_preview {
-            table = table.column(Column::exact(width * 0.36));
-        }
-        // The path takes what is left ("remainder" re-fits every frame).
-        table = table.column(Column::remainder().resizable(false).clip(true));
-        table = table.column(Column::exact(26.0).resizable(false).clip(true));
-        if show_rename_status {
-            table = table.column(Column::exact(26.0).resizable(false).clip(true));
-        }
-        table
-            .column(Column::exact(26.0).resizable(false).clip(true))
-            .max_scroll_height(table_height)
-            .auto_shrink([false, false])
-            .header(20.0, |mut header| {
-                header.col(|ui| {
-                    header_label(ui, "Filename");
-                });
-                if show_preview {
-                    header.col(|ui| {
-                        header_label(ui, "New name");
-                    });
-                }
-                header.col(|ui| {
-                    header_label(ui, "Path");
-                });
-                header.col(|_ui| {});
-                if show_rename_status {
-                    header.col(|_ui| {});
-                }
-                header.col(|_ui| {});
-            })
-            .body(|body| {
-                body.rows(22.0, batch.files.len(), |mut row| {
-                    let index = row.index();
-                    let path = &batch.files[index];
-                    row.col(|ui| {
-                        let name = path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_else(|| path.display().to_string());
-                        ui.label(name);
-                    });
-                    if let Some(parsed) = &parsed {
-                        row.col(|ui| {
-                            preview_cell(ui, parsed, batch, index, path);
-                        });
-                    }
-                    row.col(|ui| {
-                        let parent = path
-                            .parent()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_default();
-                        ui.label(parent).on_hover_text(path.display().to_string());
-                    });
-                    row.col(|ui| {
-                        let status = batch.statuses.get(index).unwrap_or(&None);
-                        let (icon, color) = status_icon(&theme::palette(ui.ctx()), status);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(egui::RichText::new(icon).color(color))
-                                .on_hover_text(status_label(status));
-                        });
-                    });
-                    if show_rename_status {
-                        row.col(|ui| {
-                            rename_status_cell(
-                                ui,
-                                batch.rename_status.get(index).and_then(|s| s.as_ref()),
-                            );
-                        });
-                    }
-                    row.col(|ui| {
-                        if ui.small_button(icons::X).clicked() {
-                            remove = Some(index);
-                        }
-                    });
-                });
-            });
-    });
-    if let Some(index) = remove {
-        let path = batch.files.remove(index);
-        batch.rename_probes.remove(&path);
-        if index < batch.statuses.len() {
-            batch.statuses.remove(index);
-        }
-        if index < batch.rename_status.len() {
-            batch.rename_status.remove(index);
-        }
-    }
 }
 
 /// One row's computed new name. The probe runs on its own thread (see
@@ -656,7 +695,7 @@ fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
         .spacing([FORM_SPACING, 6.0])
         .show(ui, |ui| {
             form_label(ui, LABEL_WIDTH, "Format:");
-            ui.horizontal(|ui| {
+            form_field(ui, |ui| {
                 egui::ComboBox::from_id_salt("batch_format")
                     .selected_text(batch.format.extension().to_uppercase())
                     .show_ui(ui, |ui| {
@@ -686,26 +725,28 @@ fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
             ui.end_row();
 
             form_label(ui, LABEL_WIDTH, "If target exists:");
-            egui::ComboBox::from_id_salt("batch_overwrite")
-                .selected_text(match batch.overwrite {
-                    OverwritePolicy::Overwrite => "Overwrite",
-                    OverwritePolicy::Skip => "Skip",
-                    OverwritePolicy::Ask => "Ask",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut batch.overwrite,
-                        OverwritePolicy::Overwrite,
-                        "Overwrite",
-                    );
-                    ui.selectable_value(&mut batch.overwrite, OverwritePolicy::Skip, "Skip");
-                    // Each conflict prompts; the run is serial while asking.
-                    ui.selectable_value(&mut batch.overwrite, OverwritePolicy::Ask, "Ask");
-                });
+            form_field(ui, |ui| {
+                egui::ComboBox::from_id_salt("batch_overwrite")
+                    .selected_text(match batch.overwrite {
+                        OverwritePolicy::Overwrite => "Overwrite",
+                        OverwritePolicy::Skip => "Skip",
+                        OverwritePolicy::Ask => "Ask",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut batch.overwrite,
+                            OverwritePolicy::Overwrite,
+                            "Overwrite",
+                        );
+                        ui.selectable_value(&mut batch.overwrite, OverwritePolicy::Skip, "Skip");
+                        // Each conflict prompts; the run is serial while asking.
+                        ui.selectable_value(&mut batch.overwrite, OverwritePolicy::Ask, "Ask");
+                    });
+            });
             ui.end_row();
 
             form_label(ui, LABEL_WIDTH, "Output folder:");
-            ui.horizontal(|ui| {
+            form_field(ui, |ui| {
                 if ui.button("Pick folder\u{2026}").clicked() {
                     if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                         batch.output_dir = Some(dir);
@@ -818,9 +859,10 @@ fn probe_failure(batch: &BatchState) -> Option<String> {
         })
 }
 
+/// The rename form only; the Operations section supplies the sub-heading.
+/// Rename edits file names, not pixels, so it is not a chain step.
 fn rename_section(ui: &mut egui::Ui, batch: &mut BatchState) {
     let palette = theme::palette(ui.ctx());
-    ui.label("Rename");
     let parsed = if batch.rename_mask.trim().is_empty() {
         None
     } else {
@@ -1069,16 +1111,38 @@ fn operations_section(ui: &mut egui::Ui, batch: &mut BatchState) {
         sync_recipe_text(batch);
     }
 
-    // Fixed rows: the parameters stay visible but disabled unless the chosen
-    // step uses them, so the layout never jumps (UI-DESIGN §5).
+    if ui.button("Add step\u{2026}").clicked() {
+        batch.add_step_open = true;
+    }
+
+    // Rename names files, not pixels, so it is not a chain step; it shares the
+    // Operations section under a subdued sub-heading.
+    ui.separator();
+    ui.label(egui::RichText::new("Rename").color(theme::palette(ui.ctx()).subdued));
+    rename_section(ui, batch);
+}
+
+/// The "Add step…" form: pick an operation, fill in only that operation's
+/// parameters, then Add. The last-picked operation and its parameters persist
+/// between openings. Esc, Cancel and a backdrop click close without adding.
+fn add_step_dialog(ctx: &egui::Context, batch: &mut BatchState) {
+    if !batch.add_step_open {
+        return;
+    }
+    let palette = theme::palette(ctx);
     let choice = OperationChoice::ALL[batch.pending_op.min(OperationChoice::ALL.len() - 1)];
     let resizing = choice == OperationChoice::Resize;
-    egui::Grid::new("batch_add_step")
-        .num_columns(2)
-        .spacing([FORM_SPACING, 6.0])
-        .show(ui, |ui| {
-            form_label(ui, LABEL_WIDTH, "Add step:");
-            ui.horizontal(|ui| {
+    let mut add = false;
+    let mut close = false;
+
+    let response = egui::Modal::new(egui::Id::unique("batch_add_step")).show(ctx, |ui| {
+        ui.label(egui::RichText::new("Add step").strong().color(palette.fg));
+        ui.add_space(ui.spacing().item_spacing.y);
+        egui::Grid::new("batch_add_step_form")
+            .num_columns(2)
+            .spacing([FORM_SPACING, 6.0])
+            .show(ui, |ui| {
+                form_label(ui, LABEL_WIDTH, "Operation:");
                 egui::ComboBox::from_id_salt("batch_op")
                     .selected_text(choice.label())
                     .show_ui(ui, |ui| {
@@ -1086,64 +1150,76 @@ fn operations_section(ui: &mut egui::Ui, batch: &mut BatchState) {
                             ui.selectable_value(&mut batch.pending_op, index, option.label());
                         }
                     });
-                if ui
-                    .add_enabled(
-                        choice
-                            .to_operation(
-                                batch.resize_width,
-                                batch.resize_height,
-                                batch.resize_filter,
-                            )
-                            .is_some(),
-                        egui::Button::new("Add step"),
-                    )
-                    .clicked()
-                {
-                    if let Some(op) = choice.to_operation(
-                        batch.resize_width,
-                        batch.resize_height,
-                        batch.resize_filter,
-                    ) {
-                        batch.operations.push(op);
-                        sync_recipe_text(batch);
-                    }
+                ui.end_row();
+
+                if resizing {
+                    form_label(ui, LABEL_WIDTH, "Size:");
+                    form_field(ui, |ui| {
+                        ui.add(egui::DragValue::new(&mut batch.resize_width).range(0..=100_000));
+                        ui.label("\u{d7}");
+                        ui.add(egui::DragValue::new(&mut batch.resize_height).range(0..=100_000));
+                    });
+                    ui.end_row();
+
+                    form_label(ui, LABEL_WIDTH, "Filter:");
+                    form_field(ui, |ui| {
+                        egui::ComboBox::from_id_salt("batch_filter")
+                            .selected_text(filter_label(batch.resize_filter))
+                            .show_ui(ui, |ui| {
+                                for filter in [
+                                    ResampleFilter::Nearest,
+                                    ResampleFilter::Triangle,
+                                    ResampleFilter::CatmullRom,
+                                    ResampleFilter::Gaussian,
+                                    ResampleFilter::Lanczos3,
+                                ] {
+                                    ui.selectable_value(
+                                        &mut batch.resize_filter,
+                                        filter,
+                                        filter_label(filter),
+                                    );
+                                }
+                            });
+                    });
+                    ui.end_row();
                 }
             });
-            ui.end_row();
-
-            form_label(ui, LABEL_WIDTH, "Parameters:");
-            ui.horizontal(|ui| {
-                ui.add_enabled(
-                    resizing,
-                    egui::DragValue::new(&mut batch.resize_width).range(0..=100_000),
-                );
-                ui.label("\u{d7}");
-                ui.add_enabled(
-                    resizing,
-                    egui::DragValue::new(&mut batch.resize_height).range(0..=100_000),
-                );
-                ui.add_enabled_ui(resizing, |ui| {
-                    egui::ComboBox::from_id_salt("batch_filter")
-                        .selected_text(filter_label(batch.resize_filter))
-                        .show_ui(ui, |ui| {
-                            for filter in [
-                                ResampleFilter::Nearest,
-                                ResampleFilter::Triangle,
-                                ResampleFilter::CatmullRom,
-                                ResampleFilter::Gaussian,
-                                ResampleFilter::Lanczos3,
-                            ] {
-                                ui.selectable_value(
-                                    &mut batch.resize_filter,
-                                    filter,
-                                    filter_label(filter),
-                                );
-                            }
-                        });
-                });
-            });
-            ui.end_row();
+        if resizing {
+            ui.label(
+                egui::RichText::new("0 keeps the source size on that axis.")
+                    .small()
+                    .color(palette.subdued),
+            );
+        }
+        ui.add_space(ui.spacing().item_spacing.y);
+        ui.horizontal(|ui| {
+            let operation =
+                choice.to_operation(batch.resize_width, batch.resize_height, batch.resize_filter);
+            if ui
+                .add_enabled(operation.is_some(), egui::Button::new("Add"))
+                .clicked()
+            {
+                add = true;
+            }
+            if ui.button("Cancel").clicked() {
+                close = true;
+            }
         });
+    });
+
+    if add {
+        // Re-read the picker: a selection made this frame is already stored.
+        let choice = OperationChoice::ALL[batch.pending_op.min(OperationChoice::ALL.len() - 1)];
+        if let Some(op) =
+            choice.to_operation(batch.resize_width, batch.resize_height, batch.resize_filter)
+        {
+            batch.operations.push(op);
+            sync_recipe_text(batch);
+        }
+        batch.add_step_open = false;
+    } else if close || response.should_close() {
+        batch.add_step_open = false;
+    }
 }
 /// The per-file outcome as a status-bar icon (text on hover).
 fn status_icon(

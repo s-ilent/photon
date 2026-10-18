@@ -389,6 +389,33 @@ the escalation path if a picked crate needs a fix upstream lacks.
   the floor, monitor clamping, degenerate inputs, exact 1.0/zoomed-down
   post-resize zoom, and target-size centring.
 
+### 2026-10-18 (Batch Convert layout, Roadmap §5)
+- **Add step…**: one button opens an `egui::Modal` picker (all 15 operations)
+  with only that operation's parameters — Resize shows width x height (0 keeps
+  that axis) and the resample filter; Add is disabled with both axes 0;
+  Esc/Cancel/backdrop close without adding. The always-visible Parameters row
+  is gone; the last-picked operation and values persist between openings.
+- **Rename under Operations**: the mask/search/replace form, its error line and
+  Apply moved below the chain table and the Add-step button, under a separator
+  and a subdued sub-heading. It stays file naming, not a chain step. The file
+  table's "New name" preview column is unchanged.
+- **Output form rows**: all three field cells use the shared `form_field`
+  wrapper, so the rows share one cell structure. Measured gaps are 6 px at
+  640x560, 420x300 and 873x825; they were 2 px and 10 px at 640x560.
+- **File actions below the list**: Add files… / Add current folder / Clear and
+  the right-aligned "N file(s)" count moved below the table. The table is boxed
+  into the remaining height minus the action row; `min_scrolled_height(0.0)`
+  also stops TableBuilder's 200 pt default from overflowing that budget.
+- **File table columns**: the Filename/New-name percentage columns are
+  draggable again (`Column::initial(width * frac).resizable(true)`); Path is
+  the non-resizable remainder absorber. The table salt includes the preview
+  and rename-status flags, so each column composition keeps its own widths.
+  A kittest drags the Filename|New-name divider at 420x300: the divider hit at
+  x=98, the New name column moved from x=109 to x=142, and the rightmost
+  column stayed inside the window.
+- Render check: `batch_add_step_dialog.png` clicks "Add step…" through
+  `Queryable` and snapshots the Resize form.
+
 ### 2026-10-18 (batch overwrite prompt + rename preview, Roadmap §5)
 - **Interactive overwrite (`Ask`)**: the convert worker switches to a serial
   driver (`run_batch_with_ask`) and sends `BatchMessage::Conflict { target,

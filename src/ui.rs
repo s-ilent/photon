@@ -44,3 +44,12 @@ pub(crate) fn form_label(ui: &mut egui::Ui, width: f32, text: &str) {
         ui.label(text);
     });
 }
+
+/// A form field cell: content on one line, left-aligned. Every field in a form
+/// uses this wrapper; a Grid row whose cell is a plain widget measures taller
+/// than one holding a horizontal, which makes the gaps between rows uneven.
+pub(crate) fn form_field(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        add(ui);
+    });
+}
