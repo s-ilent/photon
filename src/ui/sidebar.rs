@@ -2,7 +2,9 @@ use crate::app;
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
-/// Panel id shared by the panel and its resize interaction.
+/// Panel id shared by the panel and its resize interaction. The resize
+/// response lives at `<panel id>__resize` — an egui convention, not a public
+/// API: re-check it on an egui upgrade.
 pub(crate) const PANEL_ID: &str = "sidebar";
 
 /// Minimum sidebar width in points; matches the panel's `min_size`.
