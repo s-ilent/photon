@@ -217,6 +217,15 @@ impl app::PhotonApp {
                         });
                 });
                 ui.end_row();
+
+                form_label(ui, LABEL_WIDTH, "Metadata:");
+                form_field(ui, field, |ui| {
+                    ui.checkbox(
+                        &mut self.settings.preserve_metadata,
+                        "Preserve metadata when saving",
+                    );
+                });
+                ui.end_row();
             });
     }
 

@@ -156,6 +156,10 @@ pub struct AppSettings {
     /// Exposure in EV applied to HDR (float) sources before tonemapping
     /// (Roadmap §5b / shader M4). Ignored for non-HDR images.
     pub exposure: f32,
+    /// Carry the source file's Exif/XMP/IPTC/ICC blocks into saved JPEG/PNG
+    /// output (Roadmap §9). Default on; off saves pixels only. Other formats
+    /// never carry metadata.
+    pub preserve_metadata: bool,
     pub sort_mode: SortMode,
     /// Which edge the file-list sidebar docks to.
     pub sidebar_side: Side,
@@ -228,6 +232,7 @@ impl Default for AppSettings {
             fit_window: crate::app::view::FitWindow::DontFit,
             lock_zoom: false,
             exposure: 0.0,
+            preserve_metadata: true,
             sort_mode: SortMode::default(),
             sidebar_side: Side::Left,
             sidebar_align: Side::Left,

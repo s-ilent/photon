@@ -259,8 +259,19 @@ Cross-cutting:
 
 - [x] **Exif panel** (~90 tags: camera, exposure, flash, WB, metering) — landed
       2026-10-13 (`app/exif.rs` + the Image Information window's tag table:
-      every tag kamadak-exif reports, grouped by IFD). **Preserve Exif/IPTC/XMP
-      on JPEG save** is still open (needs encoder-side metadata threading).
+      every tag kamadak-exif reports, grouped by IFD).
+- [x] **Preserve metadata on save** (optional; Preferences → General, default
+      on) — landed 2026-10-18 (`app/metadata.rs`): byte-level injection after
+      encode, from the source file's raw blocks. JPEG: APP1 Exif, APP1 XMP,
+      APP13 IPTC, APP2 ICC (chunked at 65519 payload bytes). PNG: `eXIf`,
+      `iTXt` (XML:com.adobe.xmp), `iCCP` (zlib, exact CRCs). WebP/TIFF/GIF/BMP/
+      TGA/PNM are a best-effort no-op. Saver and batch share the setting;
+      pasted images write none, and existing segments are never duplicated.
+      The copied Exif block is sanitised before it is written: IFD0
+      `Orientation` becomes 1 (the loader already rotated the pixels), IFD0's
+      next-IFD offset becomes 0 so the stale embedded thumbnail is never
+      resolved, and the Exif IFD's `PixelXDimension`/`PixelYDimension` become
+      the saved image size. A malformed block is left untouched.
 - [ ] **Image Information** — dimensions, colour depth/palette, frames, pages,
       compression, transparency method, file size/date, DPI (+ original size
       from DPI), progressive/interlaced, ICC profile button.

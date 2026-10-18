@@ -40,6 +40,9 @@ pub(crate) struct SaveOptions {
     pub jpeg_quality: u8,
     /// PNG DEFLATE effort.
     pub png_compression: CompressionType,
+    /// Carry the source's Exif/XMP/IPTC/ICC blocks into the output (Roadmap
+    /// §9). JPEG and PNG only; see [`crate::app::metadata`].
+    pub preserve_metadata: bool,
 }
 
 impl Default for SaveOptions {
@@ -47,6 +50,7 @@ impl Default for SaveOptions {
         Self {
             jpeg_quality: 90,
             png_compression: CompressionType::Default,
+            preserve_metadata: true,
         }
     }
 }
@@ -74,6 +78,19 @@ impl OutputFormat {
             OutputFormat::Tiff => "tiff",
             OutputFormat::Webp => "webp",
             OutputFormat::Tga => "tga",
+        }
+    }
+
+    /// The container format the encoder produces, for metadata injection.
+    fn image_format(&self) -> ::image::ImageFormat {
+        match self {
+            OutputFormat::Png => ::image::ImageFormat::Png,
+            OutputFormat::Jpeg => ::image::ImageFormat::Jpeg,
+            OutputFormat::Gif => ::image::ImageFormat::Gif,
+            OutputFormat::Bmp => ::image::ImageFormat::Bmp,
+            OutputFormat::Tiff => ::image::ImageFormat::Tiff,
+            OutputFormat::Webp => ::image::ImageFormat::WebP,
+            OutputFormat::Tga => ::image::ImageFormat::Tga,
         }
     }
 
@@ -276,6 +293,14 @@ where
 
 /// Decode, apply the chain and encode one job into `target`.
 fn write_converted(job: &ConversionJob, options: &SaveOptions, target: &Path) -> FileStatus {
+    // Probe before writing: the source can never be the target, but a failure
+    // here must not cost the conversion.
+    let metadata = if options.preserve_metadata {
+        crate::app::image_info::read_blocks(&job.source)
+    } else {
+        None
+    };
+
     let decoded = match load_image(&job.source) {
         Ok(decoded) => decoded,
         Err(e) => return FileStatus::Failed(e.to_string()),
@@ -295,22 +320,27 @@ fn write_converted(job: &ConversionJob, options: &SaveOptions, target: &Path) ->
         ));
     }
 
-    let file = match std::fs::File::create(target) {
-        Ok(file) => file,
-        Err(e) => {
-            return FileStatus::Failed(format!("failed to create {}: {}", target.display(), e))
-        }
-    };
-    let mut writer = std::io::BufWriter::new(file);
-    if let Err(e) = job
-        .format
-        .encode(&rgba, width, height, options, &mut writer)
+    // Encode into memory so metadata can be spliced in before the file exists.
+    let mut encoded = Vec::new();
     {
-        return FileStatus::Failed(e);
+        let mut cursor = std::io::Cursor::new(&mut encoded);
+        if let Err(e) = job
+            .format
+            .encode(&rgba, width, height, options, &mut cursor)
+        {
+            return FileStatus::Failed(e);
+        }
     }
-    // `BufWriter` swallows write errors on drop, so flush explicitly to surface
-    // them as a failed status.
-    if let Err(e) = writer.flush() {
+    if let Some(blocks) = metadata.as_ref() {
+        crate::app::metadata::inject(
+            &mut encoded,
+            job.format.image_format(),
+            blocks,
+            width,
+            height,
+        );
+    }
+    if let Err(e) = std::fs::write(target, encoded) {
         return FileStatus::Failed(format!("failed to write {}: {}", target.display(), e));
     }
 
@@ -994,6 +1024,7 @@ mod tests {
         let options = SaveOptions::default();
         assert_eq!(options.jpeg_quality, 90);
         assert_eq!(options.png_compression, CompressionType::Default);
+        assert!(options.preserve_metadata);
     }
 
     #[test]
@@ -1383,5 +1414,59 @@ mod tests {
         let image = data.image.expect("image attributes");
         assert_eq!((image.width, image.height), (3, 2));
         assert_eq!(image.bpp, Some(32));
+    }
+
+    #[test]
+    fn convert_preserves_source_metadata_by_setting() {
+        use crate::app::image_info::probe;
+        use crate::app::metadata::{self, MetadataBlocks};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = dir.path().join("photo.png");
+        let mut bytes = Vec::new();
+        ::image::codecs::png::PngEncoder::new(&mut bytes)
+            .write_image(&[9, 8, 7, 255], 1, 1, ::image::ExtendedColorType::Rgba8)
+            .expect("encode source");
+        metadata::inject(
+            &mut bytes,
+            ::image::ImageFormat::Png,
+            &MetadataBlocks {
+                exif: Some(b"II\x2a\x00\x08\x00\x00\x00\x00\x00\x00\x00".to_vec()),
+                xmp: Some(b"<x:xmpmeta/>".to_vec()),
+                iptc: None,
+                icc: Some(vec![1, 2, 3, 4]),
+            },
+            1,
+            1,
+        );
+        std::fs::write(&source, bytes).expect("write source");
+
+        let out_dir = dir.path().join("out");
+        let job = ConversionJob {
+            source: source.clone(),
+            target_dir: out_dir.clone(),
+            format: OutputFormat::Png,
+            operations: Vec::new(),
+        };
+        let target = out_dir.join("photo.png");
+
+        assert_eq!(
+            convert_file(&job, OverwritePolicy::Overwrite, &SaveOptions::default()),
+            FileStatus::Success
+        );
+        let saved = probe(&target).expect("probe saved");
+        assert!(saved.metadata.exif.is_some());
+        assert!(saved.metadata.xmp.is_some());
+        assert!(saved.metadata.icc.is_some());
+
+        let off = SaveOptions {
+            preserve_metadata: false,
+            ..SaveOptions::default()
+        };
+        assert_eq!(
+            convert_file(&job, OverwritePolicy::Overwrite, &off),
+            FileStatus::Success
+        );
+        assert!(probe(&target).expect("probe saved").metadata.is_empty());
     }
 }
