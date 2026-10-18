@@ -2,7 +2,7 @@
 //! their real window sizes and save PNGs under `target/snapshots/`. A layout
 //! change isn't done when it compiles — re-run this and read the images.
 
-use crate::app::theme::{ChromeProfile, Palette};
+use crate::app::theme::Palette;
 use crate::app::{BatchState, PhotonApp};
 use eframe::egui;
 
@@ -15,14 +15,13 @@ static RENDER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Build a harness with the app fonts and theme applied, sized to `size`.
 fn harness<'a>(size: [f32; 2], body: impl FnMut(&mut egui::Ui) + 'a) -> egui_kittest::Harness<'a> {
-    harness_with(size, Palette::dracula_dark(), ChromeProfile::Photon, body)
+    harness_with(size, Palette::dracula_dark(), body)
 }
 
-/// Like [`harness`], with a chosen palette and chrome profile.
+/// Like [`harness`], with a chosen palette.
 fn harness_with<'a>(
     size: [f32; 2],
     palette: Palette,
-    profile: ChromeProfile,
     body: impl FnMut(&mut egui::Ui) + 'a,
 ) -> egui_kittest::Harness<'a> {
     let mut harness = egui_kittest::Harness::new_ui(body);
@@ -33,7 +32,6 @@ fn harness_with<'a>(
     crate::app::PhotonApp::apply_theme(
         &harness.ctx,
         &palette,
-        profile,
         crate::app::AppSettings::default().font_size,
     );
     harness
@@ -49,25 +47,18 @@ fn save(mut harness: egui_kittest::Harness<'_>, path: &str) {
 
 /// Draw `body` for a few frames (so layout settles) and save the render.
 fn render<'a>(path: &str, size: [f32; 2], body: impl FnMut(&mut egui::Ui) + 'a) {
-    render_with(
-        path,
-        size,
-        Palette::dracula_dark(),
-        ChromeProfile::Photon,
-        body,
-    );
+    render_with(path, size, Palette::dracula_dark(), body);
 }
 
-/// Like [`render`], with a chosen palette and chrome profile.
+/// Like [`render`], with a chosen palette.
 fn render_with<'a>(
     path: &str,
     size: [f32; 2],
     palette: Palette,
-    profile: ChromeProfile,
     mut body: impl FnMut(&mut egui::Ui) + 'a,
 ) {
     let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut harness = harness_with(size, palette, profile, move |ui| body(ui));
+    let mut harness = harness_with(size, palette, move |ui| body(ui));
     // Fixed steps, not `run()`: an animated surface (the loading spinner)
     // requests a repaint every frame and `run()` never settles.
     harness.run_steps(4);
@@ -480,53 +471,23 @@ fn render_info_window() {
     render_info("info_window_narrow.png", [336.0, 940.0], sample_info_app());
 }
 
-// ==== Theme palettes and chrome profiles (ws/themes) ====
-// All eight colour variants at the main window size, then the six non-System
-// variants re-run with Breeze geometry. Preferences → General shows the two
-// theme combos; the Breeze Preferences and Batch renders check that the wider
-// controls do not break the form or the tables.
+// ==== Theme palettes (ws/themes) ====
+// All eight colour variants at the main window size, in the one standard
+// chrome. Preferences → General shows the two theme combos.
 #[test]
 fn render_theme_variants() {
-    for (name, palette, profile) in [
-        (
-            "dracula_dark.png",
-            Palette::dracula_dark(),
-            ChromeProfile::Photon,
-        ),
-        (
-            "alucard_light.png",
-            Palette::alucard_light(),
-            ChromeProfile::Photon,
-        ),
-        (
-            "solarized_light.png",
-            Palette::solarized_light(),
-            ChromeProfile::Photon,
-        ),
-        (
-            "solarized_dark.png",
-            Palette::solarized_dark(),
-            ChromeProfile::Photon,
-        ),
-        (
-            "nord_light.png",
-            Palette::nord_light(),
-            ChromeProfile::Photon,
-        ),
-        ("nord_dark.png", Palette::nord_dark(), ChromeProfile::Photon),
-        (
-            "system_light.png",
-            Palette::system_light(),
-            ChromeProfile::Breeze,
-        ),
-        (
-            "system_dark.png",
-            Palette::system_dark(),
-            ChromeProfile::Breeze,
-        ),
+    for (name, palette) in [
+        ("dracula_dark.png", Palette::dracula_dark()),
+        ("alucard_light.png", Palette::alucard_light()),
+        ("solarized_light.png", Palette::solarized_light()),
+        ("solarized_dark.png", Palette::solarized_dark()),
+        ("nord_light.png", Palette::nord_light()),
+        ("nord_dark.png", Palette::nord_dark()),
+        ("system_light.png", Palette::system_light()),
+        ("system_dark.png", Palette::system_dark()),
     ] {
         let mut app = main_window_app();
-        render_with(name, [960.0, 560.0], palette, profile, move |ui| {
+        render_with(name, [960.0, 560.0], palette, move |ui| {
             main_window_body(&mut app, ui);
         });
     }
@@ -538,38 +499,18 @@ fn render_theme_menus() {
     use egui_kittest::kittest::Queryable as _;
     let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let variants = [
-        (
-            "dracula_dark",
-            Palette::dracula_dark(),
-            ChromeProfile::Photon,
-        ),
-        (
-            "alucard_light",
-            Palette::alucard_light(),
-            ChromeProfile::Photon,
-        ),
-        (
-            "solarized_light",
-            Palette::solarized_light(),
-            ChromeProfile::Photon,
-        ),
-        (
-            "solarized_dark",
-            Palette::solarized_dark(),
-            ChromeProfile::Photon,
-        ),
-        ("nord_light", Palette::nord_light(), ChromeProfile::Photon),
-        ("nord_dark", Palette::nord_dark(), ChromeProfile::Photon),
-        (
-            "system_light",
-            Palette::system_light(),
-            ChromeProfile::Breeze,
-        ),
-        ("system_dark", Palette::system_dark(), ChromeProfile::Breeze),
+        ("dracula_dark", Palette::dracula_dark()),
+        ("alucard_light", Palette::alucard_light()),
+        ("solarized_light", Palette::solarized_light()),
+        ("solarized_dark", Palette::solarized_dark()),
+        ("nord_light", Palette::nord_light()),
+        ("nord_dark", Palette::nord_dark()),
+        ("system_light", Palette::system_light()),
+        ("system_dark", Palette::system_dark()),
     ];
-    for (name, palette, profile) in variants {
+    for (name, palette) in variants {
         let mut app = main_window_app();
-        let mut harness = harness_with([960.0, 560.0], palette, profile, move |ui| {
+        let mut harness = harness_with([960.0, 560.0], palette, move |ui| {
             main_window_body(&mut app, ui);
         });
         harness.run();
@@ -581,55 +522,6 @@ fn render_theme_menus() {
 }
 
 #[test]
-fn render_theme_breeze_demos() {
-    for (name, palette) in [
-        ("demo_dracula_breeze.png", Palette::dracula_dark()),
-        ("demo_alucard_breeze.png", Palette::alucard_light()),
-        (
-            "demo_solarized_light_breeze.png",
-            Palette::solarized_light(),
-        ),
-        ("demo_solarized_dark_breeze.png", Palette::solarized_dark()),
-        ("demo_nord_light_breeze.png", Palette::nord_light()),
-        ("demo_nord_dark_breeze.png", Palette::nord_dark()),
-    ] {
-        let mut app = main_window_app();
-        render_with(
-            name,
-            [960.0, 560.0],
-            palette,
-            ChromeProfile::Breeze,
-            move |ui| {
-                main_window_body(&mut app, ui);
-            },
-        );
-    }
-    // Layout evidence for the surfaces the main-window render cannot show.
-    let mut app = PhotonApp::new();
-    app.settings_open = true;
-    app.preferences_page = 0;
-    render_with(
-        "demo_preferences_breeze.png",
-        [660.0, 430.0],
-        Palette::system_light(),
-        ChromeProfile::Breeze,
-        move |ui| {
-            crate::ui::settings_window::render_check_preferences_body(&mut app, ui);
-        },
-    );
-    let mut batch = sample_batch();
-    render_with(
-        "demo_batch_breeze.png",
-        [640.0, 560.0],
-        Palette::system_dark(),
-        ChromeProfile::Breeze,
-        move |ui| {
-            crate::ui::batch_window::render_check_body(ui, &mut batch, &[]);
-        },
-    );
-}
-
-#[test]
 fn render_theme_preferences_general() {
     let mut app = PhotonApp::new();
     app.settings_open = true;
@@ -638,10 +530,9 @@ fn render_theme_preferences_general() {
         "theme_preferences_general.png",
         [660.0, 430.0],
         Palette::dracula_dark(),
-        ChromeProfile::Photon,
         move |ui| {
             crate::ui::settings_window::render_check_preferences_body(&mut app, ui);
         },
     );
 }
-// ==== end Theme palettes and chrome profiles ====
+// ==== end Theme palettes ====

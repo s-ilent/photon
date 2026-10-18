@@ -104,7 +104,7 @@ src/
     ├── clipboard.rs     # Copy (with optional crop from selection) and paste via arboard; current_rgba() source of truth for displayed bytes.
     ├── config.rs        # Settings persistence: config.ron via serde + RON, config dir via the directories crate.
     ├── saver.rs         # Save / Save Selection As: rfd save-as dialog, background encode, bottom-bar status feedback.
-    └── theme.rs         # Palette families (8 light/dark variants), chrome profiles, custom font.
+    └── theme.rs         # Palette families (8 light/dark variants), custom font.
 ```
 
 ### Key types and enums (in `src/app.rs` and `src/app/settings.rs`)
@@ -160,7 +160,7 @@ Each mouse mode is a **preset of a gesture → action mapping** (`app/mouse_map.
 
 ### Custom font and theme
 
-`font.ttf` at the repo root is `include_bytes!`'d in `theme.rs` and inserted as the first priority in both the `Proportional` and `Monospace` font families. `AppSettings` carries two independent theme settings: `appearance` (Dark / Light / Follow system) and `palette` family (Dracula / Solarized / Nord / System). Every family supplies a light and a dark variant (`theme::Palette`, 12 named tokens); the appearance selects the variant, and Follow system re-applies on OS theme changes (unknown falls back to dark). The System family also selects the Breeze chrome profile (geometry: radii, control height, padding, spacing, margins, tooltip width); the profile is independent of the palette, and other families keep Photon's tight chrome. UI code reads colours through `theme::palette(ctx)`. Font size is adjustable in Settings and re-applies the active theme. `src/ui/widgets.rs` holds the token-drawn keycap and chip widgets.
+`font.ttf` at the repo root is `include_bytes!`'d in `theme.rs` and inserted as the first priority in both the `Proportional` and `Monospace` font families. `AppSettings` carries two independent theme settings: `appearance` (Dark / Light / Follow system) and `palette` family (Dracula / Solarized / Nord / System). Every family supplies a light and a dark variant (`theme::Palette`, 12 named tokens); the appearance selects the variant, and Follow system re-applies on OS theme changes (unknown falls back to dark). There is one chrome for every palette: egui's default spacing, 2 px widget and 6 px window/menu radii. UI code reads colours through `theme::palette(ctx)`. Font size is adjustable in Settings and re-applies the active theme. `src/ui/widgets.rs` holds the token-drawn keycap and chip widgets.
 
 ---
 

@@ -54,7 +54,7 @@ pub enum PaletteFamily {
     Dracula,
     Solarized,
     Nord,
-    /// A curated KDE Breeze imitation (Qt-like chrome, blue accent).
+    /// KDE Breeze colours (blue accent, light and dark variants).
     System,
 }
 

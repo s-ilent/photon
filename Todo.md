@@ -325,26 +325,21 @@ the escalation path if a picked crate needs a fix upstream lacks.
 
 ## Done
 
-### 2026-10-18 (palette families, Breeze chrome, keycaps and chips)
+### 2026-10-18 (palette families, keycaps and chips)
 - **Theme model**: `Appearance` (Dark / Light / Follow system) and `Palette`
   family (Dracula / Solarized / Nord / System) are independent. Each family
   has a light and a dark variant selected by the appearance; Follow system
   re-applies when `InputState::raw.system_theme` reports a change and falls
   back to the dark variant while unknown. Dracula's light variant is the
   published Alucard palette; Nord's light variant is derived from Snow Storm.
-  The System family is a curated KDE Breeze imitation with Breeze geometry.
+  The System family carries KDE Breeze colours in the standard chrome.
 - **Config migration**: the old `dark_mode: bool` loads as `Appearance`
   Light/Dark and is no longer written.
-- **Chrome profiles**: geometry (widget/window radii, control height, padding,
-  spacing, margins, tooltip width) is independent of colour. Photon is the
-  default; System uses Breeze. The render harness can pair any variant with
-  either profile.
 - **Keycaps**: menus render each shortcut part as a right-aligned cap and the
   Shortcuts page renders the binding column as caps. **Chips**: the info bar's
   colour-space and HDR readouts use token-bordered chips.
 - **Contrast tests** per variant plus a token-completeness test; render checks
-  cover all eight variants, the six Breeze-chrome demos, per-variant menus, and
-  the Preferences/Batch surfaces under Breeze.
+  cover all eight variants, per-variant menus, and Preferences → General.
 
 ### 2026-10-18 (window fit at 100%, Roadmap §3)
 - **Window fit accounts for chrome**: the canvas measures

@@ -258,63 +258,10 @@ impl Palette {
     }
 }
 
-/// Geometry-only chrome, independent of colour. The System family defaults to
-/// Breeze; every other family keeps Photon's tight chrome. The render harness
-/// can combine any variant with either profile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum ChromeProfile {
-    /// Photon's current chrome (egui defaults, 2 px widgets, 6 px windows).
-    #[default]
-    Photon,
-    /// KDE Breeze metrics: 5 px widgets, 8 px windows/menus, 32 px controls,
-    /// 6 px padding and spacing, 8 px margins.
-    Breeze,
-}
-
-impl ChromeProfile {
-    pub(crate) const fn widget_radius(self) -> u8 {
-        match self {
-            ChromeProfile::Photon => 2,
-            ChromeProfile::Breeze => 5,
-        }
-    }
-
-    pub(crate) const fn large_radius(self) -> u8 {
-        match self {
-            ChromeProfile::Photon => 6,
-            ChromeProfile::Breeze => 8,
-        }
-    }
-
-    /// Spacing for this profile. Breeze's menu-item padding (7/6) has no
-    /// separate egui seam and shares `button_padding` (6/6). Line height,
-    /// focus-ring width and icon sizes are not mapped either.
-    pub(crate) fn spacing(self) -> egui::Spacing {
-        let mut spacing = egui::Spacing::default();
-        if self == ChromeProfile::Breeze {
-            spacing.button_padding = egui::vec2(6.0, 6.0);
-            spacing.interact_size.y = 32.0;
-            spacing.item_spacing = egui::vec2(6.0, 6.0);
-            spacing.window_margin = egui::Margin::same(8);
-            spacing.menu_margin = egui::Margin::same(8);
-            spacing.tooltip_width = 300.0;
-        }
-        spacing
-    }
-}
-
-impl PaletteFamily {
-    /// The chrome profile the family uses when no explicit profile is passed
-    /// (the harness passes one for the combined demos).
-    pub(crate) fn default_chrome(self) -> ChromeProfile {
-        match self {
-            PaletteFamily::System => ChromeProfile::Breeze,
-            PaletteFamily::Dracula | PaletteFamily::Solarized | PaletteFamily::Nord => {
-                ChromeProfile::Photon
-            }
-        }
-    }
-}
+/// The one chrome: 2 px widgets, 6 px windows and menus. Spacing stays at
+/// egui's defaults. Palette colours never influence geometry.
+const WIDGET_RADIUS: u8 = 2;
+const LARGE_RADIUS: u8 = 6;
 
 /// Context key for the palette in use.
 const PALETTE_KEY: &str = "photon_palette";
@@ -327,14 +274,8 @@ pub(crate) fn palette(ctx: &egui::Context) -> Palette {
 }
 
 impl crate::app::PhotonApp {
-    /// Apply `palette` and `profile` to egui and publish the palette for
-    /// [`palette`] readers.
-    pub(crate) fn apply_theme(
-        ctx: &egui::Context,
-        palette: &Palette,
-        profile: ChromeProfile,
-        font_size: f32,
-    ) {
+    /// Apply `palette` to egui and publish it for [`palette`] readers.
+    pub(crate) fn apply_theme(ctx: &egui::Context, palette: &Palette, font_size: f32) {
         let theme = if palette.dark {
             egui::Theme::Dark
         } else {
@@ -360,22 +301,15 @@ impl crate::app::PhotonApp {
         visuals.warn_fg_color = palette.warning;
         visuals.error_fg_color = palette.error;
         visuals.window_stroke = egui::Stroke::new(1.0_f32, palette.stroke);
-        visuals.window_corner_radius = egui::CornerRadius::same(profile.large_radius());
-        visuals.menu_corner_radius = egui::CornerRadius::same(profile.large_radius());
+        visuals.window_corner_radius = egui::CornerRadius::same(LARGE_RADIUS);
+        visuals.menu_corner_radius = egui::CornerRadius::same(LARGE_RADIUS);
         visuals.selection.bg_fill = palette.accent;
         visuals.selection.stroke = egui::Stroke::new(1.0_f32, palette.on_accent);
 
         // Buttons and checkboxes read `weak_bg_fill`/`bg_fill` per state, so
         // both must be set: a raised surface at rest, a lifted hover, and the
-        // accent when pressed.
-        let radius = egui::CornerRadius::same(profile.widget_radius());
-        // Breeze draws a 1 px border on resting controls; Photon's tight
-        // profile stays borderless.
-        let control_stroke = if profile == ChromeProfile::Breeze {
-            egui::Stroke::new(1.0_f32, palette.stroke)
-        } else {
-            egui::Stroke::NONE
-        };
+        // accent when pressed. Controls are borderless.
+        let radius = egui::CornerRadius::same(WIDGET_RADIUS);
         visuals.widgets.noninteractive.weak_bg_fill = palette.bg;
         visuals.widgets.noninteractive.bg_fill = palette.bg;
         visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, palette.fg);
@@ -385,7 +319,7 @@ impl crate::app::PhotonApp {
         visuals.widgets.inactive.weak_bg_fill = palette.surface;
         visuals.widgets.inactive.bg_fill = palette.surface;
         visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, palette.fg);
-        visuals.widgets.inactive.bg_stroke = control_stroke;
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
         visuals.widgets.inactive.corner_radius = radius;
 
         visuals.widgets.hovered.weak_bg_fill = palette.surface_hover;
@@ -401,29 +335,28 @@ impl crate::app::PhotonApp {
         // uncoloured `Spinner` would paint in `on_accent`; both set a colour
         // explicitly (see `ui::batch_window::header_label`, `ui::overlay`).
         visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5_f32, palette.on_accent);
-        visuals.widgets.active.bg_stroke = control_stroke;
+        visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
         visuals.widgets.active.corner_radius = radius;
 
         // Open menu/combo background.
         visuals.widgets.open.weak_bg_fill = palette.surface_hover;
         visuals.widgets.open.bg_fill = palette.surface_hover;
         visuals.widgets.open.fg_stroke = egui::Stroke::new(1.0_f32, palette.fg);
-        visuals.widgets.open.bg_stroke = control_stroke;
+        visuals.widgets.open.bg_stroke = egui::Stroke::NONE;
         visuals.widgets.open.corner_radius = radius;
 
         ctx.set_visuals(visuals);
         ctx.data_mut(|data| data.insert_temp(egui::Id::new(PALETTE_KEY), *palette));
-        apply_style(ctx, profile.spacing(), font_size);
+        apply_style(ctx, font_size);
     }
 
-    /// Re-apply the palette and chrome the current settings resolve to. Also
-    /// records the system theme the palette was derived from, so
-    /// `sync_system_theme` can detect OS theme changes.
+    /// Re-apply the palette the current settings resolve to. Also records the
+    /// system theme the palette was derived from, so `sync_system_theme` can
+    /// detect OS theme changes.
     pub(crate) fn apply_current_theme(&mut self, ctx: &egui::Context) {
         let system = ctx.system_theme();
         let palette = Palette::effective(self.settings.appearance, self.settings.palette, system);
-        let profile = self.settings.palette.default_chrome();
-        Self::apply_theme(ctx, &palette, profile, self.settings.font_size);
+        Self::apply_theme(ctx, &palette, self.settings.font_size);
         self.last_system_theme = if self.settings.appearance == Appearance::System {
             system
         } else {
@@ -470,13 +403,11 @@ impl crate::app::PhotonApp {
     }
 }
 
-/// Apply the shared text style and spacing: no selectable text anywhere
-/// (Photon is a viewer — egui's selectable labels engage a text-selection
-/// cursor with its own scroll behavior), the user's font size on every text
-/// style, and the chrome profile's geometry.
-fn apply_style(ctx: &egui::Context, spacing: egui::Spacing, font_size: f32) {
+/// Apply the shared text style: no selectable text anywhere (Photon is a
+/// viewer — egui's selectable labels engage a text-selection cursor with its
+/// own scroll behavior) and the user's font size on every text style.
+fn apply_style(ctx: &egui::Context, font_size: f32) {
     let mut style = (*ctx.global_style()).clone();
-    style.spacing = spacing;
     style.interaction.selectable_labels = false;
     for text_style in [
         egui::TextStyle::Body,
@@ -683,37 +614,30 @@ mod tests {
         );
     }
 
+    /// Palette colour never changes geometry: every variant applies egui's
+    /// default spacing and the same radii.
     #[test]
-    fn breeze_profile_carries_its_geometry() {
-        let spacing = ChromeProfile::Breeze.spacing();
-        assert_eq!(spacing.interact_size.y, 32.0);
-        assert_eq!(spacing.button_padding, egui::vec2(6.0, 6.0));
-        assert_eq!(spacing.item_spacing, egui::vec2(6.0, 6.0));
-        assert_eq!(spacing.window_margin, egui::Margin::same(8));
-        assert_eq!(spacing.menu_margin, egui::Margin::same(8));
-        assert_eq!(spacing.tooltip_width, 300.0);
-        assert_eq!(ChromeProfile::Breeze.widget_radius(), 5);
-        assert_eq!(ChromeProfile::Breeze.large_radius(), 8);
-        // Photon keeps egui's tighter defaults.
-        let photon = ChromeProfile::Photon.spacing();
-        assert_eq!(photon, egui::Spacing::default());
-        assert_eq!(ChromeProfile::Photon.widget_radius(), 2);
-    }
-
-    #[test]
-    fn system_family_uses_breeze_chrome_by_default() {
-        assert_eq!(
-            PaletteFamily::System.default_chrome(),
-            ChromeProfile::Breeze
-        );
-        assert_eq!(
-            PaletteFamily::Dracula.default_chrome(),
-            ChromeProfile::Photon
-        );
-        assert_eq!(
-            PaletteFamily::Solarized.default_chrome(),
-            ChromeProfile::Photon
-        );
-        assert_eq!(PaletteFamily::Nord.default_chrome(), ChromeProfile::Photon);
+    fn every_palette_uses_the_standard_chrome() {
+        let ctx = egui::Context::default();
+        for (name, palette) in variants() {
+            crate::app::PhotonApp::apply_theme(&ctx, &palette, 14.0);
+            let style = ctx.global_style();
+            assert_eq!(style.spacing, egui::Spacing::default(), "{name}: spacing");
+            assert_eq!(
+                style.visuals.widgets.inactive.corner_radius,
+                egui::CornerRadius::same(WIDGET_RADIUS),
+                "{name}: widget radius"
+            );
+            assert_eq!(
+                style.visuals.window_corner_radius,
+                egui::CornerRadius::same(LARGE_RADIUS),
+                "{name}: window radius"
+            );
+            assert_eq!(
+                style.visuals.menu_corner_radius,
+                egui::CornerRadius::same(LARGE_RADIUS),
+                "{name}: menu radius"
+            );
+        }
     }
 }
