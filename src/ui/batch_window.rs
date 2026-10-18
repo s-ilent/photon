@@ -449,10 +449,9 @@ fn hide_column_dividers(ui: &mut egui::Ui) {
 
 /// Table header text, in the subdued tone. Not `ui.strong`: that resolves
 /// through `Visuals::strong_text_color()` = `widgets.active.text_color()`,
-/// which the Dracula theme needs dark for the purple pressed fill — the same
-/// colour as the panel, so strong text is invisible.
+/// the colour for the accent pressed fill, which does not read on the panel.
 fn header_label(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).color(theme::SUBDUED));
+    ui.label(egui::RichText::new(text).color(theme::palette(ui.ctx()).subdued));
 }
 
 /// The file list table, with the add/clear actions above it and the count.
@@ -565,7 +564,7 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
                     });
                     row.col(|ui| {
                         let status = batch.statuses.get(index).unwrap_or(&None);
-                        let (icon, color) = status_icon(status);
+                        let (icon, color) = status_icon(&theme::palette(ui.ctx()), status);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(egui::RichText::new(icon).color(color))
                                 .on_hover_text(status_label(status));
@@ -625,27 +624,28 @@ fn preview_cell(
                 .on_hover_text(name);
         }
         Err(error) => {
-            ui.label(egui::RichText::new("invalid").color(theme::RED))
+            ui.label(egui::RichText::new("invalid").color(theme::palette(ui.ctx()).error))
                 .on_hover_text(error);
         }
     }
 }
 
 fn rename_status_cell(ui: &mut egui::Ui, status: Option<&RenameStatus>) {
+    let palette = theme::palette(ui.ctx());
     match status {
         None => {
-            ui.label(egui::RichText::new(icons::CIRCLE_NOTCH).color(theme::SUBDUED));
+            ui.label(egui::RichText::new(icons::CIRCLE_NOTCH).color(palette.subdued));
         }
         Some(RenameStatus::Renamed) => {
-            ui.label(egui::RichText::new(icons::CHECK).color(theme::FG))
+            ui.label(egui::RichText::new(icons::CHECK).color(palette.fg))
                 .on_hover_text("Renamed");
         }
         Some(RenameStatus::Unchanged) => {
-            ui.label(egui::RichText::new(icons::MINUS).color(theme::SUBDUED))
+            ui.label(egui::RichText::new(icons::MINUS).color(palette.subdued))
                 .on_hover_text("Unchanged");
         }
         Some(RenameStatus::Failed(error)) => {
-            ui.label(egui::RichText::new(icons::X_CIRCLE).color(theme::RED))
+            ui.label(egui::RichText::new(icons::X_CIRCLE).color(palette.error))
                 .on_hover_text(error);
         }
     }
@@ -819,6 +819,7 @@ fn probe_failure(batch: &BatchState) -> Option<String> {
 }
 
 fn rename_section(ui: &mut egui::Ui, batch: &mut BatchState) {
+    let palette = theme::palette(ui.ctx());
     ui.label("Rename");
     let parsed = if batch.rename_mask.trim().is_empty() {
         None
@@ -894,11 +895,11 @@ fn rename_section(ui: &mut egui::Ui, batch: &mut BatchState) {
         });
 
     if let Some(Err(error)) = &parsed {
-        ui.label(egui::RichText::new(error).color(theme::RED));
+        ui.label(egui::RichText::new(error).color(palette.error));
     } else if let Some(error) = &batch.rename_error {
-        ui.label(egui::RichText::new(error).color(theme::RED));
+        ui.label(egui::RichText::new(error).color(palette.error));
     } else if let Some(error) = probe_failure(batch) {
-        ui.label(egui::RichText::new(error).color(theme::RED));
+        ui.label(egui::RichText::new(error).color(palette.error));
     } else if !batch.files.is_empty()
         && !batch.rename_mask.trim().is_empty()
         && !probes_settled(batch)
@@ -908,7 +909,7 @@ fn rename_section(ui: &mut egui::Ui, batch: &mut BatchState) {
         } else {
             "file attributes"
         };
-        ui.label(egui::RichText::new(format!("Reading {what}\u{2026}")).color(theme::SUBDUED));
+        ui.label(egui::RichText::new(format!("Reading {what}\u{2026}")).color(palette.subdued));
     }
 
     if apply {
@@ -977,13 +978,14 @@ fn conflict_dialog(ctx: &egui::Context, batch: &mut BatchState) {
         .unwrap_or_else(|| pending.target.display().to_string());
     let path = pending.target.display().to_string();
     let mut choice = None;
+    let palette = theme::palette(ctx);
     egui::Modal::new(egui::Id::new("batch_overwrite_prompt")).show(ctx, |ui| {
         ui.label(
             egui::RichText::new(format!("Overwrite \u{201c}{file_name}\u{201d}?"))
                 .strong()
-                .color(theme::FG),
+                .color(palette.fg),
         );
-        ui.label(egui::RichText::new(path).small().color(theme::SUBDUED));
+        ui.label(egui::RichText::new(path).small().color(palette.subdued));
         ui.add_space(ui.spacing().item_spacing.y);
         ui.horizontal(|ui| {
             if ui.button("Yes").clicked() {
@@ -1144,12 +1146,15 @@ fn operations_section(ui: &mut egui::Ui, batch: &mut BatchState) {
         });
 }
 /// The per-file outcome as a status-bar icon (text on hover).
-fn status_icon(status: &Option<FileStatus>) -> (&'static str, egui::Color32) {
+fn status_icon(
+    palette: &theme::Palette,
+    status: &Option<FileStatus>,
+) -> (&'static str, egui::Color32) {
     match status {
-        None => (icons::CIRCLE_NOTCH, theme::SUBDUED),
-        Some(FileStatus::Success) => (icons::CHECK, theme::FG),
-        Some(FileStatus::Skipped(_)) => (icons::MINUS, theme::SUBDUED),
-        Some(FileStatus::Failed(_)) => (icons::X_CIRCLE, theme::RED),
+        None => (icons::CIRCLE_NOTCH, palette.subdued),
+        Some(FileStatus::Success) => (icons::CHECK, palette.fg),
+        Some(FileStatus::Skipped(_)) => (icons::MINUS, palette.subdued),
+        Some(FileStatus::Failed(_)) => (icons::X_CIRCLE, palette.error),
     }
 }
 
@@ -1158,6 +1163,7 @@ fn status_icon(status: &Option<FileStatus>) -> (&'static str, egui::Color32) {
 /// shown and leaves the chain untouched. Ctrl+C/V belong to the field (the
 /// app pauses command dispatch while a text field owns the keyboard).
 fn recipe_section(ui: &mut egui::Ui, batch: &mut BatchState) {
+    let palette = theme::palette(ui.ctx());
     ui.label("Recipe");
     let field = ui.add(
         egui::TextEdit::singleline(&mut batch.recipe_text)
@@ -1175,7 +1181,7 @@ fn recipe_section(ui: &mut egui::Ui, batch: &mut BatchState) {
         }
     }
     if let Some(error) = &batch.recipe_error {
-        ui.label(egui::RichText::new(error).color(theme::RED));
+        ui.label(egui::RichText::new(error).color(palette.error));
     }
 }
 

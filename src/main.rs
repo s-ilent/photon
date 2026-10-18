@@ -18,9 +18,12 @@ impl eframe::App for app::PhotonApp {
         // 0. Initial Setup (First Frame)
         static STARTUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
         if STARTUP.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            app::PhotonApp::apply_theme(&ctx, self.settings.dark_mode, self.settings.font_size);
+            self.apply_current_theme(&ctx);
             app::PhotonApp::load_custom_font(&ctx);
         }
+        // Follow the OS theme when selected; re-applies on unknown -> known
+        // and on every later change.
+        self.sync_system_theme(&ctx);
 
         // 0. Terminal Trace Logging
         ctx.input(|i| {

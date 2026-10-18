@@ -1,78 +1,447 @@
-use crate::app::PhotonApp;
+use crate::app::{Appearance, PaletteFamily};
 use eframe::egui;
 
-// Dracula palette (https://draculatheme.com/contribute). Shared with the UI
-// modules so accents stay one source of truth.
-pub(crate) const BG: egui::Color32 = egui::Color32::from_rgb(40, 42, 54);
-pub(crate) const CURRENT_LINE: egui::Color32 = egui::Color32::from_rgb(68, 71, 90);
-/// Dracula surface hover (the button-hover fill the theme applies).
-pub(crate) const SURFACE_HOVER: egui::Color32 = egui::Color32::from_rgb(98, 114, 164);
-pub(crate) const COMMENT: egui::Color32 = egui::Color32::from_rgb(98, 114, 164);
-pub(crate) const FG: egui::Color32 = egui::Color32::from_rgb(248, 248, 242);
-pub(crate) const PURPLE: egui::Color32 = egui::Color32::from_rgb(189, 147, 249);
-pub(crate) const RED: egui::Color32 = egui::Color32::from_rgb(255, 85, 85);
-pub(crate) const ORANGE: egui::Color32 = egui::Color32::from_rgb(255, 184, 108);
-pub(crate) const SUBDUED: egui::Color32 = egui::Color32::from_rgb(139, 143, 163);
+/// The named colour tokens every palette variant fills. UI code reads them
+/// through [`palette`] instead of hardcoding a theme colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Palette {
+    /// Window and panel fill.
+    pub(crate) bg: egui::Color32,
+    /// Raised widget fill at rest (buttons, checkboxes).
+    pub(crate) surface: egui::Color32,
+    /// Raised widget fill under the pointer.
+    pub(crate) surface_hover: egui::Color32,
+    /// Recessed fill (text edits, scroll wells).
+    pub(crate) well: egui::Color32,
+    /// Separators, window outlines, noninteractive strokes.
+    pub(crate) stroke: egui::Color32,
+    /// Primary text.
+    pub(crate) fg: egui::Color32,
+    /// Secondary text and chrome.
+    pub(crate) subdued: egui::Color32,
+    /// Selection fill and pressed widget fill.
+    pub(crate) accent: egui::Color32,
+    /// Text and icons over `accent` (selection, pressed widgets). This is
+    /// `bg` for the Dracula/Nord/Solarized variants and Breeze's published
+    /// `#fcfcfc` for the System family.
+    pub(crate) on_accent: egui::Color32,
+    pub(crate) error: egui::Color32,
+    pub(crate) warning: egui::Color32,
+    pub(crate) ok: egui::Color32,
+    /// Whether this is a dark variant.
+    pub(crate) dark: bool,
+}
 
-impl PhotonApp {
-    /// Apply the theme for `dark_mode`, so every call site (startup, font-size
-    /// change, theme toggle) takes the same path.
-    pub(crate) fn apply_theme(ctx: &egui::Context, dark_mode: bool, font_size: f32) {
-        if dark_mode {
-            Self::setup_dracula_theme(ctx, font_size);
-        } else {
-            Self::setup_light_theme(ctx, font_size);
+impl Palette {
+    pub(crate) const fn dracula_dark() -> Self {
+        Self {
+            bg: egui::Color32::from_rgb(40, 42, 54),
+            surface: egui::Color32::from_rgb(68, 71, 90),
+            surface_hover: egui::Color32::from_rgb(98, 114, 164),
+            well: egui::Color32::from_rgb(30, 31, 41),
+            stroke: egui::Color32::from_rgb(68, 71, 90),
+            fg: egui::Color32::from_rgb(248, 248, 242),
+            // Near Dracula's comment blue; lightened to clear 4.5:1 on `bg`.
+            subdued: egui::Color32::from_rgb(142, 146, 166),
+            accent: egui::Color32::from_rgb(189, 147, 249),
+            on_accent: egui::Color32::from_rgb(40, 42, 54),
+            error: egui::Color32::from_rgb(255, 85, 85),
+            warning: egui::Color32::from_rgb(255, 184, 108),
+            ok: egui::Color32::from_rgb(80, 250, 123),
+            dark: true,
         }
     }
 
-    pub(crate) fn setup_dracula_theme(ctx: &egui::Context, font_size: f32) {
-        let mut visuals = egui::Visuals::dark();
-
-        visuals.panel_fill = BG;
-        visuals.window_fill = BG;
-        visuals.extreme_bg_color = egui::Color32::from_rgb(30, 31, 41);
-        visuals.hyperlink_color = PURPLE;
-        visuals.selection.bg_fill = PURPLE;
-        // Dark text over the light purple selection fill.
-        visuals.selection.stroke = egui::Stroke::new(1.0_f32, BG);
-
-        // Buttons and checkboxes read `weak_bg_fill`/`bg_fill` per state, so
-        // both must be set: a Dracula surface at rest, a raised hover, and the
-        // accent when pressed.
-        visuals.widgets.noninteractive.bg_fill = BG;
-        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, FG);
-
-        visuals.widgets.inactive.weak_bg_fill = CURRENT_LINE;
-        visuals.widgets.inactive.bg_fill = CURRENT_LINE;
-        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, FG);
-
-        visuals.widgets.hovered.weak_bg_fill = COMMENT;
-        visuals.widgets.hovered.bg_fill = COMMENT;
-        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.5_f32, FG);
-        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, FG);
-
-        visuals.widgets.active.weak_bg_fill = PURPLE;
-        visuals.widgets.active.bg_fill = PURPLE;
-        // Dark text over the purple pressed fill. egui derives
-        // `strong_text_color()` from this colour, so `ui.strong` text and an
-        // uncoloured `Spinner` would paint in BG; both set a colour explicitly
-        // (see `ui::batch_window::header_label`, `ui::overlay`).
-        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5_f32, BG);
-
-        // Open menu/combo background.
-        visuals.widgets.open.weak_bg_fill = COMMENT;
-        visuals.widgets.open.bg_fill = COMMENT;
-        visuals.widgets.open.fg_stroke = egui::Stroke::new(1.0_f32, FG);
-
-        ctx.set_visuals(visuals);
-        apply_text_style(ctx, font_size);
+    /// Alucard, Dracula's published light counterpart (dracula-theme spec):
+    /// background, Selection, Foreground, Comment, Purple, Red, Orange,
+    /// Green. `surface_hover` and `well` are derived tints.
+    pub(crate) const fn alucard_light() -> Self {
+        Self {
+            bg: egui::Color32::from_rgb(255, 251, 235),
+            surface: egui::Color32::from_rgb(207, 207, 222),
+            // Selection darkened: the raised fill needs a visible hover step.
+            surface_hover: egui::Color32::from_rgb(191, 191, 210),
+            well: egui::Color32::from_rgb(255, 255, 255),
+            stroke: egui::Color32::from_rgb(207, 207, 222),
+            fg: egui::Color32::from_rgb(31, 31, 31),
+            subdued: egui::Color32::from_rgb(108, 102, 75),
+            accent: egui::Color32::from_rgb(100, 74, 201),
+            on_accent: egui::Color32::from_rgb(255, 251, 235),
+            error: egui::Color32::from_rgb(203, 58, 42),
+            warning: egui::Color32::from_rgb(163, 77, 20),
+            ok: egui::Color32::from_rgb(20, 113, 10),
+            dark: false,
+        }
     }
 
-    /// egui default light visuals, with the same no-selectable-text rule and
-    /// font size as the dark theme.
-    pub(crate) fn setup_light_theme(ctx: &egui::Context, font_size: f32) {
-        ctx.set_visuals(egui::Visuals::light());
-        apply_text_style(ctx, font_size);
+    /// Solarized Dark: base03/base02 surfaces, base1/base0 text, blue accent,
+    /// Solarized red/orange/green semantics.
+    pub(crate) const fn solarized_dark() -> Self {
+        Self {
+            bg: egui::Color32::from_rgb(0, 43, 54),
+            surface: egui::Color32::from_rgb(7, 54, 66),
+            // base02 lifted toward base01; base01 itself leaves base1 text
+            // below 3:1.
+            surface_hover: egui::Color32::from_rgb(11, 57, 68),
+            well: egui::Color32::from_rgb(0, 33, 43),
+            stroke: egui::Color32::from_rgb(88, 110, 117),
+            fg: egui::Color32::from_rgb(147, 161, 161),
+            subdued: egui::Color32::from_rgb(131, 148, 150),
+            accent: egui::Color32::from_rgb(38, 139, 210),
+            on_accent: egui::Color32::from_rgb(0, 43, 54),
+            error: egui::Color32::from_rgb(220, 50, 47),
+            warning: egui::Color32::from_rgb(203, 75, 22),
+            ok: egui::Color32::from_rgb(133, 153, 0),
+            dark: true,
+        }
+    }
+
+    /// Solarized Light: base3/base2 surfaces, base02/base01 text, blue
+    /// accent. `surface_hover` and `well` are derived shades.
+    pub(crate) const fn solarized_light() -> Self {
+        Self {
+            bg: egui::Color32::from_rgb(253, 246, 227),
+            surface: egui::Color32::from_rgb(238, 232, 213),
+            // base2 darkened one step for the hover fill.
+            surface_hover: egui::Color32::from_rgb(230, 223, 204),
+            well: egui::Color32::from_rgb(255, 255, 255),
+            stroke: egui::Color32::from_rgb(147, 161, 161),
+            fg: egui::Color32::from_rgb(7, 54, 66),
+            subdued: egui::Color32::from_rgb(88, 110, 117),
+            accent: egui::Color32::from_rgb(38, 139, 210),
+            // base03 reads on the blue in both variants.
+            on_accent: egui::Color32::from_rgb(0, 43, 54),
+            error: egui::Color32::from_rgb(220, 50, 47),
+            warning: egui::Color32::from_rgb(203, 75, 22),
+            ok: egui::Color32::from_rgb(133, 153, 0),
+            dark: false,
+        }
+    }
+
+    /// Nord Dark: Polar Night (surfaces), Snow Storm (text), Frost accent,
+    /// Aurora semantics. `well` is Polar Night darkened.
+    pub(crate) const fn nord_dark() -> Self {
+        Self {
+            bg: egui::Color32::from_rgb(46, 52, 64),
+            surface: egui::Color32::from_rgb(59, 66, 82),
+            surface_hover: egui::Color32::from_rgb(67, 76, 94),
+            well: egui::Color32::from_rgb(36, 41, 51),
+            stroke: egui::Color32::from_rgb(76, 86, 106),
+            fg: egui::Color32::from_rgb(236, 239, 244),
+            subdued: egui::Color32::from_rgb(216, 222, 233),
+            accent: egui::Color32::from_rgb(136, 192, 208),
+            on_accent: egui::Color32::from_rgb(46, 52, 64),
+            error: egui::Color32::from_rgb(191, 97, 106),
+            warning: egui::Color32::from_rgb(235, 203, 139),
+            ok: egui::Color32::from_rgb(163, 190, 140),
+            dark: true,
+        }
+    }
+
+    /// Nord Light (derived): Snow Storm surfaces, Polar Night text, Frost
+    /// accent. The Aurora semantics are darkened to read on the light base;
+    /// `stroke`, `well` and the hover tint are derived.
+    pub(crate) const fn nord_light() -> Self {
+        Self {
+            bg: egui::Color32::from_rgb(236, 239, 244),
+            surface: egui::Color32::from_rgb(229, 233, 240),
+            surface_hover: egui::Color32::from_rgb(216, 222, 233),
+            well: egui::Color32::from_rgb(255, 255, 255),
+            stroke: egui::Color32::from_rgb(194, 203, 217),
+            fg: egui::Color32::from_rgb(46, 52, 64),
+            subdued: egui::Color32::from_rgb(76, 86, 106),
+            accent: egui::Color32::from_rgb(94, 129, 172),
+            on_accent: egui::Color32::from_rgb(255, 255, 255),
+            error: egui::Color32::from_rgb(176, 64, 74),
+            warning: egui::Color32::from_rgb(163, 93, 31),
+            ok: egui::Color32::from_rgb(79, 122, 55),
+            dark: false,
+        }
+    }
+
+    /// KDE Breeze light (native-theme's bundled preset): accent #3daee9,
+    /// bg #eff0f1, text #232629, surface #ffffff, muted #707d8a, border
+    /// #bcc0bf. The hover fill is a 15% accent tint over `bg`.
+    pub(crate) const fn system_light() -> Self {
+        Self {
+            bg: egui::Color32::from_rgb(239, 240, 241),
+            surface: egui::Color32::from_rgb(255, 255, 255),
+            surface_hover: egui::Color32::from_rgb(212, 230, 240),
+            well: egui::Color32::from_rgb(255, 255, 255),
+            stroke: egui::Color32::from_rgb(188, 192, 191),
+            fg: egui::Color32::from_rgb(35, 38, 41),
+            subdued: egui::Color32::from_rgb(112, 125, 138),
+            accent: egui::Color32::from_rgb(61, 174, 233),
+            on_accent: egui::Color32::from_rgb(252, 252, 252),
+            error: egui::Color32::from_rgb(218, 68, 83),
+            warning: egui::Color32::from_rgb(246, 116, 0),
+            ok: egui::Color32::from_rgb(39, 174, 96),
+            dark: false,
+        }
+    }
+
+    /// KDE Breeze dark (same preset): bg #202326, text #fcfcfc, surface
+    /// #141618, muted #a1a9b1, border #4d545b. The hover fill is a 15%
+    /// accent tint over `bg`.
+    pub(crate) const fn system_dark() -> Self {
+        Self {
+            bg: egui::Color32::from_rgb(32, 35, 38),
+            surface: egui::Color32::from_rgb(20, 22, 24),
+            surface_hover: egui::Color32::from_rgb(36, 56, 67),
+            well: egui::Color32::from_rgb(20, 22, 24),
+            stroke: egui::Color32::from_rgb(77, 84, 91),
+            fg: egui::Color32::from_rgb(252, 252, 252),
+            subdued: egui::Color32::from_rgb(161, 169, 177),
+            accent: egui::Color32::from_rgb(61, 174, 233),
+            on_accent: egui::Color32::from_rgb(252, 252, 252),
+            error: egui::Color32::from_rgb(218, 68, 83),
+            warning: egui::Color32::from_rgb(246, 116, 0),
+            ok: egui::Color32::from_rgb(39, 174, 96),
+            dark: true,
+        }
+    }
+
+    /// The variant a setting resolves to. `system` is `None` while the OS
+    /// theme is unknown; that falls back to the dark variant.
+    pub(crate) fn effective(
+        appearance: Appearance,
+        family: PaletteFamily,
+        system: Option<egui::Theme>,
+    ) -> Self {
+        let dark = match appearance {
+            Appearance::Dark => true,
+            Appearance::Light => false,
+            Appearance::System => system != Some(egui::Theme::Light),
+        };
+        if dark {
+            Self::dark(family)
+        } else {
+            Self::light(family)
+        }
+    }
+
+    pub(crate) fn dark(family: PaletteFamily) -> Self {
+        match family {
+            PaletteFamily::Dracula => Self::dracula_dark(),
+            PaletteFamily::Solarized => Self::solarized_dark(),
+            PaletteFamily::Nord => Self::nord_dark(),
+            PaletteFamily::System => Self::system_dark(),
+        }
+    }
+
+    pub(crate) fn light(family: PaletteFamily) -> Self {
+        match family {
+            PaletteFamily::Dracula => Self::alucard_light(),
+            PaletteFamily::Solarized => Self::solarized_light(),
+            PaletteFamily::Nord => Self::nord_light(),
+            PaletteFamily::System => Self::system_light(),
+        }
+    }
+
+    /// Every named token, for the completeness test.
+    #[cfg(test)]
+    pub(crate) fn tokens(&self) -> [(&'static str, egui::Color32); 12] {
+        [
+            ("bg", self.bg),
+            ("surface", self.surface),
+            ("surface_hover", self.surface_hover),
+            ("well", self.well),
+            ("stroke", self.stroke),
+            ("fg", self.fg),
+            ("subdued", self.subdued),
+            ("accent", self.accent),
+            ("on_accent", self.on_accent),
+            ("error", self.error),
+            ("warning", self.warning),
+            ("ok", self.ok),
+        ]
+    }
+}
+
+/// Geometry-only chrome, independent of colour. The System family defaults to
+/// Breeze; every other family keeps Photon's tight chrome. The render harness
+/// can combine any variant with either profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ChromeProfile {
+    /// Photon's current chrome (egui defaults, 2 px widgets, 6 px windows).
+    #[default]
+    Photon,
+    /// KDE Breeze metrics: 5 px widgets, 8 px windows/menus, 32 px controls,
+    /// 6 px padding and spacing, 8 px margins.
+    Breeze,
+}
+
+impl ChromeProfile {
+    pub(crate) const fn widget_radius(self) -> u8 {
+        match self {
+            ChromeProfile::Photon => 2,
+            ChromeProfile::Breeze => 5,
+        }
+    }
+
+    pub(crate) const fn large_radius(self) -> u8 {
+        match self {
+            ChromeProfile::Photon => 6,
+            ChromeProfile::Breeze => 8,
+        }
+    }
+
+    /// Spacing for this profile. Breeze's menu-item padding (7/6) has no
+    /// separate egui seam and shares `button_padding` (6/6). Line height,
+    /// focus-ring width and icon sizes are not mapped either.
+    pub(crate) fn spacing(self) -> egui::Spacing {
+        let mut spacing = egui::Spacing::default();
+        if self == ChromeProfile::Breeze {
+            spacing.button_padding = egui::vec2(6.0, 6.0);
+            spacing.interact_size.y = 32.0;
+            spacing.item_spacing = egui::vec2(6.0, 6.0);
+            spacing.window_margin = egui::Margin::same(8);
+            spacing.menu_margin = egui::Margin::same(8);
+            spacing.tooltip_width = 300.0;
+        }
+        spacing
+    }
+}
+
+impl PaletteFamily {
+    /// The chrome profile the family uses when no explicit profile is passed
+    /// (the harness passes one for the combined demos).
+    pub(crate) fn default_chrome(self) -> ChromeProfile {
+        match self {
+            PaletteFamily::System => ChromeProfile::Breeze,
+            PaletteFamily::Dracula | PaletteFamily::Solarized | PaletteFamily::Nord => {
+                ChromeProfile::Photon
+            }
+        }
+    }
+}
+
+/// Context key for the palette in use.
+const PALETTE_KEY: &str = "photon_palette";
+
+/// The active palette. Falls back to Dracula dark before the first
+/// [`PhotonApp::apply_theme`] (and in tests that never apply a theme).
+pub(crate) fn palette(ctx: &egui::Context) -> Palette {
+    ctx.data(|data| data.get_temp::<Palette>(egui::Id::new(PALETTE_KEY)))
+        .unwrap_or_else(Palette::dracula_dark)
+}
+
+impl crate::app::PhotonApp {
+    /// Apply `palette` and `profile` to egui and publish the palette for
+    /// [`palette`] readers.
+    pub(crate) fn apply_theme(
+        ctx: &egui::Context,
+        palette: &Palette,
+        profile: ChromeProfile,
+        font_size: f32,
+    ) {
+        let theme = if palette.dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        };
+        // Keep egui's active theme style in step with the variant, so popups
+        // and windows that resolve the theme themselves see the same mode.
+        ctx.set_theme(theme);
+
+        let mut visuals = if palette.dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
+
+        visuals.panel_fill = palette.bg;
+        visuals.window_fill = palette.bg;
+        visuals.extreme_bg_color = palette.well;
+        visuals.faint_bg_color = palette.surface;
+        visuals.code_bg_color = palette.surface;
+        visuals.hyperlink_color = palette.accent;
+        visuals.weak_text_color = Some(palette.subdued);
+        visuals.warn_fg_color = palette.warning;
+        visuals.error_fg_color = palette.error;
+        visuals.window_stroke = egui::Stroke::new(1.0_f32, palette.stroke);
+        visuals.window_corner_radius = egui::CornerRadius::same(profile.large_radius());
+        visuals.menu_corner_radius = egui::CornerRadius::same(profile.large_radius());
+        visuals.selection.bg_fill = palette.accent;
+        visuals.selection.stroke = egui::Stroke::new(1.0_f32, palette.on_accent);
+
+        // Buttons and checkboxes read `weak_bg_fill`/`bg_fill` per state, so
+        // both must be set: a raised surface at rest, a lifted hover, and the
+        // accent when pressed.
+        let radius = egui::CornerRadius::same(profile.widget_radius());
+        // Breeze draws a 1 px border on resting controls; Photon's tight
+        // profile stays borderless.
+        let control_stroke = if profile == ChromeProfile::Breeze {
+            egui::Stroke::new(1.0_f32, palette.stroke)
+        } else {
+            egui::Stroke::NONE
+        };
+        visuals.widgets.noninteractive.weak_bg_fill = palette.bg;
+        visuals.widgets.noninteractive.bg_fill = palette.bg;
+        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, palette.fg);
+        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, palette.stroke);
+        visuals.widgets.noninteractive.corner_radius = radius;
+
+        visuals.widgets.inactive.weak_bg_fill = palette.surface;
+        visuals.widgets.inactive.bg_fill = palette.surface;
+        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, palette.fg);
+        visuals.widgets.inactive.bg_stroke = control_stroke;
+        visuals.widgets.inactive.corner_radius = radius;
+
+        visuals.widgets.hovered.weak_bg_fill = palette.surface_hover;
+        visuals.widgets.hovered.bg_fill = palette.surface_hover;
+        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.5_f32, palette.fg);
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, palette.fg);
+        visuals.widgets.hovered.corner_radius = radius;
+
+        visuals.widgets.active.weak_bg_fill = palette.accent;
+        visuals.widgets.active.bg_fill = palette.accent;
+        // Text over the accent pressed fill. egui derives
+        // `strong_text_color()` from this colour, so `ui.strong` text and an
+        // uncoloured `Spinner` would paint in `on_accent`; both set a colour
+        // explicitly (see `ui::batch_window::header_label`, `ui::overlay`).
+        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5_f32, palette.on_accent);
+        visuals.widgets.active.bg_stroke = control_stroke;
+        visuals.widgets.active.corner_radius = radius;
+
+        // Open menu/combo background.
+        visuals.widgets.open.weak_bg_fill = palette.surface_hover;
+        visuals.widgets.open.bg_fill = palette.surface_hover;
+        visuals.widgets.open.fg_stroke = egui::Stroke::new(1.0_f32, palette.fg);
+        visuals.widgets.open.bg_stroke = control_stroke;
+        visuals.widgets.open.corner_radius = radius;
+
+        ctx.set_visuals(visuals);
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new(PALETTE_KEY), *palette));
+        apply_style(ctx, profile.spacing(), font_size);
+    }
+
+    /// Re-apply the palette and chrome the current settings resolve to. Also
+    /// records the system theme the palette was derived from, so
+    /// `sync_system_theme` can detect OS theme changes.
+    pub(crate) fn apply_current_theme(&mut self, ctx: &egui::Context) {
+        let system = ctx.system_theme();
+        let palette = Palette::effective(self.settings.appearance, self.settings.palette, system);
+        let profile = self.settings.palette.default_chrome();
+        Self::apply_theme(ctx, &palette, profile, self.settings.font_size);
+        self.last_system_theme = if self.settings.appearance == Appearance::System {
+            system
+        } else {
+            None
+        };
+    }
+
+    /// Follow the OS theme while `Appearance::System` is selected: re-apply
+    /// whenever the reported theme changes, including unknown → known.
+    pub(crate) fn sync_system_theme(&mut self, ctx: &egui::Context) {
+        if self.settings.appearance != Appearance::System {
+            self.last_system_theme = None;
+            return;
+        }
+        let system = ctx.system_theme();
+        if self.last_system_theme != system {
+            self.apply_current_theme(ctx);
+        }
     }
 
     pub(crate) fn load_custom_font(ctx: &egui::Context) {
@@ -101,11 +470,13 @@ impl PhotonApp {
     }
 }
 
-/// Apply the shared text style: no selectable text anywhere (Photon is a
-/// viewer — egui's selectable labels engage a text-selection cursor with its
-/// own scroll behavior), and the user's font size on every text style.
-fn apply_text_style(ctx: &egui::Context, font_size: f32) {
+/// Apply the shared text style and spacing: no selectable text anywhere
+/// (Photon is a viewer — egui's selectable labels engage a text-selection
+/// cursor with its own scroll behavior), the user's font size on every text
+/// style, and the chrome profile's geometry.
+fn apply_style(ctx: &egui::Context, spacing: egui::Spacing, font_size: f32) {
     let mut style = (*ctx.global_style()).clone();
+    style.spacing = spacing;
     style.interaction.selectable_labels = false;
     for text_style in [
         egui::TextStyle::Body,
@@ -118,4 +489,231 @@ fn apply_text_style(ctx: &egui::Context, font_size: f32) {
         }
     }
     ctx.set_global_style(style);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// sRGB relative luminance (WCAG 2.x).
+    fn relative_luminance(color: egui::Color32) -> f32 {
+        fn linear(value: u8) -> f32 {
+            let channel = value as f32 / 255.0;
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+    }
+
+    fn contrast_ratio(a: egui::Color32, b: egui::Color32) -> f32 {
+        let (a, b) = (relative_luminance(a), relative_luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// Legibility floors per token role. Breeze publishes its warning/success
+    /// tones as fill colours; they sit below normal-text guidance, so those
+    /// roles and `on_accent` use the lower floors and are used for short
+    /// labels and icons.
+    const MIN_FG: f32 = 5.5;
+    const MIN_SUBDUED: f32 = 3.5;
+    const MIN_ERROR: f32 = 3.0;
+    const MIN_WARNING: f32 = 2.4;
+    const MIN_OK: f32 = 2.5;
+    const MIN_ON_ACCENT: f32 = 2.4;
+    const MIN_ON_SURFACE: f32 = 4.0;
+
+    fn variants() -> [(&'static str, Palette); 8] {
+        [
+            ("Dracula Dark", Palette::dracula_dark()),
+            ("Alucard Light", Palette::alucard_light()),
+            ("Solarized Light", Palette::solarized_light()),
+            ("Solarized Dark", Palette::solarized_dark()),
+            ("Nord Light", Palette::nord_light()),
+            ("Nord Dark", Palette::nord_dark()),
+            ("System Light", Palette::system_light()),
+            ("System Dark", Palette::system_dark()),
+        ]
+    }
+
+    fn assert_legible(name: &str, palette: Palette) {
+        let ratio = |a, b| contrast_ratio(a, b);
+        let check = |token: &str, color, floor: f32, against| {
+            let value = ratio(color, against);
+            assert!(
+                value >= floor,
+                "{name}: {token} {value:.2} < {floor} (against {against:?})"
+            );
+        };
+        check("fg/bg", palette.fg, MIN_FG, palette.bg);
+        check("subdued/bg", palette.subdued, MIN_SUBDUED, palette.bg);
+        check("error/bg", palette.error, MIN_ERROR, palette.bg);
+        check("warning/bg", palette.warning, MIN_WARNING, palette.bg);
+        check("ok/bg", palette.ok, MIN_OK, palette.bg);
+        check(
+            "on_accent/accent",
+            palette.on_accent,
+            MIN_ON_ACCENT,
+            palette.accent,
+        );
+        // Raised surfaces carry the same text; guard their hover and rest
+        // fills too.
+        check("fg/surface", palette.fg, MIN_ON_SURFACE, palette.surface);
+        check(
+            "fg/surface_hover",
+            palette.fg,
+            MIN_ON_SURFACE,
+            palette.surface_hover,
+        );
+    }
+
+    #[test]
+    fn every_variant_meets_the_contrast_floor() {
+        for (name, palette) in variants() {
+            assert_legible(name, palette);
+        }
+    }
+
+    #[test]
+    fn every_variant_fills_the_token_set() {
+        let expected = [
+            "bg",
+            "surface",
+            "surface_hover",
+            "well",
+            "stroke",
+            "fg",
+            "subdued",
+            "accent",
+            "on_accent",
+            "error",
+            "warning",
+            "ok",
+        ];
+        for (name, palette) in variants() {
+            let tokens = palette.tokens();
+            assert_eq!(tokens.len(), expected.len(), "{name}: token count");
+            for (index, (token, color)) in tokens.iter().enumerate() {
+                assert_eq!(*token, expected[index], "{name}: token order");
+                assert_ne!(
+                    *color,
+                    egui::Color32::TRANSPARENT,
+                    "{name}: {token} is transparent"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn appearance_selects_the_variant_and_falls_back_to_dark() {
+        assert_eq!(
+            Palette::effective(
+                Appearance::Light,
+                PaletteFamily::Nord,
+                Some(egui::Theme::Dark)
+            ),
+            Palette::nord_light()
+        );
+        assert_eq!(
+            Palette::effective(
+                Appearance::Dark,
+                PaletteFamily::Nord,
+                Some(egui::Theme::Light)
+            ),
+            Palette::nord_dark()
+        );
+        assert_eq!(
+            Palette::effective(
+                Appearance::System,
+                PaletteFamily::Solarized,
+                Some(egui::Theme::Light)
+            ),
+            Palette::solarized_light()
+        );
+        assert_eq!(
+            Palette::effective(
+                Appearance::System,
+                PaletteFamily::Solarized,
+                Some(egui::Theme::Dark)
+            ),
+            Palette::solarized_dark()
+        );
+        // Unknown system theme: dark variant.
+        assert_eq!(
+            Palette::effective(Appearance::System, PaletteFamily::Dracula, None),
+            Palette::dracula_dark()
+        );
+    }
+
+    #[test]
+    fn follow_system_reapplies_on_change_and_unknown() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::PhotonApp::new();
+        app.settings.appearance = Appearance::System;
+        app.settings.palette = PaletteFamily::Nord;
+
+        let pass = |system: Option<egui::Theme>, app: &mut crate::app::PhotonApp| {
+            ctx.begin_pass(egui::RawInput {
+                system_theme: system,
+                ..Default::default()
+            });
+            app.sync_system_theme(&ctx);
+            let active = palette(&ctx);
+            let _ = ctx.end_pass();
+            active
+        };
+
+        assert_eq!(
+            pass(Some(egui::Theme::Dark), &mut app),
+            Palette::nord_dark()
+        );
+        // A reported change re-applies that frame.
+        assert_eq!(
+            pass(Some(egui::Theme::Light), &mut app),
+            Palette::nord_light()
+        );
+        // Losing the report falls back to the dark variant.
+        assert_eq!(pass(None, &mut app), Palette::nord_dark());
+        // Unknown -> known also re-applies.
+        assert_eq!(
+            pass(Some(egui::Theme::Light), &mut app),
+            Palette::nord_light()
+        );
+    }
+
+    #[test]
+    fn breeze_profile_carries_its_geometry() {
+        let spacing = ChromeProfile::Breeze.spacing();
+        assert_eq!(spacing.interact_size.y, 32.0);
+        assert_eq!(spacing.button_padding, egui::vec2(6.0, 6.0));
+        assert_eq!(spacing.item_spacing, egui::vec2(6.0, 6.0));
+        assert_eq!(spacing.window_margin, egui::Margin::same(8));
+        assert_eq!(spacing.menu_margin, egui::Margin::same(8));
+        assert_eq!(spacing.tooltip_width, 300.0);
+        assert_eq!(ChromeProfile::Breeze.widget_radius(), 5);
+        assert_eq!(ChromeProfile::Breeze.large_radius(), 8);
+        // Photon keeps egui's tighter defaults.
+        let photon = ChromeProfile::Photon.spacing();
+        assert_eq!(photon, egui::Spacing::default());
+        assert_eq!(ChromeProfile::Photon.widget_radius(), 2);
+    }
+
+    #[test]
+    fn system_family_uses_breeze_chrome_by_default() {
+        assert_eq!(
+            PaletteFamily::System.default_chrome(),
+            ChromeProfile::Breeze
+        );
+        assert_eq!(
+            PaletteFamily::Dracula.default_chrome(),
+            ChromeProfile::Photon
+        );
+        assert_eq!(
+            PaletteFamily::Solarized.default_chrome(),
+            ChromeProfile::Photon
+        );
+        assert_eq!(PaletteFamily::Nord.default_chrome(), ChromeProfile::Photon);
+    }
 }

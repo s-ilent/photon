@@ -87,13 +87,14 @@ src/
 │   ├── settings_window.rs # Preferences window (its own OS child window via show_viewport_immediate): master-detail categories — General / View / Shortcuts — with live-applied settings.
 │   ├── batch_window.rs  # Batch Convert window (its own OS child window via show_viewport_immediate): file table, format/quality/folder, operation chain (incl. convolution filters), recipe text in/out, non-blocking run, determinate progress + per-file status.
 │   ├── info_window.rs   # Image Information window: File/Image/Metadata rows from the probe + the Exif tag table; background probe with automatic re-probe on target change.
+│   ├── widgets.rs       # Token-drawn keycaps for shortcut hints (menus, Shortcuts page) and chips for info-bar state readouts.
 │   └── overlay.rs       # Centre-screen status overlay (spinner / error / unsupported) + loading text.
 └── app/
     ├── loader.rs        # Worker thread (decode + GPU tile upload), LRU texture cache, speculative neighbor preload, directory load + watcher, sorting.
     ├── mouse_map.rs     # Gesture → action mapping behind the mouse presets (Roadmap §10): MouseGesture/MouseAction/MousePreset(s), per-gesture allowed actions, config fallback.
     ├── canvas.rs        # Image workspace: zoom/pan/selection drawing, checkerboard background, input handling per mouse mode.
     ├── view.rs          # Fit/zoom geometry (Roadmap §3): FitMode, FitWindow (window targets image + chrome for 100%), fit_zoom, fit_window_size, canvas_for_window, zoom_limits (adaptive, image-derived), zoom_to_fill, zoom_to_desktop, centered_window_pos, ZoomLock, image_pixel_at, html_hex, tile_offsets. All wired into canvas/info bar/Settings/View menu.
-    ├── settings.rs      # AppSettings + SortMode + ZoomReset (split out of app.rs), re-exported from app.rs so paths are unchanged.
+    ├── settings.rs      # AppSettings + Appearance + PaletteFamily + SortMode + ZoomReset (split out of app.rs), re-exported from app.rs so paths are unchanged.
     ├── batch.rs         # Batch conversion engine (Roadmap §5): SaveOptions, OutputFormat, ConversionJob, convert_file/run_batch(_with_progress) (`rayon` par_iter driver). Driven by the Batch Convert window; ops come from `image_op`.
     ├── image_op.rs      # The shared operation vocabulary (Roadmap §1): ImageOp (directional rotates, flips, grayscale/negative, Resize{w,h,filter}, Filter, Crop-as-margins), apply(), ResampleFilter/FilterKind/convolve, and the Appendix-B text form (to_cli/from_cli, recipe_text/parse_recipe) shared by batch recipes and the CLI.
     ├── cli.rs           # The chainable command line (Roadmap §10): --switch argv parsing into a launch (op chain, playlist paths, --save target with pre-flight), the usage text, and check_cli_launch (applies the chain + save once the first image displays).
@@ -103,7 +104,7 @@ src/
     ├── clipboard.rs     # Copy (with optional crop from selection) and paste via arboard; current_rgba() source of truth for displayed bytes.
     ├── config.rs        # Settings persistence: config.ron via serde + RON, config dir via the directories crate.
     ├── saver.rs         # Save / Save Selection As: rfd save-as dialog, background encode, bottom-bar status feedback.
-    └── theme.rs         # Dracula color theme + custom font loading from ../font.ttf.
+    └── theme.rs         # Palette families (8 light/dark variants), chrome profiles, custom font.
 ```
 
 ### Key types and enums (in `src/app.rs` and `src/app/settings.rs`)
@@ -116,7 +117,7 @@ src/
 - `SaveStatus` — transient bottom-bar message for save success/failure (set by `app/saver.rs`, polled via `check_save_status`).
 - `MouseMode::{Browse, Navigate, Select}` — cycles with Tab/Backslash and selects one of the three mouse presets (`MousePreset`, `app/mouse_map.rs`); the canvas resolves each gesture through it.
 - `SortMode` — six modes (alphabetical, alphabetical desc, date modified newest/oldest, file size largest/smallest). Applied to `self.images` in `sort_images`.
-- `AppSettings` (in `app/settings.rs`) — user-facing settings exposed in the Settings window (theme, font size, scale-to-fit, sharp scaling, checkerboard background, tile-repeat, zoom-reset, fit mode, fit window, lock zoom, sort mode), plus persisted layout state not shown there: sidebar width and open flag, and the Preferences / Image Information / Convert open flags. Re-exported from `app.rs`.
+- `AppSettings` (in `app/settings.rs`) — user-facing settings exposed in the Settings window (appearance, palette family, font size, scale-to-fit, sharp scaling, checkerboard background, tile-repeat, zoom-reset, fit mode, fit window, lock zoom, sort mode), plus persisted layout state not shown there: sidebar width and open flag, and the Preferences / Image Information / Convert open flags. Re-exported from `app.rs`.
 
 ### Runtime architecture (concurrency model)
 
@@ -159,7 +160,7 @@ Each mouse mode is a **preset of a gesture → action mapping** (`app/mouse_map.
 
 ### Custom font and theme
 
-`font.ttf` at the repo root is `include_bytes!`'d in `theme.rs` and inserted as the first priority in both the `Proportional` and `Monospace` font families. The dark theme is a hand-rolled Dracula palette applied via `ctx.set_visuals(...)` on the first frame (guarded by a `static AtomicBool STARTUP` in `main.rs`). Light mode uses egui defaults. Font size is adjustable in Settings and re-applies the theme.
+`font.ttf` at the repo root is `include_bytes!`'d in `theme.rs` and inserted as the first priority in both the `Proportional` and `Monospace` font families. `AppSettings` carries two independent theme settings: `appearance` (Dark / Light / Follow system) and `palette` family (Dracula / Solarized / Nord / System). Every family supplies a light and a dark variant (`theme::Palette`, 12 named tokens); the appearance selects the variant, and Follow system re-applies on OS theme changes (unknown falls back to dark). The System family also selects the Breeze chrome profile (geometry: radii, control height, padding, spacing, margins, tooltip width); the profile is independent of the palette, and other families keep Photon's tight chrome. UI code reads colours through `theme::palette(ctx)`. Font size is adjustable in Settings and re-applies the active theme. `src/ui/widgets.rs` holds the token-drawn keycap and chip widgets.
 
 ---
 

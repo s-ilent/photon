@@ -136,13 +136,14 @@ impl app::PhotonApp {
                         if command.starts_menu_section() {
                             ui.separator();
                         }
-                        let mut button = egui::Button::new(command.label());
-                        if let Some(text) = command.shortcut_text(ctx, &self.bindings) {
-                            button = button.shortcut_text(text);
-                        }
-                        if ui
-                            .add_enabled(self.command_enabled(command), button)
-                            .clicked()
+                        let shortcut = command.shortcut_text(ctx, &self.bindings);
+                        if crate::ui::widgets::menu_shortcut_item(
+                            ui,
+                            command.label(),
+                            shortcut.as_deref(),
+                            self.command_enabled(command),
+                        )
+                        .clicked()
                         {
                             ui.close();
                             self.run_command(command, ctx);

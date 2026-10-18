@@ -4,6 +4,7 @@ use egui_phosphor::regular as icons;
 
 impl PhotonApp {
     pub(crate) fn ui_status_overlay(&self, ctx: &egui::Context, state: StatusOverlay) {
+        let palette = theme::palette(ctx);
         egui::Area::new(egui::Id::new("status_overlay"))
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             // Background order: above the canvas, below tool windows — the
@@ -12,24 +13,24 @@ impl PhotonApp {
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| match state {
                     StatusOverlay::NoImages => {
-                        ui.add(overlay_label("No images loaded.", theme::SUBDUED));
+                        ui.add(overlay_label("No images loaded.", palette.subdued));
                     }
                     StatusOverlay::Loading(msg) => {
-                        ui.add(egui::widgets::Spinner::new().size(32.0).color(theme::FG));
+                        ui.add(egui::widgets::Spinner::new().size(32.0).color(palette.fg));
                         ui.add_space(8.0);
-                        ui.add(overlay_label(&msg, theme::FG));
+                        ui.add(overlay_label(&msg, palette.fg));
                     }
                     StatusOverlay::Error(err) => {
                         ui.label(egui::RichText::new(icons::X_CIRCLE).size(32.0));
                         ui.add_space(8.0);
-                        ui.add(overlay_label(&format!("Error: {}", err), theme::RED));
+                        ui.add(overlay_label(&format!("Error: {}", err), palette.error));
                     }
                     StatusOverlay::UnsupportedFormat(filename) => {
                         ui.label(egui::RichText::new(icons::QUESTION).size(32.0));
                         ui.add_space(8.0);
                         ui.add(overlay_label(
                             &format!("Unsupported format: {}", filename),
-                            theme::ORANGE,
+                            palette.warning,
                         ));
                     }
                 });

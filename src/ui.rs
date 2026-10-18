@@ -7,6 +7,7 @@ mod render_checks;
 pub(crate) mod settings_window;
 pub(crate) mod sidebar;
 pub(crate) mod toolbar;
+pub(crate) mod widgets;
 
 use eframe::egui;
 

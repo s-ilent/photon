@@ -13,7 +13,7 @@ use crate::commands::Command;
 use crate::render;
 
 pub(crate) use mouse_map::{MouseAction, MouseGesture, MousePreset, MousePresets};
-pub(crate) use settings::{AppSettings, Side, SortMode, ZoomReset};
+pub(crate) use settings::{AppSettings, Appearance, PaletteFamily, Side, SortMode, ZoomReset};
 
 // Submodule Declarations
 mod canvas;
@@ -39,8 +39,8 @@ pub(crate) mod image_op;
 // Headers-only metadata probe behind the Image Information window (Roadmap §9).
 pub(crate) mod image_info;
 pub(crate) mod settings;
-// Dracula palette + theme setup; the palette consts are shared with the UI
-// modules (sidebar, overlay).
+// Named palette tokens + theme setup. UI modules read the active palette
+// through `theme::palette(ctx)`.
 pub(crate) mod theme;
 // Fit/zoom geometry (Roadmap.md §3): `fit_zoom`/`zoom_limits`/`ZoomLock` are
 // wired into the canvas, `zoom_percent_label` into the info bar,
@@ -311,6 +311,9 @@ pub struct PhotonApp {
     pub(crate) displayed_image: Option<Arc<render::RenderImage>>,
     pub(crate) settings: AppSettings,
     pub(crate) last_font_size: f32,
+    /// System theme the current palette was derived from, while
+    /// `Appearance::System` is selected; `None` otherwise.
+    pub(crate) last_system_theme: Option<egui::Theme>,
     pub(crate) settings_open: bool,
     pub(crate) is_pasted: bool,
     pub(crate) needs_fit: bool,
@@ -412,6 +415,7 @@ impl PhotonApp {
             displayed_image: None,
             settings: AppSettings::default(),
             last_font_size: 16.0,
+            last_system_theme: None,
             settings_open: false,
             is_pasted: false,
             needs_fit: false,

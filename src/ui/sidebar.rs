@@ -99,10 +99,11 @@ fn sidebar_row(
         .allocate_response(egui::vec2(ui.available_width(), row_height), egui::Sense::click())
         .on_hover_text(path.display().to_string());
 
+    let palette = app::theme::palette(ui.ctx());
     let fill = if is_selected {
-        Some(app::theme::PURPLE)
+        Some(palette.accent)
     } else if response.hovered() {
-        Some(app::theme::SURFACE_HOVER)
+        Some(palette.surface_hover)
     } else {
         None
     };
@@ -110,11 +111,11 @@ fn sidebar_row(
         ui.painter().rect_filled(response.rect, 0.0, fill);
     }
 
-    // Dark text reads on the accent selection fill.
+    // Selection text uses the palette's on-accent token.
     let text_color = if is_selected {
-        app::theme::BG
+        palette.on_accent
     } else {
-        app::theme::FG
+        palette.fg
     };
     let font = egui::TextStyle::Body.resolve(ui.style());
     let max_width = (response.rect.width() - 16.0).max(0.0);

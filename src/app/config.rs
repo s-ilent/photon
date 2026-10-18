@@ -29,11 +29,22 @@ pub(crate) fn config_path() -> Option<PathBuf> {
 
 /// Parse settings from RON text. Missing or unknown fields fall back to
 /// defaults; a malformed file yields defaults (the caller warns).
+///
+/// Configs written before `appearance` existed carry `dark_mode: bool`; it
+/// maps to `Dark`/`Light` so the loaded look is unchanged.
 pub(crate) fn parse_config(text: &str) -> AppSettings {
-    ron::from_str(text).unwrap_or_else(|e| {
+    let mut settings: AppSettings = ron::from_str(text).unwrap_or_else(|e| {
         log::warn!("Config: failed to parse config.ron ({}), using defaults", e);
         AppSettings::default()
-    })
+    });
+    if let Some(dark) = settings.legacy_dark_mode.take() {
+        settings.appearance = if dark {
+            crate::app::Appearance::Dark
+        } else {
+            crate::app::Appearance::Light
+        };
+    }
+    settings
 }
 
 /// Serialize settings to pretty RON.
@@ -108,7 +119,7 @@ impl PhotonApp {
 mod tests {
     use super::*;
     use crate::app::view::FitMode;
-    use crate::app::{SortMode, ZoomReset};
+    use crate::app::{Appearance, PaletteFamily, SortMode, ZoomReset};
 
     #[test]
     fn empty_config_yields_defaults() {
@@ -118,7 +129,9 @@ mod tests {
     #[test]
     fn roundtrip_preserves_settings() {
         let settings = AppSettings {
-            dark_mode: false,
+            appearance: Appearance::Light,
+            palette: PaletteFamily::Nord,
+            legacy_dark_mode: None,
             font_size: 24.0,
             scale_to_fit: false,
             use_sharp_scaling: true,
@@ -200,7 +213,7 @@ mod tests {
     #[test]
     fn partial_config_fills_defaults() {
         let parsed = parse_config("(\n    dark_mode: false,\n)");
-        assert!(!parsed.dark_mode);
+        assert_eq!(parsed.appearance, Appearance::Light);
         assert_eq!(parsed.zoom_reset, ZoomReset::DimensionChange);
         assert_eq!(parsed.font_size, 16.0);
     }
@@ -209,6 +222,36 @@ mod tests {
     fn partial_config_without_fit_mode_defaults_to_reduce_only() {
         let parsed = parse_config("(\n    dark_mode: false,\n)");
         assert_eq!(parsed.fit_mode, FitMode::ReduceOnly);
+    }
+
+    #[test]
+    fn old_dark_mode_migrates_to_appearance() {
+        assert_eq!(
+            parse_config("(\n    dark_mode: false,\n)").appearance,
+            Appearance::Light
+        );
+        assert_eq!(
+            parse_config("(\n    dark_mode: true,\n)").appearance,
+            Appearance::Dark
+        );
+    }
+
+    #[test]
+    fn appearance_and_palette_roundtrip_without_the_legacy_field() {
+        let settings = AppSettings {
+            appearance: Appearance::System,
+            palette: PaletteFamily::Solarized,
+            ..AppSettings::default()
+        };
+        let text = serialize_settings(&settings);
+        assert!(
+            !text.contains("dark_mode"),
+            "legacy field must not be written"
+        );
+        let parsed = parse_config(&text);
+        assert_eq!(parsed.appearance, Appearance::System);
+        assert_eq!(parsed.palette, PaletteFamily::Solarized);
+        assert_eq!(parsed.legacy_dark_mode, None);
     }
 
     #[test]

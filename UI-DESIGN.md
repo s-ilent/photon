@@ -127,9 +127,34 @@ Placement rule for a new command — ask what it touches:
 
 ## 7. Theme
 
-- Dracula palette via `app/theme.rs`; light mode is egui defaults.
-- Widgets take colours from the theme/style — never hardcode a colour.
-- Font size changes go through Settings, which re-applies the theme.
+- Two independent settings: **Appearance** (Dark / Light / Follow system) and
+  **Palette** (Dracula / Solarized / Nord / System). Every family has a light
+  and a dark variant; the appearance selects it. Follow system reads the OS
+  dark/light report, re-applies when it changes, and falls back to the dark
+  variant while the report is unknown.
+- Every variant fills the same named tokens (`app/theme.rs`): `bg`
+  window/panel fill, `surface` raised fill at rest, `surface_hover` hover
+  fill, `well` text-edit/scroll background, `stroke` separators and borders,
+  `fg` primary text, `subdued` secondary text, `accent` selection and pressed
+  fill, `on_accent` text/icons over the accent, and `error`, `warning`, `ok`.
+- **Chrome profile** (geometry, never colour) is separate: Photon uses tight
+  egui defaults; the System family uses the Breeze profile (5 px widgets,
+  8 px windows/menus, 32 px control height, 6 px padding and spacing, 8 px
+  margins, 300 px tooltip width). The render harness can pair any variant with
+  either profile.
+- Widgets read colours through `theme::palette(ctx)` — never hardcode one.
+  Pressed/active text is `on_accent` (egui derives `strong_text_color()` from
+  it); the selection fill is `accent`; the sidebar selection text is
+  `on_accent`.
+- Contrast rule (tested per variant): `fg/bg` ≥ 5.5, `subdued/bg` ≥ 3.5,
+  `error/bg` ≥ 3.0, `warning/bg` ≥ 2.4, `ok/bg` ≥ 2.5,
+  `on_accent/accent` ≥ 2.4, and `fg` on `surface`/`surface_hover` ≥ 4.0.
+  The semantic and on-accent floors are lower because Breeze publishes its
+  warning/success and selection-text tones as fill colours; those roles are
+  used for short labels and icons.
+- Keycaps show shortcut chords (one cap per `+` part); chips show compact
+  state readouts. Both draw only tokens.
+- Font size changes go through Settings, which re-applies the active theme.
 
 ## 8. Verification
 

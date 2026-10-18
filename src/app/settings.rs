@@ -23,6 +23,59 @@ impl SortMode {
     }
 }
 
+/// Light, dark, or follow the OS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Appearance {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+impl Appearance {
+    pub fn label(self) -> &'static str {
+        match self {
+            Appearance::Dark => "Dark",
+            Appearance::Light => "Light",
+            Appearance::System => "Follow system",
+        }
+    }
+
+    pub const ALL: [Appearance; 3] = [Appearance::Dark, Appearance::Light, Appearance::System];
+}
+
+/// The colour family. Each family has a light and a dark variant; the
+/// appearance setting picks which one is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaletteFamily {
+    #[default]
+    Dracula,
+    Solarized,
+    Nord,
+    /// A curated KDE Breeze imitation (Qt-like chrome, blue accent).
+    System,
+}
+
+impl PaletteFamily {
+    pub fn label(self) -> &'static str {
+        match self {
+            PaletteFamily::Dracula => "Dracula",
+            PaletteFamily::Solarized => "Solarized",
+            PaletteFamily::Nord => "Nord",
+            PaletteFamily::System => "System",
+        }
+    }
+
+    pub const ALL: [PaletteFamily; 4] = [
+        PaletteFamily::Dracula,
+        PaletteFamily::Solarized,
+        PaletteFamily::Nord,
+        PaletteFamily::System,
+    ];
+}
+
 /// When the view resets (back to fit) on an image switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,7 +123,19 @@ impl Side {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
-    pub dark_mode: bool,
+    /// Light, dark, or follow the OS (`theme::Palette::effective`).
+    pub appearance: Appearance,
+    /// The colour family; `appearance` selects its light or dark variant.
+    pub palette: PaletteFamily,
+    /// Pre-`appearance` config field (`dark_mode: bool`). Read for migration
+    /// and consumed by `config::parse_config`; never written back.
+    #[serde(
+        rename = "dark_mode",
+        default,
+        skip_serializing,
+        deserialize_with = "deserialize_legacy_dark_mode"
+    )]
+    pub legacy_dark_mode: Option<bool>,
     pub font_size: f32,
     pub scale_to_fit: bool,
     pub use_sharp_scaling: bool,
@@ -114,10 +179,45 @@ pub struct AppSettings {
     pub mouse_presets: crate::app::MousePresets,
 }
 
+/// Read the old `dark_mode: bool` field. Old configs write a bare bool; a
+/// missing field keeps the default (`None`).
+fn deserialize_legacy_dark_mode<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct LegacyDarkMode;
+
+    impl<'de> serde::de::Visitor<'de> for LegacyDarkMode {
+        type Value = Option<bool>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("a boolean")
+        }
+
+        fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<Self::Value, E> {
+            Ok(Some(value))
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+    }
+
+    // Old configs write a bare bool, not `Some(..)`, so inspect the value
+    // directly instead of asking for an option.
+    deserializer.deserialize_any(LegacyDarkMode)
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            dark_mode: true,
+            appearance: Appearance::default(),
+            palette: PaletteFamily::default(),
+            legacy_dark_mode: None,
             font_size: 16.0,
             scale_to_fit: true,
             use_sharp_scaling: false,

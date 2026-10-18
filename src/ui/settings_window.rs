@@ -131,15 +131,44 @@ impl app::PhotonApp {
             .num_columns(2)
             .spacing([FORM_SPACING, 6.0])
             .show(ui, |ui| {
-                form_label(ui, LABEL_WIDTH, "Theme:");
+                form_label(ui, LABEL_WIDTH, "Appearance:");
                 form_field(ui, field, |ui| {
-                    if ui.button("Cycle Theme").clicked() {
-                        self.settings.dark_mode = !self.settings.dark_mode;
-                        app::PhotonApp::apply_theme(
-                            ctx,
-                            self.settings.dark_mode,
-                            self.settings.font_size,
-                        );
+                    let before = self.settings.appearance;
+                    egui::ComboBox::from_id_salt("appearance")
+                        .wrap_mode(egui::TextWrapMode::Truncate)
+                        .selected_text(self.settings.appearance.label())
+                        .show_ui(ui, |ui| {
+                            for appearance in app::Appearance::ALL {
+                                ui.selectable_value(
+                                    &mut self.settings.appearance,
+                                    appearance,
+                                    appearance.label(),
+                                );
+                            }
+                        });
+                    if self.settings.appearance != before {
+                        self.apply_current_theme(ctx);
+                    }
+                });
+                ui.end_row();
+
+                form_label(ui, LABEL_WIDTH, "Palette:");
+                form_field(ui, field, |ui| {
+                    let before = self.settings.palette;
+                    egui::ComboBox::from_id_salt("palette")
+                        .wrap_mode(egui::TextWrapMode::Truncate)
+                        .selected_text(self.settings.palette.label())
+                        .show_ui(ui, |ui| {
+                            for palette in app::PaletteFamily::ALL {
+                                ui.selectable_value(
+                                    &mut self.settings.palette,
+                                    palette,
+                                    palette.label(),
+                                );
+                            }
+                        });
+                    if self.settings.palette != before {
+                        self.apply_current_theme(ctx);
                     }
                 });
                 ui.end_row();
@@ -150,11 +179,7 @@ impl app::PhotonApp {
                         ui.add(egui::Slider::new(&mut self.settings.font_size, 10.0..=60.0));
                     if font_size.changed() && self.settings.font_size != self.last_font_size {
                         self.last_font_size = self.settings.font_size;
-                        app::PhotonApp::apply_theme(
-                            ctx,
-                            self.settings.dark_mode,
-                            self.settings.font_size,
-                        );
+                        self.apply_current_theme(ctx);
                     }
                 });
                 ui.end_row();
@@ -489,11 +514,12 @@ impl app::PhotonApp {
                         self.bindings
                             .iter()
                             .find_map(|(c, s)| if *c == command { *s } else { None });
-                    ui.label(
-                        binding
-                            .map(commands::shortcut_to_text)
-                            .unwrap_or_else(|| "unbound".into()),
-                    );
+                    match binding.map(commands::shortcut_to_text) {
+                        Some(text) => crate::ui::widgets::keycap_row(ui, &text),
+                        None => {
+                            ui.label("unbound");
+                        }
+                    }
                     if ui.small_button("Change").clicked() {
                         self.binding_capture = Some(command);
                     }
