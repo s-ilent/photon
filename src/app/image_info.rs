@@ -11,9 +11,11 @@ use std::time::SystemTime;
 
 use ::image::{ColorType, ExtendedColorType, ImageDecoder};
 
-/// What the Image Information window shows about one file. Raw metadata blocks
-/// stay raw (the Exif panel parses [`ImageInfo::exif`] itself); sized metadata
-/// is reduced to a byte count.
+use crate::app::metadata::MetadataBlocks;
+
+/// What the Image Information window shows about one file. The raw metadata
+/// blocks stay raw; the window reduces them to byte counts and the Exif panel
+/// parses them itself.
 #[derive(Debug)]
 pub(crate) struct ImageInfo {
     /// The container format as the `image` crate names it ("Png", "Jpeg", …).
@@ -27,14 +29,8 @@ pub(crate) struct ImageInfo {
     pub colour_depth: String,
     /// True when the stored pixels carry an alpha channel.
     pub alpha: bool,
-    /// Raw Exif block (TIFF structure), present on PNG/JPEG/WebP.
-    pub exif: Option<Vec<u8>>,
-    /// ICC profile size in bytes, when present.
-    pub icc: Option<usize>,
-    /// XMP packet size in bytes, when present.
-    pub xmp: Option<usize>,
-    /// IPTC block size in bytes, when present.
-    pub iptc: Option<usize>,
+    /// Raw Exif/XMP/IPTC/ICC blocks, reused when saving.
+    pub metadata: MetadataBlocks,
     pub file_size: u64,
     pub modified: Option<SystemTime>,
     /// Compression label for DDS files ("BC3 (DXT5)", "uncompressed", …);
@@ -76,19 +72,12 @@ pub(crate) fn probe(path: &Path) -> Result<ImageInfo, String> {
     let alpha = has_alpha(decoder.color_type());
     // The raw blocks are header parses; keep errors per-field so one odd chunk
     // cannot blank the whole window.
-    let exif = decoder.exif_metadata().map_err(|e| e.to_string())?;
-    let icc = decoder
-        .icc_profile()
-        .map_err(|e| e.to_string())?
-        .map(|b| b.len());
-    let xmp = decoder
-        .xmp_metadata()
-        .map_err(|e| e.to_string())?
-        .map(|b| b.len());
-    let iptc = decoder
-        .iptc_metadata()
-        .map_err(|e| e.to_string())?
-        .map(|b| b.len());
+    let metadata = MetadataBlocks {
+        exif: decoder.exif_metadata().map_err(|e| e.to_string())?,
+        icc: decoder.icc_profile().map_err(|e| e.to_string())?,
+        xmp: decoder.xmp_metadata().map_err(|e| e.to_string())?,
+        iptc: decoder.iptc_metadata().map_err(|e| e.to_string())?,
+    };
 
     Ok(ImageInfo {
         format,
@@ -97,14 +86,23 @@ pub(crate) fn probe(path: &Path) -> Result<ImageInfo, String> {
         bits_per_pixel: original.bits_per_pixel(),
         colour_depth,
         alpha,
-        exif,
-        icc,
-        xmp,
-        iptc,
+        metadata,
         file_size,
         modified,
         dds_compression: None,
     })
+}
+
+/// The blocks a save should carry, or `None` when the file has none. A probe
+/// failure is best-effort: log it and save the pixels alone.
+pub(crate) fn read_blocks(path: &Path) -> Option<MetadataBlocks> {
+    match probe(path) {
+        Ok(info) => Some(info.metadata).filter(|blocks| !blocks.is_empty()),
+        Err(e) => {
+            log::debug!("Metadata: cannot probe {}: {e}", path.display());
+            None
+        }
+    }
 }
 
 /// DDS files carry no Exif/ICC/XMP through `image_dds`; the DXGI header gives
@@ -131,10 +129,7 @@ fn probe_dds(
             .map(dds_colour_depth)
             .unwrap_or_else(|| "DDS".to_string()),
         alpha: dxgi.is_some_and(dds_has_alpha),
-        exif: None,
-        icc: None,
-        xmp: None,
-        iptc: None,
+        metadata: MetadataBlocks::default(),
         file_size,
         modified,
         dds_compression: compression,
@@ -329,10 +324,13 @@ mod tests {
         assert_eq!((info.width, info.height), (3, 2));
         assert_eq!(info.colour_depth, "RGBA, 8-bit/channel");
         assert!(info.alpha);
-        assert!(info.exif.is_some(), "the eXIf chunk survives the probe");
-        assert_eq!(info.icc, None);
-        assert_eq!(info.xmp, None);
-        assert_eq!(info.iptc, None);
+        assert!(
+            info.metadata.exif.is_some(),
+            "the eXIf chunk survives the probe"
+        );
+        assert!(info.metadata.icc.is_none());
+        assert!(info.metadata.xmp.is_none());
+        assert!(info.metadata.iptc.is_none());
         assert!(info.file_size > 0);
         assert!(info.modified.is_some());
         assert_eq!(info.dds_compression, None);
@@ -345,8 +343,8 @@ mod tests {
         std::fs::write(&path, png_bytes(&[0; 8], 1, 2, None)).expect("write");
 
         let info = probe(&path).expect("probe ok");
-        assert!(info.exif.is_none());
-        assert_eq!(info.icc, None);
+        assert!(info.metadata.exif.is_none());
+        assert!(info.metadata.icc.is_none());
     }
 
     #[test]
@@ -388,7 +386,7 @@ mod tests {
         assert_eq!(info.dds_compression.as_deref(), Some("BC3 (DXT5)"));
         assert_eq!(info.colour_depth, "RGBA, 8-bit/channel (block-compressed)");
         assert!(info.alpha);
-        assert!(info.exif.is_none());
+        assert!(info.metadata.exif.is_none());
     }
 
     /// A JPEG probe: RGB8 source, no Exif (the `image` encoder writes none).
@@ -409,7 +407,7 @@ mod tests {
         assert_eq!((info.width, info.height), (1, 1));
         assert_eq!(info.colour_depth, "RGB, 8-bit/channel");
         assert!(!info.alpha);
-        assert!(info.exif.is_none());
+        assert!(info.metadata.exif.is_none());
         assert!(info.file_size > 0);
     }
 

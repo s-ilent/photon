@@ -16,10 +16,10 @@ comes into focus, add it here with a concrete plan.
 What's next, in the order I'd do it (full arcs in `Roadmap.md` §13):
 
 1. **Metadata follow-ups** (`Roadmap.md` §9) — Exif panel and Image Information
-   landed 2026-10-13; what remains is **Exif/IPTC/XMP preservation on save**
-   (saver/batch encoder threading), **ICC colour management** (shader arc; the
-   `ColorSpace` field is the substrate), and **DPI** (not exposed by `image`
-   0.25 — needs a direct `png` dependency and per-format header parsing).
+   landed 2026-10-13, save-time Exif/IPTC/XMP/ICC preservation 2026-10-18;
+   what remains is **ICC colour management** (shader arc; the `ColorSpace`
+   field is the substrate) and **DPI** (not exposed by `image` 0.25 — needs a
+   direct `png` dependency and per-format header parsing).
 2. ~~**Mouse-mode mapping** (`Roadmap.md` §10)~~ — DONE 2026-10-18 (gesture →
    action presets + Settings → Mouse); see the Done log.
 3. **Shader M5: cubemap view** and the **normal-map preview** — the remaining
@@ -328,6 +328,23 @@ the escalation path if a picked crate needs a fix upstream lacks.
 ---
 
 ## Done
+
+### 2026-10-18 (optional metadata preservation on save, Roadmap §9)
+- **`app/metadata.rs`**: byte-level injection after encode, from the source
+  file's raw blocks (`image_info::probe` now hands back the full blocks instead
+  of sizes). JPEG: APP1 Exif, APP1 XMP, APP13 IPTC (Photoshop 8BIM),
+  APP2 ICC chunked at 65519 payload bytes. PNG: `eXIf`, `iTXt`
+  (`XML:com.adobe.xmp`), `iCCP` (zlib, exact per-chunk CRCs). Other containers
+  are a best-effort no-op with one debug log; duplicate segments/chunks the
+  encoder already wrote are never added.
+- **`preserve_metadata`** setting (default on) in Preferences → General;
+  persisted and live-applied like the others. Saver and batch share it —
+  `SaveOptions` carries it for the Convert path, synced from the setting each
+  frame. Pasted images have no source file and write none.
+- Best-effort: a bad probe or an oversized block logs and the pixels still
+  save. Round-trip tests cover JPEG (Exif+XMP+IPTC+ICC) and PNG
+  (eXIf+iTXt+iCCP), preservation off, a metadata-free source, segment size
+  limits, ICC chunking, CRC vectors, and decodability.
 
 ### 2026-10-18 (egui 0.37 + wgpu 30 migration)
 - egui/eframe/egui-wgpu/egui_extras/egui_kittest 0.37 and wgpu 30. The

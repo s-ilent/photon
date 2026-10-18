@@ -38,6 +38,9 @@ pub(crate) mod exif;
 pub(crate) mod image_op;
 // Headers-only metadata probe behind the Image Information window (Roadmap §9).
 pub(crate) mod image_info;
+// Save-time metadata injection: the raw blocks the probe lifts go back into
+// the encoded JPEG/PNG bytes (Roadmap §9).
+pub(crate) mod metadata;
 pub(crate) mod settings;
 // Named palette tokens + theme setup. UI modules read the active palette
 // through `theme::palette(ctx)`.

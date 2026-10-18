@@ -141,6 +141,7 @@ mod tests {
             fit_mode: FitMode::AlwaysFit,
             lock_zoom: true,
             exposure: -1.5,
+            preserve_metadata: false,
             fit_window: crate::app::view::FitWindow::AlwaysResize,
             sort_mode: SortMode::FileSizeSmallest,
             sidebar_side: crate::app::Side::Right,

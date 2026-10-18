@@ -437,10 +437,11 @@ fn sample_info_app() -> PhotonApp {
         colour_depth: "RGBA, 8-bit/channel".to_owned(),
         bits_per_pixel: 32,
         alpha: true,
-        exif: Some(long_exif_block()),
-        icc: Some(3132),
-        xmp: None,
-        iptc: None,
+        metadata: crate::app::metadata::MetadataBlocks {
+            exif: Some(long_exif_block()),
+            icc: Some(vec![0; 3132]),
+            ..Default::default()
+        },
         file_size: 24_576_000,
         modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000)),
         dds_compression: None,

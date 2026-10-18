@@ -134,6 +134,8 @@ impl eframe::App for app::PhotonApp {
 
         // 4. Tool windows are native OS child windows (viewports), rendered
         // after the panels so their state edits land as complete passes.
+        // The batch engine shares the saver's metadata setting.
+        self.batch.save_options.preserve_metadata = self.settings.preserve_metadata;
         ui::batch_window::show(&ctx, &mut self.batch, &self.images);
         self.show_settings_viewport(&ctx);
     }

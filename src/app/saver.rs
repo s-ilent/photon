@@ -1,8 +1,10 @@
 use crate::app::clipboard::{crop_rgba, current_rgba};
+use crate::app::image_info::read_blocks;
+use crate::app::metadata::{self, MetadataBlocks};
 use crate::app::{PhotonApp, SaveStatus};
 use eframe::egui;
 use image::ExtendedColorType;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
@@ -121,15 +123,28 @@ impl PhotonApp {
     }
 
     /// Encoding/IO runs in a background thread so it doesn't freeze the
-    /// render loop. `image::save_buffer` infers the format from the file
-    /// extension. The result is reported through `save_status_receiver` and
-    /// surfaced in the bottom bar; failures also keep the existing log.
+    /// render loop. The format is inferred from the file extension. When the
+    /// metadata setting is on, the source file's raw blocks are probed in the
+    /// same thread and re-injected after encode. The result is reported
+    /// through `save_status_receiver` and surfaced in the bottom bar; failures
+    /// also keep the existing log.
     fn encode_in_background(&mut self, path: PathBuf, rgba: Vec<u8>, width: u32, height: u32) {
+        let preserve_metadata = self.settings.preserve_metadata;
+        // Pasted images have no source file, so there is nothing to carry.
+        let source = (!self.is_pasted)
+            .then(|| self.images.get(self.current_index).cloned())
+            .flatten();
+
         let (tx, rx) = channel();
         self.save_status_receiver = Some(rx);
 
         std::thread::spawn(move || {
-            let result = match encode_to_path(&path, &rgba, width, height) {
+            let metadata = if preserve_metadata {
+                source.as_deref().and_then(read_blocks)
+            } else {
+                None
+            };
+            let result = match encode_to_path(&path, &rgba, width, height, metadata.as_ref()) {
                 Ok(()) => Ok(path
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
@@ -175,34 +190,56 @@ impl PhotonApp {
     }
 }
 
-/// Encode RGBA8 bytes to a file at `path`. The format is chosen by the file
-/// extension. For JPEG (which has no alpha channel) the alpha is dropped and
-/// the buffer is re-packed as RGB8; every other supported format keeps alpha.
+/// Encode RGBA8 bytes to a file at `path`, then inject `metadata` when given.
+/// The format is chosen by the file extension. For JPEG (which has no alpha
+/// channel) the alpha is dropped and the buffer is re-packed as RGB8; every
+/// other supported format keeps alpha.
 pub(crate) fn encode_to_path(
-    path: &PathBuf,
+    path: &Path,
     rgba: &[u8],
     width: u32,
     height: u32,
+    metadata: Option<&MetadataBlocks>,
 ) -> Result<(), String> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_lowercase())
-        .unwrap_or_default();
+    let format =
+        image::ImageFormat::from_path(path).map_err(|e| format!("Failed to encode: {}", e))?;
 
-    // JPEG can't represent alpha; flatten RGBA → RGB (alpha discarded).
-    if ext == "jpg" || ext == "jpeg" {
-        let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
-        for chunk in rgba.as_chunks::<4>().0 {
-            rgb.push(chunk[0]);
-            rgb.push(chunk[1]);
-            rgb.push(chunk[2]);
+    let mut encoded = Vec::new();
+    {
+        let mut cursor = std::io::Cursor::new(&mut encoded);
+        if format == image::ImageFormat::Jpeg {
+            // JPEG can't represent alpha; flatten RGBA → RGB (alpha discarded).
+            let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
+            for chunk in rgba.as_chunks::<4>().0 {
+                rgb.push(chunk[0]);
+                rgb.push(chunk[1]);
+                rgb.push(chunk[2]);
+            }
+            image::write_buffer_with_format(
+                &mut cursor,
+                &rgb,
+                width,
+                height,
+                ExtendedColorType::Rgb8,
+                format,
+            )
+        } else {
+            image::write_buffer_with_format(
+                &mut cursor,
+                rgba,
+                width,
+                height,
+                ExtendedColorType::Rgba8,
+                format,
+            )
         }
-        image::save_buffer(path, &rgb, width, height, ExtendedColorType::Rgb8)
-    } else {
-        image::save_buffer(path, rgba, width, height, ExtendedColorType::Rgba8)
+        .map_err(|e| format!("Failed to encode: {}", e))?;
     }
-    .map_err(|e| format!("Failed to encode: {}", e))
+
+    if let Some(blocks) = metadata {
+        metadata::inject(&mut encoded, format, blocks);
+    }
+    std::fs::write(path, encoded).map_err(|e| format!("Failed to write: {}", e))
 }
 
 #[cfg(test)]
@@ -217,7 +254,7 @@ mod tests {
         ];
         let dir = std::env::temp_dir();
         let path = dir.join("photon_saver_test.png");
-        encode_to_path(&path, &rgba, 2, 2).expect("png encode should succeed");
+        encode_to_path(&path, &rgba, 2, 2, None).expect("png encode should succeed");
         let loaded = image::open(&path).expect("round-trip load should succeed");
         assert_eq!(loaded.width(), 2);
         assert_eq!(loaded.height(), 2);
@@ -230,7 +267,7 @@ mod tests {
         let rgba: Vec<u8> = vec![255, 0, 0, 128];
         let dir = std::env::temp_dir();
         let path = dir.join("photon_saver_test_jpeg.jpg");
-        encode_to_path(&path, &rgba, 1, 1).expect("jpeg encode should succeed");
+        encode_to_path(&path, &rgba, 1, 1, None).expect("jpeg encode should succeed");
         let loaded = image::open(&path).expect("round-trip load should succeed");
         assert_eq!(loaded.width(), 1);
         assert_eq!(loaded.height(), 1);

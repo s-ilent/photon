@@ -145,14 +145,20 @@ fn info_window_body(ui: &mut egui::Ui, app: &PhotonApp) -> bool {
     }
     form_row(ui, "Frames:", |ui| ui.label(frames_label(app)));
     ui.separator();
-    form_row(ui, "ICC profile:", |ui| ui.label(present(info.icc)));
-    form_row(ui, "XMP:", |ui| ui.label(present(info.xmp)));
-    form_row(ui, "IPTC:", |ui| ui.label(present(info.iptc)));
+    form_row(ui, "ICC profile:", |ui| {
+        ui.label(present(info.metadata.icc.as_ref().map(Vec::len)))
+    });
+    form_row(ui, "XMP:", |ui| {
+        ui.label(present(info.metadata.xmp.as_ref().map(Vec::len)))
+    });
+    form_row(ui, "IPTC:", |ui| {
+        ui.label(present(info.metadata.iptc.as_ref().map(Vec::len)))
+    });
     form_row(ui, "Exif:", |ui| {
-        ui.label(present(info.exif.as_ref().map(|b| b.len())));
+        ui.label(present(info.metadata.exif.as_ref().map(Vec::len)));
     });
 
-    if let Some(block) = info.exif.as_ref() {
+    if let Some(block) = info.metadata.exif.as_ref() {
         let rows = crate::app::exif::parse(block);
         if rows.is_empty() {
             ui.label("Exif block unreadable.");
