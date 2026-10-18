@@ -8,11 +8,14 @@ use wgpu::util::DeviceExt;
 
 const SHADER: &str = include_str!("render/image.wgsl");
 
-/// Image-normalized quad corner; also its texture coordinate.
+/// Quad corner in two coordinate spaces: image-normalized [`Vertex::uv`]
+/// drives the screen position, tile-normalized [`Vertex::tile_uv`] drives
+/// every texture sample (tile textures are tile-sized, not image-sized).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Vertex {
     uv: [f32; 2],
+    tile_uv: [f32; 2],
 }
 
 /// Per-frame uniforms; layout must match `Globals` in image.wgsl.
@@ -99,11 +102,18 @@ impl ImageRendererState {
         let vertex_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x2,
-                offset: 0,
-                shader_location: 0,
-            }],
+            attributes: &[
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x2,
+                    offset: 0,
+                    shader_location: 0,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x2,
+                    offset: std::mem::offset_of!(Vertex, tile_uv) as u64,
+                    shader_location: 1,
+                },
+            ],
         };
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -160,7 +170,8 @@ impl ImageRendererState {
 }
 
 /// One chunk of a (possibly oversized) layer with its GPU resources. The
-/// vertex buffer bakes the tile's normalized quad and its uv sub-rect.
+/// vertex buffer bakes the tile's image-global quad and its 0..1 tile-local
+/// sample rect.
 pub(crate) struct Tile {
     pub(crate) bind_group: wgpu::BindGroup,
     pub(crate) vertex_buffer: wgpu::Buffer,
@@ -251,11 +262,11 @@ pub(crate) fn build_layer(
                 view_formats: &[],
             });
 
-            // The source buffer is the whole layer: slice this tile's rows
-            // out via the copy layout instead of copying on the CPU. Each
-            // copied row is the full layer width; only the tile's columns
-            // are consumed.
-            let row_offset = ty as usize * bytes_per_row as usize;
+            // The source buffer is the whole layer: point the copy at this
+            // tile's first texel and keep the layer's row stride. Each copied
+            // row is the full layer width; only the tile's columns are consumed.
+            let src_offset =
+                ty as usize * bytes_per_row as usize + tx as usize * bytes_per_pixel as usize;
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
@@ -263,7 +274,7 @@ pub(crate) fn build_layer(
                     origin: wgpu::Origin3d::ZERO,
                     aspect: Default::default(),
                 },
-                &rgba[row_offset..],
+                &rgba[src_offset..],
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     rows_per_image: None,
@@ -299,21 +310,27 @@ pub(crate) fn build_layer(
             let vertices = [
                 Vertex {
                     uv: [uv_left, uv_top],
+                    tile_uv: [0.0, 0.0],
                 },
                 Vertex {
                     uv: [uv_right, uv_top],
+                    tile_uv: [1.0, 0.0],
                 },
                 Vertex {
                     uv: [uv_left, uv_bottom],
+                    tile_uv: [0.0, 1.0],
                 },
                 Vertex {
                     uv: [uv_right, uv_top],
+                    tile_uv: [1.0, 0.0],
                 },
                 Vertex {
                     uv: [uv_right, uv_bottom],
+                    tile_uv: [1.0, 1.0],
                 },
                 Vertex {
                     uv: [uv_left, uv_bottom],
+                    tile_uv: [0.0, 1.0],
                 },
             ];
             let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -425,14 +442,32 @@ fn build_bc_layer(
         ],
     });
 
-    // One tile: the full-layer uv quad.
+    // One tile: the image-normalized and tile-local uv quads coincide.
     let vertices = [
-        Vertex { uv: [0.0, 0.0] },
-        Vertex { uv: [1.0, 0.0] },
-        Vertex { uv: [0.0, 1.0] },
-        Vertex { uv: [1.0, 0.0] },
-        Vertex { uv: [1.0, 1.0] },
-        Vertex { uv: [0.0, 1.0] },
+        Vertex {
+            uv: [0.0, 0.0],
+            tile_uv: [0.0, 0.0],
+        },
+        Vertex {
+            uv: [1.0, 0.0],
+            tile_uv: [1.0, 0.0],
+        },
+        Vertex {
+            uv: [0.0, 1.0],
+            tile_uv: [0.0, 1.0],
+        },
+        Vertex {
+            uv: [1.0, 0.0],
+            tile_uv: [1.0, 0.0],
+        },
+        Vertex {
+            uv: [1.0, 1.0],
+            tile_uv: [1.0, 1.0],
+        },
+        Vertex {
+            uv: [0.0, 1.0],
+            tile_uv: [0.0, 1.0],
+        },
     ];
     let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("photon_bc_vertices"),
@@ -648,6 +683,13 @@ mod tests {
     #[test]
     fn chunk_grid_handles_exact_multiple() {
         assert_eq!(chunk_grid(4, 2, 2), vec![(0, 0, 2, 2), (2, 0, 2, 2)]);
+    }
+
+    #[test]
+    fn vertex_has_image_and_tile_uv_attributes() {
+        assert_eq!(std::mem::size_of::<Vertex>(), 16);
+        assert_eq!(std::mem::offset_of!(Vertex, uv), 0);
+        assert_eq!(std::mem::offset_of!(Vertex, tile_uv), 8);
     }
 
     #[test]
@@ -1076,6 +1118,83 @@ fn main() {
             "bottom-right should be white, got {:?}",
             px(3, 3)
         );
+    }
+
+    /// A chunked image reassembles in image space: each tile's quad carries an
+    /// image-global uv for its screen position and a tile-local uv for
+    /// sampling, so every quadrant lands in its own screen region.
+    #[test]
+    fn chunked_image_quadrants_land_in_place() {
+        let Some((device, queue)) = headless_device() else {
+            eprintln!("no GPU adapter; skipping chunked_image_quadrants_land_in_place");
+            return;
+        };
+        use crate::image_loader::{ColorSpace, DecodedFormat};
+
+        const RED: [u8; 4] = [255, 0, 0, 255];
+        const GREEN: [u8; 4] = [0, 255, 0, 255];
+        const BLUE: [u8; 4] = [0, 0, 255, 255];
+        const WHITE: [u8; 4] = [255, 255, 255, 255];
+
+        // 4x4 with 2x2 quadrants. max_dim 3 yields tiles of 3+1 per side,
+        // whose edges cut through the quadrants, so a global-uv sample shows a
+        // scaled sub-region of each tile instead of the correct quadrant.
+        let mut rgba = Vec::with_capacity(4 * 4 * 4);
+        for y in 0..4u32 {
+            for x in 0..4u32 {
+                rgba.extend_from_slice(match (x < 2, y < 2) {
+                    (true, true) => &RED,
+                    (false, true) => &GREEN,
+                    (true, false) => &BLUE,
+                    (false, false) => &WHITE,
+                });
+            }
+        }
+
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let state = ImageRendererState::new(&device, format);
+        let ctx = RenderContext {
+            device: &device,
+            queue: &queue,
+            tile_layout: &state.tile_layout,
+            max_dim: 3,
+        };
+        let image = build_render_image(
+            &ctx,
+            vec![rgba],
+            4,
+            4,
+            false,
+            DecodedFormat::Rgba8,
+            ColorSpace::Srgb,
+        );
+        assert_eq!(
+            image.layers[0].tiles.len(),
+            4,
+            "max_dim 3 must split the 4x4 image into four tiles"
+        );
+
+        // 1:1 draw: each output pixel samples one source texel at its centre.
+        let pixels = draw_offscreen(&device, &queue, &state, &image, DrawParams::default());
+        for y in 0..4u32 {
+            for x in 0..4u32 {
+                let want = match (x < 2, y < 2) {
+                    (true, true) => RED,
+                    (false, true) => GREEN,
+                    (true, false) => BLUE,
+                    (false, false) => WHITE,
+                };
+                let i = ((y * 4 + x) * 4) as usize;
+                let got = [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]];
+                for ch in 0..4 {
+                    assert!(
+                        (got[ch] as i32 - want[ch] as i32).abs() <= 8,
+                        "pixel ({x},{y}) channel {ch}: got {got:?}, want {want:?} \
+                         (a tile sampled a sub-region of itself)"
+                    );
+                }
+            }
+        }
     }
 
     /// A BC1 layer uploads to a compressed texture and decodes to red.

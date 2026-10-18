@@ -25,18 +25,25 @@ struct Globals {
 
 struct VsOut {
     @builtin(position) position: vec4<f32>,
+    // Tile-local 0..1. Every sample and derivative uses this coordinate:
+    // tile textures are tile-sized, so an image-global uv would sample each
+    // chunk at a fraction of itself.
     @location(0) uv: vec2<f32>,
 };
 
 @vertex
-fn vs_main(@location(0) uv: vec2<f32>) -> VsOut {
+fn vs_main(
+    @location(0) image_uv: vec2<f32>,
+    @location(1) tile_uv: vec2<f32>,
+) -> VsOut {
     // Absolute pixels -> NDC; `paint` overrides the viewport to the full target.
-    let px = globals.viewport_px + uv * globals.viewport_size_px;
+    // The screen position spans the whole image; the sample uv is tile-local.
+    let px = globals.viewport_px + image_uv * globals.viewport_size_px;
     let ndc = vec2<f32>(
         2.0 * px.x / globals.screen_size_px.x - 1.0,
         1.0 - 2.0 * px.y / globals.screen_size_px.y,
     );
-    return VsOut(vec4<f32>(ndc, 0.0, 1.0), uv);
+    return VsOut(vec4<f32>(ndc, 0.0, 1.0), tile_uv);
 }
 
 // Snaps the sample to the texel centre; box from fwidth so it holds at any zoom.

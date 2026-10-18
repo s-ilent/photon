@@ -52,16 +52,6 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
       path, and Exif values wrap anywhere (`LayoutJob::break_anywhere`), so a
       long unbroken value cannot widen the window.
 - [~] **Batch converter + operation chain** (`Roadmap.md` §5) — engine core
-- [ ] **Chunked-image UVs are wrong** (found 2026-10-18 while testing the
-      minification supersampling): `render::build_layer` builds each tile's
-      quad with image-global UVs (`tx / width`) and the shader maps uv to both
-      screen and sampling, so a chunked image (only those above
-      `max_texture_dimension_2d`) samples each tile texture at the global
-      fraction — every tile shows a sub-region of itself. Normal images never
-      take this path. Fix: keep the global uv for the vertex position and pass
-      the tile-local uv for sampling (separate attribute or a per-tile uniform),
-      with a GPU test that draws a `chunk_grid` tiled image and checks pixels
-      across the tile boundary.
 - [ ] **Info window layout redesign** — the 2026-10-14 bounding (window width
       cap + truncated value labels) is a stopgap; the user rejected a size cap
       as the solution. The real fix is a layout that adapts — long values wrap,
@@ -328,6 +318,19 @@ the escalation path if a picked crate needs a fix upstream lacks.
 ---
 
 ## Done
+
+### 2026-10-18 (chunked-image tiles)
+- **Two vertex UVs**: each tile quad carries an image-global uv for the screen
+  position and a tile-local uv for every texture sample and derivative-derived
+  path (`fwidth` footprint, sharp snapping, supersampling offsets). Chunked
+  images now reassemble instead of each tile showing a sub-region of itself.
+  The BC path fills both attributes with the same 0..1 quad.
+- **Column copy**: the tile upload source now includes
+  `tx * bytes_per_pixel`; previously every tile with `tx > 0` copied the
+  layer's first columns into its texture.
+- GPU regression test `chunked_image_quadrants_land_in_place`: a 4x4
+  four-quadrant image forced into four `chunk_grid` tiles draws every pixel in
+  the right screen region.
 
 ### 2026-10-18 (egui 0.37 + wgpu 30 migration)
 - egui/eframe/egui-wgpu/egui_extras/egui_kittest 0.37 and wgpu 30. The
