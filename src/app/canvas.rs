@@ -538,14 +538,19 @@ impl PhotonApp {
     /// 100%, then recentre it. No-op when the mode is `DontFit` or nothing is
     /// loaded.
     ///
-    /// The target is the image plus the measured chrome, clamped to the
-    /// monitor (`AlwaysResize` also floors it at the minimum window size). The
+    /// The resize happens only when the image plus the measured chrome fits
+    /// the monitor on both axes. An image taller or wider than the screen
+    /// cannot be shown at 100%, so the window keeps its size and the image is
+    /// fitted to the existing canvas with `settings.fit_mode` (the default
+    /// reduce-only shows the whole image). A too-large image therefore no
+    /// longer stretches the window to full-screen.
+    ///
+    /// On a resize the target is the image plus chrome, clamped to the monitor
+    /// (`AlwaysResize` also floors it at the minimum window size), and the
     /// resulting zoom is computed for the TARGET canvas — the OS applies the
     /// resize a frame later, so `response.rect` still holds the old canvas. A
     /// locked zoom still wins, and `needs_fit` is consumed so the same-frame
-    /// stale-rect fit cannot overwrite the zoom. An image larger than the
-    /// monitor leaves a smaller canvas, where `settings.fit_mode` decides the
-    /// zoom (the default reduce-only shows the whole image).
+    /// stale-rect fit cannot overwrite the zoom.
     pub(crate) fn fit_window_to_image(&mut self, ctx: &egui::Context) {
         if self.settings.fit_window == view::FitWindow::DontFit {
             return;
@@ -556,13 +561,23 @@ impl PhotonApp {
         let window = ctx.viewport_rect().size();
         let monitor = monitor_size(ctx, window);
         let image = egui::vec2(width as f32, height as f32);
-        let target = view::fit_window_size(
+        let target = view::fit_window_target(
             image,
             window,
             self.chrome,
             monitor,
             self.settings.fit_window,
         );
+        let Some(target) = target else {
+            // The image cannot be shown at 100% inside the screen: send no
+            // resize and no reposition, and fit it to the current canvas.
+            let canvas = view::canvas_for_window(window, self.chrome);
+            let fit = view::fit_zoom(canvas, image, self.settings.fit_mode);
+            self.zoom = self.zoom_lock.apply(fit);
+            self.pan = egui::Vec2::ZERO;
+            self.needs_fit = false;
+            return;
+        };
         // Fit for the canvas the resize will produce. This also applies when
         // the window already matches, so a freshly loaded image shows at 100%.
         let target_canvas = view::canvas_for_window(target, self.chrome);
@@ -590,6 +605,10 @@ impl PhotonApp {
     /// Centre a window that will have inner size `size`. A resize sent this
     /// frame lands a frame later, so the caller must pass the target size
     /// rather than the current viewport rect.
+    ///
+    /// Wayland clients cannot position their own windows: compositors ignore
+    /// `OuterPosition`, so this is a no-op there. It works on X11, Windows and
+    /// macOS.
     fn center_window_sized(&self, ctx: &egui::Context, size: egui::Vec2) {
         let monitor = monitor_size(ctx, size);
         let pos = view::centered_window_pos(size, monitor);

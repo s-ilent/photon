@@ -434,6 +434,20 @@ the escalation path if a picked crate needs a fix upstream lacks.
   the floor, monitor clamping, degenerate inputs, exact 1.0/zoomed-down
   post-resize zoom, and target-size centring.
 
+### 2026-10-18 (fit-window gate: resize only for a 100%-visible image)
+- **No resize when the image cannot fit the screen**: `view::fit_window_target`
+  returns `None` when image + chrome exceeds the monitor on either axis.
+  `fit_window_to_image` then sends no `InnerSize` and no `OuterPosition`; it
+  fits the image to the current canvas via `fit_zoom` + `fit_mode` (a locked
+  zoom still wins) and consumes `needs_fit`. A tall image no longer widens the
+  window to the monitor width. Both resizing modes share the gate; `DontFit`
+  remains an early no-op.
+- **Wayland**: `center_window_sized` documents that `OuterPosition` is ignored
+  by compositors, so recentring works on X11/Windows/macOS only.
+- Tests cover tall/wide refusals, fitting and exactly monitor-sized targets,
+  the enlarge no-op, `DontFit`, the 320x240 floor, degenerate inputs, and the
+  no-resize zoom using the current canvas.
+
 ### 2026-10-18 (batch overwrite prompt + rename preview, Roadmap §5)
 - **Interactive overwrite (`Ask`)**: the convert worker switches to a serial
   driver (`run_batch_with_ask`) and sends `BatchMessage::Conflict { target,
