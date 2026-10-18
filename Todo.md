@@ -307,6 +307,24 @@ the escalation path if a picked crate needs a fix upstream lacks.
 
 ## Done
 
+### 2026-10-14 (polish pass: rendered audit of the main chrome)
+- **Audit surface**: the render harness now also draws the main window (wide,
+  narrow, empty), all four menus opened, and the three status overlays —
+  composed the way `App::ui` composes the panels. The audit read every PNG
+  against UI-DESIGN.
+- **Info bar**: the right-aligned mouse readout no longer collides with the
+  readouts at narrow widths — the bar uses the toolbar's pattern (right-to-left
+  outer layout, mouse label first, readouts clip at its edge).
+- **Menus**: items show their shortcut right-aligned from the live binding
+  table (`Command::shortcut_text`); unbound items stay bare. UI-DESIGN §2
+  records the rule.
+- **Microcopy**: the loading labels use the ellipsis character, not "...".
+- **Sidebar**: DDS gets a cube glyph and HDR/EXR a sun glyph, so mixed folders
+  read at a glance (PNG/JPG keep their badges; the rest stay generic).
+- Verified clean without changes: toolbar grouping/separators/enable states,
+  sidebar elision/selection, menu Title Case and enable-not-hide, overlay
+  colours (white icon, red error text, orange unsupported text), empty state.
+
 ### 2026-10-14 (user nitpicks: centred forms, menubar hover switching, mouse readout)
 - **Preferences forms**: every page renders on one centred content column
   (460 pt max, clamped when narrow); the label column is a fixed 180 pt and the
