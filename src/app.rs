@@ -103,14 +103,28 @@ pub struct SaveStatus {
 
 /// Message from the batch-convert worker thread back to the main thread.
 ///
-/// The worker runs the whole job list through [`batch::run_batch`] (CPU-parallel
-/// via `rayon`) and sends exactly one message when every file is done, so the
-/// render loop is never blocked on conversion.
+/// A `rayon` run sends progress messages and one final `Finished`; an `Ask` run
+/// is serial and additionally sends a `Conflict` per prompt, then blocks until
+/// the window replies (or drops the reply sender). The render loop is never
+/// blocked on conversion or on the prompt.
 pub(crate) enum BatchMessage {
     /// Files completed so far, for the determinate progress bar.
     Progress { done: usize, total: usize },
+    /// An existing target needs the user's decision (Ask policy). The worker
+    /// blocks on `reply`; dropping the sender answers No.
+    Conflict {
+        target: PathBuf,
+        reply: Sender<batch::OverwriteDecision>,
+    },
     /// Every job finished; one status per submitted job, in job order.
     Finished(Vec<batch::FileStatus>),
+}
+
+/// The conflict the UI is currently asking about. Dropping it (window closed)
+/// drops the reply sender, which the worker treats as No.
+pub(crate) struct PendingConflict {
+    pub(crate) target: PathBuf,
+    pub(crate) reply: Sender<batch::OverwriteDecision>,
 }
 
 /// State for the interactive Batch Convert window (Roadmap.md §5). Empty and
@@ -135,6 +149,25 @@ pub(crate) struct BatchState {
     pub(crate) statuses: Vec<Option<batch::FileStatus>>,
     /// Receiver for the background run's result; `Some` only while running.
     pub(crate) receiver: Option<Receiver<BatchMessage>>,
+    /// The overwrite question awaiting an answer, if any. The worker is blocked
+    /// until this is sent or dropped.
+    pub(crate) conflict: Option<PendingConflict>,
+    /// Rename mask (`{name}`, `{date}`, `<1,1,3>`, …); empty means no preview.
+    pub(crate) rename_mask: String,
+    /// Literal search part applied to the computed name.
+    pub(crate) rename_search: String,
+    /// Literal replacement for `rename_search`.
+    pub(crate) rename_replace: String,
+    /// Last Apply failure (mask error, conflict or I/O); cleared on a new Apply.
+    pub(crate) rename_error: Option<String>,
+    /// Per-file probe cache for the preview, filled by the probe worker.
+    pub(crate) rename_probes: std::collections::HashMap<PathBuf, batch::RenameProbeState>,
+    /// Requests for the single probe worker thread.
+    pub(crate) rename_probe_tx: Option<Sender<PathBuf>>,
+    /// Probe results from that worker.
+    pub(crate) rename_probe_rx: Option<Receiver<(PathBuf, Result<batch::RenameData, String>)>>,
+    /// Per-row rename outcome, set by Apply and cleared when the list changes.
+    pub(crate) rename_status: Vec<Option<batch::RenameStatus>>,
     /// The recipe field's text, kept in sync with `operations` whenever the
     /// chain changes through the buttons.
     pub(crate) recipe_text: String,
@@ -167,6 +200,15 @@ impl Default for BatchState {
             operations: Vec::new(),
             statuses: Vec::new(),
             receiver: None,
+            conflict: None,
+            rename_mask: String::new(),
+            rename_search: String::new(),
+            rename_replace: String::new(),
+            rename_error: None,
+            rename_probes: std::collections::HashMap::new(),
+            rename_probe_tx: None,
+            rename_probe_rx: None,
+            rename_status: Vec::new(),
             running: false,
             progress: (0, 0),
             recipe_text: String::new(),

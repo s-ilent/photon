@@ -134,13 +134,14 @@ depth internally. **Filters are compute-shader work** — see §5b.
 
 ## 5. Batch tools
 
-- [ ] **Batch conversion**: output folder (auto-created), target format + its
+- [x] **Batch conversion**: output folder (auto-created), target format + its
       *save options*, per-file **status** rows, overwrite policy
       *ask / yes-to-all / skip*, continue-on-error, live progress, UI pumped
-      between files. `rayon` `par_iter` underneath. *(Done: folder/format/
-      status/save-options (JPEG quality + PNG compression)/continue-on-error/
-      live progress. Open: the interactive ask/yes-to-all dialog — `Ask` still
-      behaves as skip.)*
+      between files. `rayon` `par_iter` underneath for the non-interactive
+      policies; `Ask` runs serially and prompts per conflict. *(Done:
+      folder/format/status/save-options (JPEG quality + PNG compression)/
+      continue-on-error/live progress, plus the interactive prompt landed
+      2026-10-18.)*
 - [ ] **Batch operation chain** — the operations the chain can apply before
       saving:
       - [x] format conversion + per-format save options (the core; WebP quality
@@ -153,10 +154,13 @@ depth internally. **Filters are compute-shader work** — see §5b.
 - [x] **Recipe import/export** as CLI text — landed 2026-10-13 on the §1 spine
       (`image_op::recipe_text`/`parse_recipe`): the Convert window shows the
       chain's switches, copies them out and imports from the clipboard.
-- [ ] **Batch rename**: mask with insertable tokens — file name/ext/size/date/
+- [x] **Batch rename**: mask with insertable tokens — file name/ext/size/date/
       time, image width/height/bpp, and `<Counter.start,step,digits>`
-      (zero-padded); search-and-replace; live preview; reorderable list (order
-      matters for counters).
+      (zero-padded); search-and-replace; live preview. Landed 2026-10-18 on
+      the staged file list, with a background probe for the image attributes
+      and conflict-checked two-phase in-place renames. **Deferred:** the
+      reorderable rules list (order matters for counters) — the mask is one
+      expression for now.
 
 ## 5b. Filters: compute shader (future), CPU fallback retained
 

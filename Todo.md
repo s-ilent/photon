@@ -26,12 +26,10 @@ What's next, in the order I'd do it (full arcs in `Roadmap.md` §13):
    the mouse half restructures canvas input handling and wants its own pass.
 3. **Shader M5: cubemap view** and the **normal-map preview** — the remaining
    shader-pass items (M3 BCn and M4 HDR/tonemap both landed 2026-10-13).
-4. **Batch rename + the remaining batch items** (`Roadmap.md` §5) — the
-   interactive overwrite dialog (recipe import/export landed 2026-10-13).
-5. **Full browser** (`Roadmap.md` §7) with the persistent thumbnail cache.
-6. **Texture inspection sidebar** — DEFERRED: the user is designing this.
+4. **Full browser** (`Roadmap.md` §7) with the persistent thumbnail cache.
+5. **Texture inspection sidebar** — DEFERRED: the user is designing this.
    Implement only against their design when it's ready.
-7. **Property map mode** — when a spec exists.
+6. **Property map mode** — when a spec exists.
 
 Done recently (2026-10-12/13): viewing polish (§3), the editing core (§4), the
 batch polish (§5), shader **M3 native BCn + the colour-space model** and
@@ -56,7 +54,7 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
       as the solution. The real fix is a layout that adapts — long values wrap,
       the window stays resizable — rather than clamping. Redesign when next
       touched.
-- [~] **Batch converter + operation chain** (`Roadmap.md` §5) — engine core
+- [x] **Batch converter + operation chain** (`Roadmap.md` §5) — engine core
       (`app/batch.rs`) and the **Convert… window** (`ui/batch_window.rs`) are
       DONE (2026-10-11): file list, format/quality/folder, operation chain,
       non-blocking `rayon` run, per-file status. The chain, save options and
@@ -65,11 +63,15 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
       kernels) as the retained CPU path, `SaveOptions` (JPEG quality + PNG
       compression; WebP quality and TIFF compression are unavailable in
       `image` 0.25), and a determinate progress bar via
-      `run_batch_with_progress`. REMAINING: recipe import/export, the
-      interactive per-file overwrite dialog (`OverwritePolicy::Ask` still
-      behaves as skip), and the compute-shader path for filters (§5b).
-- [ ] **Batch rename** (`Roadmap.md` §5) — mask tokens (file/image attrs,
-      counters), search-and-replace, live preview, reorderable list.
+      `run_batch_with_progress`. Recipe import/export landed 2026-10-13 and the
+      interactive overwrite prompt landed 2026-10-18. The filter compute path
+      remains the §5b direction; the CPU kernels stay as the fallback.
+- [x] **Batch rename** (`Roadmap.md` §5) — DONE 2026-10-18: mask tokens (file
+      and image attributes, `<start,step,digits>` counters), search-and-replace,
+      an asynchronous probe-backed live preview, conflict-checked two-phase
+      rename and per-row status. **Deferred:** the reorderable rules list
+      (order matters for counters) — the mask field is a single expression for
+      now.
 - [x] **Light editing core** (`Roadmap.md` §4) — DONE 2026-10-12. Pure ops +
       bounded undo in `app/edit.rs` (2026-10-11) plus the canvas/menu wiring:
       `apply_edit`/`undo_edit`/`redo_edit` re-upload the result on the main
@@ -306,6 +308,30 @@ the escalation path if a picked crate needs a fix upstream lacks.
 ---
 
 ## Done
+
+### 2026-10-18 (batch overwrite prompt + rename preview, Roadmap §5)
+- **Interactive overwrite (`Ask`)**: the convert worker switches to a serial
+  driver (`run_batch_with_ask`) and sends `BatchMessage::Conflict { target,
+  reply }`, then blocks on the reply. The Batch Convert window shows an
+  `egui::Window` prompt — bold “Overwrite “name”?” headline, target path, and
+  Yes / Yes to all / No / No to all / Cancel with the destructive pair
+  separated. Yes-to-all/No-to-all settle the session; Cancel marks the current
+  and remaining files `Skipped("cancelled")`. Closing the window drops the
+  reply sender, which the worker reads as No — no deadlock. `Ask` used to
+  behave as skip; `convert_file` keeps that headless behaviour, while the UI
+  drives the interactive path.
+- **Batch rename**: a Rename section on the Convert window expands a mask over
+  the queued files — `{name}`, `{ext}`, `{size}`, `{date}`, `{time}`,
+  `{width}`, `{height}`, `{bpp}`, `<start,step,digits>` (zero-padded). The
+  source extension is appended unless the mask has `{ext}`; search/replace is
+  literal and runs on the computed name. The preview column fills from a
+  single background probe worker (headers-only `image_info::probe` + stat) and
+  shows `…` until ready. Apply is explicit: every target is computed first,
+  duplicate targets and targets existing outside the moving set are refused,
+  then rows are staged under temporary names and moved in place (swaps work)
+  with per-row status. Reorderable rules remain deferred.
+- `image_info::ImageInfo` gained `bits_per_pixel` (drives `{bpp}`), and the
+  local date/time formatters are shared with the batch tokens.
 
 ### 2026-10-14 (polish pass: rendered audit of the main chrome)
 - **Audit surface**: the render harness now also draws the main window (wide,
