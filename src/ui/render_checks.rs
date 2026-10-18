@@ -350,3 +350,100 @@ fn render_batch_overwrite_dialog() {
         crate::ui::batch_window::render_check_body(ui, &mut batch, &[]);
     });
 }
+// --- Image Information window ----------------------------------------------
+// The window body is a ctx-level `egui::Window`, so the harness closure draws
+// it. State is filled directly; the background probe is not involved.
+
+/// A little-endian TIFF block with two long ASCII values: a URL-style Make and
+/// an unbroken ImageDescription.
+fn long_exif_block() -> Vec<u8> {
+    let values = [
+        (
+            0x010fu16,
+            "https://cdn.example.com/renders/2026/10/18/final_delivery_v7.png",
+        ),
+        (
+            0x010eu16,
+            "UNBROKEN_EXIF_VALUE_WITHOUT_SPACES_THAT_MUST_WRAP_IN_THE_WINDOW",
+        ),
+    ];
+    let mut block = Vec::new();
+    block.extend_from_slice(b"II\x2a\x00");
+    block.extend_from_slice(&8u32.to_le_bytes());
+    block.extend_from_slice(&(values.len() as u16).to_le_bytes());
+    // ASCII payloads start after the IFD and its next-IFD pointer.
+    let mut data_offset = 8 + 2 + values.len() as u32 * 12 + 4;
+    for (tag, value) in values {
+        // The ASCII count includes the NUL; the payload is padded to a
+        // 2-byte boundary without counting the pad.
+        let count = value.len() as u32 + 1;
+        block.extend_from_slice(&tag.to_le_bytes());
+        block.extend_from_slice(&2u16.to_le_bytes());
+        block.extend_from_slice(&count.to_le_bytes());
+        block.extend_from_slice(&data_offset.to_le_bytes());
+        data_offset += (count + 1) & !1;
+    }
+    block.extend_from_slice(&0u32.to_le_bytes());
+    for (_, value) in values {
+        block.extend_from_slice(value.as_bytes());
+        block.push(0);
+        if value.len() % 2 == 0 {
+            block.push(0);
+        }
+    }
+    block
+}
+
+fn sample_info_app() -> PhotonApp {
+    use crate::app::image_info::ImageInfo;
+    use std::time::{Duration, SystemTime};
+
+    let path = std::path::PathBuf::from(
+        "/home/photographer/archive/2026/international_texture_library/render_outputs/final_delivery_textures/very_long_unbroken_image_file_name_for_layout_check_without_spaces.png",
+    );
+    let info = ImageInfo {
+        format: "Png".to_owned(),
+        width: 3840,
+        height: 2160,
+        colour_depth: "RGBA, 8-bit/channel".to_owned(),
+        bits_per_pixel: 32,
+        alpha: true,
+        exif: Some(long_exif_block()),
+        icc: Some(3132),
+        xmp: None,
+        iptc: None,
+        file_size: 24_576_000,
+        modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000)),
+        dds_compression: None,
+    };
+    let mut app = PhotonApp::new();
+    app.info_open = true;
+    app.target_path = Some(path.clone());
+    app.image_info = Some((path, Ok(info)));
+    app.current_color_space = Some(crate::image_loader::ColorSpace::Srgb);
+    app
+}
+
+/// Draw the window, expand the Exif header (its values are under test), then
+/// save the settled frame.
+fn render_info(path: &str, size: [f32; 2], mut app: PhotonApp) {
+    use egui_kittest::kittest::Queryable as _;
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut harness = harness(size, move |ui| app.ui_info_window(ui.ctx()));
+    harness.run_steps(4);
+    // The accesskit click expands the header without moving the simulated
+    // pointer, which the renderer would draw into the snapshot.
+    harness.get_by_label("Exif tags (2)").click_accesskit();
+    harness.run_steps(20);
+    save(harness, path);
+}
+
+#[test]
+fn render_info_window() {
+    // Default width: long values wrap inside 420 px.
+    render_info("info_window_default.png", [560.0, 980.0], sample_info_app());
+    // Narrow: the window shrinks to the screen and the values reflow. The
+    // screen leaves room for the window frame, whose margins are outside the
+    // width egui constrains.
+    render_info("info_window_narrow.png", [336.0, 940.0], sample_info_app());
+}

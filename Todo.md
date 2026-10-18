@@ -47,6 +47,11 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
       the pipeline decodes/uploads mip 0 only
       (`decode_layers_mipmaps_dds(.., 0..1)`), so a mip selector needs either
       per-mip decode on demand or the full chain at load.
+- [x] **Info window layout redesign** — DONE (2026-10-18): the width cap and
+      truncated values are gone. Hand-laid rows replace `Grid`, and file name,
+      path, and Exif values wrap anywhere (`LayoutJob::break_anywhere`), so a
+      long unbroken value cannot widen the window.
+- [~] **Batch converter + operation chain** (`Roadmap.md` §5) — engine core
 - [ ] **Chunked-image UVs are wrong** (found 2026-10-18 while testing the
       minification supersampling): `render::build_layer` builds each tile's
       quad with image-global UVs (`tx / width`) and the shader maps uv to both
