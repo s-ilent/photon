@@ -379,6 +379,71 @@ fn render_batch_overwrite_dialog() {
         crate::ui::batch_window::render_check_body(ui, &mut batch, &[]);
     });
 }
+#[test]
+fn render_batch_add_step_dialog() {
+    use egui_kittest::kittest::Queryable as _;
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut batch = sample_batch();
+    batch.pending_op = crate::ui::batch_window::resize_choice_index();
+    batch.resize_width = 1024;
+    let mut harness = harness([640.0, 560.0], move |ui| {
+        crate::ui::batch_window::render_check_body(ui, &mut batch, &[]);
+    });
+    harness.run_steps(4);
+    harness.get_by_label("Add step\u{2026}").click();
+    harness.run_steps(4);
+    save(harness, "batch_add_step_dialog.png");
+}
+
+/// The percentage columns stay user-draggable: drag the Filename|New-name
+/// divider and check the New name column moved and the table stayed inside
+/// the small window.
+#[test]
+fn drag_batch_file_column_divider() {
+    use egui_kittest::kittest::Queryable as _;
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut batch = rename_state();
+    let mut harness = harness([420.0, 300.0], move |ui| {
+        crate::ui::batch_window::render_check_body(ui, &mut batch, &[]);
+    });
+    harness.run_steps(4);
+    let before = harness.get_by_label("New name").rect().left();
+
+    // The divider is invisible at rest (hide_column_dividers); find it by the
+    // resize cursor the table sets while it is hovered.
+    let mut divider = None;
+    for x in 60..180 {
+        harness.hover_at(egui::pos2(x as f32, 20.0));
+        harness.run_steps(1);
+        if harness.output().platform_output.cursor_icon == egui::CursorIcon::ResizeColumn {
+            divider = Some(x as f32);
+            break;
+        }
+    }
+    let divider = divider.expect("Filename|New-name divider is hit-testable");
+
+    harness.drag_at(egui::pos2(divider, 20.0));
+    harness.run_steps(1);
+    harness.hover_at(egui::pos2(divider + 40.0, 20.0));
+    harness.run_steps(2);
+    harness.drop_at(egui::pos2(divider + 40.0, 20.0));
+    harness.run_steps(2);
+
+    let after = harness.get_by_label("New name").rect().left();
+    assert!(
+        after >= before + 20.0,
+        "divider drag widened the Filename column: New name x {before} -> {after}"
+    );
+    for node in harness.get_all_by_label("\u{e4f6}") {
+        assert!(
+            node.rect().right() <= 420.0,
+            "rightmost column stayed inside the window: {}",
+            node.rect().right()
+        );
+    }
+    save(harness, "batch_file_columns_dragged.png");
+}
+
 // --- Image Information window ----------------------------------------------
 // The window body is a ctx-level `egui::Window`, so the harness closure draws
 // it. State is filled directly; the background probe is not involved.

@@ -188,6 +188,8 @@ pub(crate) struct BatchState {
     /// Last recipe-import failure, shown in the Convert window until a later
     /// import succeeds.
     pub(crate) recipe_error: Option<String>,
+    /// Whether the "Add step…" modal is open.
+    pub(crate) add_step_open: bool,
     /// UI scratch: index into the "add step" combo's choice list.
     pub(crate) pending_op: usize,
     /// UI scratch: pending resize width (`0` = keep aspect ratio).
@@ -223,6 +225,7 @@ impl Default for BatchState {
             progress: (0, 0),
             recipe_text: String::new(),
             recipe_error: None,
+            add_step_open: false,
             pending_op: 0,
             resize_width: 0,
             resize_height: 0,
