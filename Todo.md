@@ -307,6 +307,17 @@ the escalation path if a picked crate needs a fix upstream lacks.
 
 ## Done
 
+### 2026-10-18 (shader-based minification supersampling)
+- `image.wgsl` supersamples minified fragments instead of taking one bilinear
+  tap: the article's 2x2 rotated grid at K=2, a centred KxK grid for K=3/4
+  (K from the footprint, cap 4), offsets faded out at <=1:1, and taps averaged
+  in linear light before the existing tonemap/encode/tint order. No mip chain,
+  no upload/texture/sampler change; the magnified sharp path is unchanged.
+- GPU harness measures a 9x-minified 1px checkerboard (single-tap std 127.5 ->
+  auto/K4 31.5, K3 9.5) and a striped pattern against the linear average
+  (auto mean 178.3 vs single 127.5; target 187.5), and pins the magnified
+  sharp path to exact texels.
+
 ### 2026-10-14 (polish pass: rendered audit of the main chrome)
 - **Audit surface**: the render harness now also draws the main window (wide,
   narrow, empty), all four menus opened, and the three status overlays —

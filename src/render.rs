@@ -22,7 +22,10 @@ struct Globals {
     viewport_px: [f32; 2],
     viewport_size_px: [f32; 2],
     screen_size_px: [f32; 2],
-    _pad0: [f32; 2],
+    /// Test-only: 0.0 = single tap, 1.0 = supersample. Production always 1.0.
+    supersample: f32,
+    /// Test-only: 0.0 = auto tap count, 2..=4 = forced K. Production always 0.
+    tap_k: f32,
     tint: [f32; 4],
     sharp: f32,
     /// 1.0 when the source bytes are linear-light, else 0.0.
@@ -208,8 +211,8 @@ pub(crate) fn chunk_grid(width: u32, height: u32, max_dim: u32) -> Vec<(u32, u32
 }
 
 /// Chunked GPU form of one pixel layer (`Rgba8Unorm` or `Rgba16Float`). The
-/// sampler is linear; a nearest sampler must not be added (sharp scaling lives
-/// in the shader).
+/// sampler is linear; a nearest sampler must not be added (sharp scaling and
+/// minification supersampling live in the shader).
 pub(crate) fn build_layer(
     rgba: &[u8],
     width: u32,
@@ -553,7 +556,8 @@ impl egui_wgpu::CallbackTrait for DrawImageCallback {
                 screen_descriptor.size_in_pixels[0] as f32,
                 screen_descriptor.size_in_pixels[1] as f32,
             ],
-            _pad0: [0.0; 2],
+            supersample: 1.0,
+            tap_k: 0.0,
             tint: self.tint,
             sharp: self.sharp as u8 as f32,
             linear_source: matches!(
@@ -649,6 +653,9 @@ mod tests {
     #[test]
     fn globals_layout_has_no_implicit_padding() {
         assert_eq!(std::mem::size_of::<Globals>(), 64);
+        assert_eq!(std::mem::offset_of!(Globals, supersample), 24);
+        assert_eq!(std::mem::offset_of!(Globals, tap_k), 28);
+        assert_eq!(std::mem::offset_of!(Globals, tint), 32);
         assert_eq!(std::mem::offset_of!(Globals, sharp), 48);
         assert_eq!(std::mem::offset_of!(Globals, linear_source), 52);
         assert_eq!(std::mem::offset_of!(Globals, hdr_source), 56);
@@ -657,7 +664,8 @@ mod tests {
             viewport_px: [1.0, 2.0],
             viewport_size_px: [3.0, 4.0],
             screen_size_px: [5.0, 6.0],
-            _pad0: [0.0; 2],
+            supersample: 1.0,
+            tap_k: 0.0,
             tint: [1.0; 4],
             sharp: 1.0,
             linear_source: 1.0,
@@ -720,23 +728,50 @@ mod gpu_tests {
         Some((device, queue))
     }
 
-    /// Render `image`'s layer 0 into a 4×4 `Rgba8Unorm` target and return the
+    /// Offscreen draw knobs. Defaults are the original 4×4 draw, with the
+    /// production supersampling path enabled.
+    #[derive(Clone, Copy)]
+    struct DrawParams {
+        /// Square target side, in pixels (4, 8 or 16).
+        size: u32,
+        exposure: f32,
+        sharp: bool,
+        /// False forces the single-tap path (test-only uniform).
+        supersample: bool,
+        /// 0 = auto K, 2..=4 = forced K (test-only uniform).
+        tap_k: u32,
+    }
+
+    impl Default for DrawParams {
+        fn default() -> Self {
+            Self {
+                size: 4,
+                exposure: 0.0,
+                sharp: false,
+                supersample: true,
+                tap_k: 0,
+            }
+        }
+    }
+
+    /// Render `image`'s layer 0 into a square `Rgba8Unorm` target and return the
     /// tightly packed RGBA8 pixels. The image's own colour space and hdr flag
-    /// drive the shader's source flags; `exposure` is passed through verbatim.
+    /// drive the shader's source flags.
     fn draw_offscreen(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         state: &ImageRendererState,
         image: &RenderImage,
-        exposure: f32,
-    ) -> [u8; 64] {
-        const SIZE: u32 = 4;
+        params: DrawParams,
+    ) -> Vec<u8> {
+        let size = params.size;
+        let exposure = params.exposure;
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("photon_gpu_test_render_target"),
             size: wgpu::Extent3d {
-                width: SIZE,
-                height: SIZE,
+                width: size,
+                height: size,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -750,11 +785,12 @@ mod gpu_tests {
 
         let globals = Globals {
             viewport_px: [0.0, 0.0],
-            viewport_size_px: [SIZE as f32, SIZE as f32],
-            screen_size_px: [SIZE as f32, SIZE as f32],
-            _pad0: [0.0; 2],
+            viewport_size_px: [size as f32, size as f32],
+            screen_size_px: [size as f32, size as f32],
+            supersample: params.supersample as u8 as f32,
+            tap_k: params.tap_k as f32,
             tint: [1.0; 4],
-            sharp: 0.0,
+            sharp: params.sharp as u8 as f32,
             linear_source: matches!(
                 image.color_space,
                 crate::image_loader::ColorSpace::Linear
@@ -781,7 +817,7 @@ mod gpu_tests {
         const ALIGNED_BPR: u32 = 256;
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("photon_gpu_test_render_readback"),
-            size: (ALIGNED_BPR * SIZE) as u64,
+            size: (ALIGNED_BPR * size) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -826,12 +862,12 @@ mod gpu_tests {
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(ALIGNED_BPR),
-                    rows_per_image: Some(SIZE),
+                    rows_per_image: Some(size),
                 },
             },
             wgpu::Extent3d {
-                width: SIZE,
-                height: SIZE,
+                width: size,
+                height: size,
                 depth_or_array_layers: 1,
             },
         );
@@ -859,12 +895,12 @@ mod gpu_tests {
         };
         readback.unmap();
 
-        // Strip the aligned row pitch so callers index the 4×4 image directly.
-        let mut out = [0u8; 64];
-        for y in 0..SIZE {
-            for x in 0..SIZE {
+        // Strip the aligned row pitch so callers index the packed image directly.
+        let mut out = vec![0u8; (size * size * 4) as usize];
+        for y in 0..size {
+            for x in 0..size {
                 let i = (y * ALIGNED_BPR + x * 4) as usize;
-                let o = ((y * SIZE + x) * 4) as usize;
+                let o = ((y * size + x) * 4) as usize;
                 out[o..o + 4].copy_from_slice(&pixels[i..i + 4]);
             }
         }
@@ -1016,7 +1052,7 @@ fn main() {
             crate::image_loader::ColorSpace::Srgb,
         );
 
-        let pixels = draw_offscreen(&device, &queue, &state, &image, 0.0);
+        let pixels = draw_offscreen(&device, &queue, &state, &image, DrawParams::default());
         let px = |x: u32, y: u32| -> [u8; 4] {
             let i = ((y * 4 + x) * 4) as usize;
             [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
@@ -1073,7 +1109,7 @@ fn main() {
             ColorSpace::Linear,
         );
 
-        let pixels = draw_offscreen(&device, &queue, &state, &image, 0.0);
+        let pixels = draw_offscreen(&device, &queue, &state, &image, DrawParams::default());
         let px = |x: u32, y: u32| -> [u8; 4] {
             let i = ((y * 4 + x) * 4) as usize;
             [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
@@ -1120,12 +1156,10 @@ fn main() {
             ColorSpace::Linear,
         );
 
-        let top_left = |pixels: &[u8; 64]| -> [u8; 4] {
-            [pixels[0], pixels[1], pixels[2], pixels[3]]
-        };
+        let top_left = |pixels: &[u8]| -> [u8; 4] { [pixels[0], pixels[1], pixels[2], pixels[3]] };
 
         // 0 EV: 4.0 -> reinhard 0.8 -> gamma ~0.9063 -> ~231.
-        let base = draw_offscreen(&device, &queue, &state, &image, 0.0);
+        let base = draw_offscreen(&device, &queue, &state, &image, DrawParams::default());
         let c0 = top_left(&base);
         for ch in 0..3 {
             assert!(
@@ -1139,7 +1173,16 @@ fn main() {
         );
 
         // 1 EV doubles the linear value -> 8/9 -> gamma ~0.9495 -> ~242, brighter.
-        let bright = draw_offscreen(&device, &queue, &state, &image, 1.0);
+        let bright = draw_offscreen(
+            &device,
+            &queue,
+            &state,
+            &image,
+            DrawParams {
+                exposure: 1.0,
+                ..Default::default()
+            },
+        );
         let c1 = top_left(&bright);
         for ch in 0..3 {
             assert!(
@@ -1151,5 +1194,292 @@ fn main() {
                 "exposure 1 should be brighter on channel {ch}: {c0:?} vs {c1:?}"
             );
         }
+    }
+
+    /// `(mean, std_dev)` of the red channel, in 0..=255 units. The test
+    /// patterns are greyscale, so red is the luma.
+    fn grey_stats(pixels: &[u8]) -> (f64, f64) {
+        let vals: Vec<f64> = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[0] as f64)
+            .collect();
+        let n = vals.len() as f64;
+        let mean = vals.iter().sum::<f64>() / n;
+        let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n;
+        (mean, var.sqrt())
+    }
+
+    /// Greyscale checkerboard with `cell`-pixel squares.
+    fn checkerboard(size: u32, cell: u32) -> Vec<u8> {
+        let mut out = Vec::with_capacity((size * size * 4) as usize);
+        for y in 0..size {
+            for x in 0..size {
+                let v = if ((x / cell) + (y / cell)).is_multiple_of(2) {
+                    255u8
+                } else {
+                    0u8
+                };
+                out.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        out
+    }
+
+    /// Greyscale vertical stripes, `period / 2` pixels on and off.
+    fn stripes(size: u32, period: u32) -> Vec<u8> {
+        let mut out = Vec::with_capacity((size * size * 4) as usize);
+        for _y in 0..size {
+            for x in 0..size {
+                let v = if x % period < period / 2 { 255u8 } else { 0u8 };
+                out.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        out
+    }
+
+    fn render_grey(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        state: &ImageRendererState,
+        rgba: Vec<u8>,
+        size: u32,
+        out_size: u32,
+        params: DrawParams,
+    ) -> Vec<u8> {
+        let ctx = RenderContext {
+            device,
+            queue,
+            tile_layout: &state.tile_layout,
+            max_dim: 128,
+        };
+        let image = build_render_image(
+            &ctx,
+            vec![rgba],
+            size,
+            size,
+            false,
+            crate::image_loader::DecodedFormat::Rgba8,
+            crate::image_loader::ColorSpace::Srgb,
+        );
+        draw_offscreen(
+            device,
+            queue,
+            state,
+            &image,
+            DrawParams {
+                size: out_size,
+                ..params
+            },
+        )
+    }
+
+    /// A 1px checkerboard minified 9x: the single bilinear tap alternates
+    /// black/white, while the supersampled tiers average across the footprint.
+    /// Integer 8x would land on a black/white-balanced phase and hide the moiré.
+    #[test]
+    fn minified_checkerboard_supersampling_reduces_variance() {
+        let Some((device, queue)) = headless_device() else {
+            eprintln!(
+                "no GPU adapter; skipping minified_checkerboard_supersampling_reduces_variance"
+            );
+            return;
+        };
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let state = ImageRendererState::new(&device, format);
+
+        let src = checkerboard(72, 1);
+        let draw = |supersample: bool, tap_k: u32| {
+            render_grey(
+                &device,
+                &queue,
+                &state,
+                src.clone(),
+                72,
+                8,
+                DrawParams {
+                    size: 8,
+                    supersample,
+                    tap_k,
+                    ..Default::default()
+                },
+            )
+        };
+
+        let single = grey_stats(&draw(false, 0));
+        let k2 = grey_stats(&draw(true, 2));
+        let k3 = grey_stats(&draw(true, 3));
+        let k4 = grey_stats(&draw(true, 4));
+        let auto = grey_stats(&draw(true, 0));
+        eprintln!(
+            "checkerboard 72->8: single std={:.2} mean={:.2}; K2 std={:.2} mean={:.2}; \
+             K3 std={:.2} mean={:.2}; K4 std={:.2} mean={:.2}; auto std={:.2} mean={:.2}",
+            single.1, single.0, k2.1, k2.0, k3.1, k3.0, k4.1, k4.0, auto.1, auto.0
+        );
+
+        // The single tap is deep in moiré (samples land on 0 or 255).
+        assert!(
+            single.1 > 100.0,
+            "single tap should show strong moiré, std={:.2}",
+            single.1
+        );
+        // Any supersampled tier cuts the variance sharply. K=3 is the best
+        // tier at 9x; K=2/K=4 still improve because the tap phases spread.
+        assert!(
+            auto.1 < single.1 * 0.4,
+            "auto ({auto:?}) should cut std well below single ({single:?})"
+        );
+        assert!(
+            k2.1 < single.1 * 0.5,
+            "K=2 ({k2:?}) should cut std below single ({single:?})"
+        );
+        assert!(
+            k3.1 < single.1 * 0.15,
+            "K=3 ({k3:?}) should cut std far below single ({single:?})"
+        );
+        assert!(
+            k4.1 < single.1 * 0.4,
+            "K=4 ({k4:?}) should cut std below single ({single:?})"
+        );
+    }
+
+    /// A black/white striped pattern has an analytic linear average of 0.5,
+    /// i.e. sRGB ~188. Supersampling must average in linear space and land
+    /// near that value, unlike the single tap (moiré between 0 and 255).
+    #[test]
+    fn minified_stripes_supersampling_lands_near_linear_average() {
+        let Some((device, queue)) = headless_device() else {
+            eprintln!(
+                "no GPU adapter; skipping minified_stripes_supersampling_lands_near_linear_average"
+            );
+            return;
+        };
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let state = ImageRendererState::new(&device, format);
+
+        let src = stripes(72, 8);
+        let draw = |supersample: bool| {
+            render_grey(
+                &device,
+                &queue,
+                &state,
+                src.clone(),
+                72,
+                8,
+                DrawParams {
+                    size: 8,
+                    supersample,
+                    ..Default::default()
+                },
+            )
+        };
+
+        let single = grey_stats(&draw(false));
+        let auto = grey_stats(&draw(true));
+        // sRGB(linear 0.5) = 187.5; the article's Gamma Color Space note.
+        let analytic = 187.5;
+        eprintln!(
+            "stripes 72->8: single mean={:.2} std={:.2}; auto mean={:.2} std={:.2}; target={:.1}",
+            single.0, single.1, auto.0, auto.1, analytic
+        );
+
+        assert!(
+            auto.1 < single.1 * 0.3,
+            "supersampling should cut stripe moiré: auto {:?} vs single {:?}",
+            auto,
+            single
+        );
+        assert!(
+            (auto.0 - analytic).abs() < (single.0 - analytic).abs() * 0.5,
+            "supersampled mean {:.2} should be closer to the linear average {:.1} than {:.2}",
+            auto.0,
+            analytic,
+            single.0
+        );
+        // Averaging gamma-encoded bytes would give 127.5, not ~188.
+        assert!(
+            auto.0 > 160.0,
+            "average should happen in linear space, got mean={:.2}",
+            auto.0
+        );
+    }
+
+    /// At magnification the sharp path snaps to exact texels, and the
+    /// supersampling switch must not change it. The 1:1 fade guard also keeps
+    /// the output pixel-identical when the switch is flipped.
+    #[test]
+    fn magnified_sharp_path_is_exact_and_supersample_independent() {
+        let Some((device, queue)) = headless_device() else {
+            eprintln!("no GPU adapter; skipping magnified_sharp_path_is_exact_and_supersample_independent");
+            return;
+        };
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let state = ImageRendererState::new(&device, format);
+
+        // 4x4 with a distinct opaque colour per texel.
+        let mut rgba = Vec::new();
+        for y in 0..4u32 {
+            for x in 0..4u32 {
+                rgba.extend_from_slice(&[
+                    (x * 64) as u8,
+                    (y * 64) as u8,
+                    ((x + y) * 32) as u8,
+                    255,
+                ]);
+            }
+        }
+
+        let draw = |out_size: u32, supersample: bool| {
+            render_grey(
+                &device,
+                &queue,
+                &state,
+                rgba.clone(),
+                4,
+                out_size,
+                DrawParams {
+                    size: out_size,
+                    sharp: true,
+                    supersample,
+                    ..Default::default()
+                },
+            )
+        };
+
+        // 4x magnification: every 4x4 output block is one source texel.
+        let with_ss = draw(16, true);
+        let without_ss = draw(16, false);
+        assert_eq!(
+            with_ss, without_ss,
+            "the supersampling switch must not change the magnified sharp path"
+        );
+        for oy in 0..16u32 {
+            for ox in 0..16u32 {
+                let sx = ox / 4;
+                let sy = oy / 4;
+                let i = ((oy * 16 + ox) * 4) as usize;
+                let got = [with_ss[i], with_ss[i + 1], with_ss[i + 2], with_ss[i + 3]];
+                let want = [
+                    (sx * 64) as u8,
+                    (sy * 64) as u8,
+                    ((sx + sy) * 32) as u8,
+                    255,
+                ];
+                for ch in 0..4 {
+                    assert!(
+                        (got[ch] as i32 - want[ch] as i32).abs() <= 1,
+                        "pixel ({ox},{oy}) channel {ch}: got {got:?}, want {want:?}"
+                    );
+                }
+            }
+        }
+
+        // 1:1: the fade guard zeroes the tap offsets, so the switch is inert.
+        assert_eq!(
+            draw(4, true),
+            draw(4, false),
+            "the 1:1 guard should make supersampling a no-op"
+        );
     }
 }
