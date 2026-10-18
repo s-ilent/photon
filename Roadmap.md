@@ -278,9 +278,13 @@ the registry on top.
       Ctrl+C/X/V command events map back to shortcuts), conflicts auto-unbind
       last-wins, Clear/Reset All. Menus and tooltips read the live table.
       (2026-10-14)
-- [ ] **Mouse-mode mapping**: each button, wheel up/down, double-click → a
-      mouse mode. Deferred to its own pass (2026-10-14) — it restructures the
-      canvas input handling.
+- [x] **Mouse-mode mapping**: gesture → action, presets by mode. Left/middle/
+      right drag, wheel up/down and double-click each resolve through the
+      active preset (Browse/Navigate/Select) to one action; the defaults
+      reproduce the old per-mode behaviour exactly. Settings → Mouse edits the
+      active preset (per-gesture combos, Reset Preset); `mouse_presets`
+      persists in `config.ron` with per-gesture fallback for missing, unknown
+      or disallowed entries. (2026-10-18)
 - [x] **Chainable CLI**: `photon [--switch [arg]]… files…`, executed
       left-to-right, the same serialisation as batch recipes (Appendix B —
       reskinned to `--` arguments 2026-10-14; POSIX paths start with `/`).

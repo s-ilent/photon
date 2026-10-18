@@ -120,6 +120,13 @@ mod tests {
                 ("next".into(), Some("Ctrl+N".into())),
                 ("fullscreen".into(), None),
             ],
+            mouse_presets: crate::app::MousePresets {
+                browse: crate::app::MousePreset {
+                    double_click: crate::app::MouseAction::FitImage,
+                    ..crate::app::MousePreset::browse()
+                },
+                ..crate::app::MousePresets::default()
+            },
         };
 
         let parsed = parse_config(&serialize_settings(&settings));
@@ -173,6 +180,81 @@ mod tests {
         assert_eq!(
             parse_config("(zoom_reset: sideways)"),
             AppSettings::default()
+        );
+    }
+
+    #[test]
+    fn mouse_presets_roundtrip() {
+        let settings = AppSettings {
+            mouse_presets: crate::app::MousePresets {
+                select: crate::app::MousePreset {
+                    double_click: crate::app::MouseAction::ActualSize,
+                    ..crate::app::MousePreset::select()
+                },
+                ..crate::app::MousePresets::default()
+            },
+            ..AppSettings::default()
+        };
+        let parsed = parse_config(&serialize_settings(&settings));
+        assert_eq!(parsed.mouse_presets, settings.mouse_presets);
+    }
+
+    #[test]
+    fn old_config_without_mouse_presets_gets_the_defaults() {
+        let parsed = parse_config("(\n    dark_mode: false,\n)");
+        assert_eq!(parsed.mouse_presets, crate::app::MousePresets::default());
+    }
+
+    #[test]
+    fn unknown_or_invalid_mouse_entries_fall_back_to_preset_defaults() {
+        // `middle_click` is not an action; `select_region` is not a wheel
+        // action; `middle_click:` is not a gesture. All keep the Browse
+        // default for their gesture.
+        let parsed = parse_config(
+            "(mouse_presets: (browse: (\n\
+                 left_drag: \"middle_click\",\n\
+                 wheel_up: \"select_region\",\n\
+                 double_click: \"none\",\n\
+                 middle_click: \"pan\",\n\
+             )))",
+        );
+        assert_eq!(
+            parsed.mouse_presets.browse.left_drag,
+            crate::app::MouseAction::Pan
+        );
+        assert_eq!(
+            parsed.mouse_presets.browse.wheel_up,
+            crate::app::MouseAction::ZoomIn
+        );
+        assert_eq!(
+            parsed.mouse_presets.browse.double_click,
+            crate::app::MouseAction::None
+        );
+        // Presets not named in the file keep their own defaults.
+        assert_eq!(
+            parsed.mouse_presets.navigate,
+            crate::app::MousePreset::navigate()
+        );
+        assert_eq!(
+            parsed.mouse_presets.select,
+            crate::app::MousePreset::select()
+        );
+    }
+
+    #[test]
+    fn partial_preset_keeps_the_other_gesture_defaults() {
+        let parsed = parse_config("(mouse_presets: (select: (double_click: \"actual_size\",)))");
+        assert_eq!(
+            parsed.mouse_presets.select.double_click,
+            crate::app::MouseAction::ActualSize
+        );
+        assert_eq!(
+            parsed.mouse_presets.select.left_drag,
+            crate::app::MouseAction::SelectRegion
+        );
+        assert_eq!(
+            parsed.mouse_presets.select.wheel_down,
+            crate::app::MouseAction::ZoomOut
         );
     }
 }

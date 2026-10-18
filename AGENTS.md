@@ -90,6 +90,7 @@ src/
 │   └── overlay.rs       # Centre-screen status overlay (spinner / error / unsupported) + loading text.
 └── app/
     ├── loader.rs        # Worker thread (decode + GPU tile upload), LRU texture cache, speculative neighbor preload, directory load + watcher, sorting.
+    ├── mouse_map.rs     # Gesture → action mapping behind the mouse presets (Roadmap §10): MouseGesture/MouseAction/MousePreset(s), per-gesture allowed actions, config fallback.
     ├── canvas.rs        # Image workspace: zoom/pan/selection drawing, checkerboard background, input handling per mouse mode.
     ├── view.rs          # Fit/zoom geometry (Roadmap §3): FitMode, FitWindow, fit_zoom, fit_window_size, zoom_limits (adaptive, image-derived), zoom_to_fill, zoom_to_desktop, centered_window_pos, ZoomLock, image_pixel_at, html_hex, tile_offsets. All wired into canvas/info bar/Settings/View menu.
     ├── settings.rs      # AppSettings + SortMode + ZoomReset (split out of app.rs), re-exported from app.rs so paths are unchanged.
@@ -113,7 +114,7 @@ src/
 - `LoadResult::{Loaded, Failed}` — worker results. `Loaded` carries the `TextureView`, dimensions, and the decoded `rgba` for `Active`/`Paste` results (`None` for `Preload`, so the bounded result channel doesn't pin several full-size buffers). `Failed` carries an `is_format_error` flag that selects `StatusOverlay::UnsupportedFormat` vs `Error`.
 - `StatusOverlay::{NoImages, Loading(String), Error(String), UnsupportedFormat(String)}` — center-screen overlay states; loader failures for the active target land in `PhotonApp::error_overlay` (cleared on navigation/paste/dir load).
 - `SaveStatus` — transient bottom-bar message for save success/failure (set by `app/saver.rs`, polled via `check_save_status`).
-- `MouseMode::{Browse, Navigate, Select}` — cycles with Tab/Backslash. Changes how mouse input is interpreted (see canvas.rs).
+- `MouseMode::{Browse, Navigate, Select}` — cycles with Tab/Backslash and selects one of the three mouse presets (`MousePreset`, `app/mouse_map.rs`); the canvas resolves each gesture through it.
 - `SortMode` — six modes (alphabetical, alphabetical desc, date modified newest/oldest, file size largest/smallest). Applied to `self.images` in `sort_images`.
 - `AppSettings` (in `app/settings.rs`) — user-facing settings exposed in the Settings window (theme, font size, scale-to-fit, sharp scaling, checkerboard background, tile-repeat, zoom-reset, fit mode, fit window, lock zoom, sort mode). Re-exported from `app.rs`.
 
@@ -150,9 +151,11 @@ GPU lifetime is **wgpu refcounting**: the cache and `PhotonApp::displayed_image`
 
 ### Mouse modes and input
 
-- **Browse** (default): scroll wheel zooms (log-scale, clamped 0.1–50, around the cursor); left/middle drag pans. Files/folders can be drag-and-dropped onto the window to open them (`open_path`, shared with the Open dialog) — **X11 and Windows/macOS only**: winit's Wayland backend has no file drop support, so on Wayland the drop is a no-op.
-- **Navigate**: scroll wheel navigates next/prev (with a 30-unit accumulator threshold); middle drag pans.
-- **Select**: left-drag draws a box in screen space, converted to image space via the current scale/pan; the box is used by `copy_to_clipboard` to crop the copied image.
+Each mouse mode is a **preset of a gesture → action mapping** (`app/mouse_map.rs`): left/middle/right drag, wheel up/down and double-click each resolve through the active preset to one action. Drag gestures offer Pan / Select region / None; wheel gestures offer Zoom in / Zoom out / Previous image / Next image / None; double-click offers Fit image / Actual size / Toggle fullscreen / Next image / None. Tab/Backslash cycles the presets (the bottom bar shows the active preset's name). Settings → Mouse edits the active preset and can reset it; the whole mapping persists as `mouse_presets` in `config.ron`, and a missing, unknown or disallowed entry falls back to that preset's default for the gesture.
+
+- **Browse** (default): any drag pans; wheel up/down zooms (log-scale, around the cursor, limits derived from the image/viewport); double-click does nothing. Files/folders can be drag-and-dropped onto the window to open them (`open_path`, shared with the Open dialog) — **X11 and Windows/macOS only**: winit's Wayland backend has no file drop support, so on Wayland the drop is a no-op.
+- **Navigate**: wheel up/down steps previous/next (30-point accumulator threshold); middle drag pans; the other drags do nothing.
+- **Select**: left drag draws a box in screen space, converted to image space via the current scale/pan; the box is used by `copy_to_clipboard` to crop the copied image. Wheel up/down zooms.
 
 ### Custom font and theme
 
