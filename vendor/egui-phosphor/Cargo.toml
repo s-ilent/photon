@@ -1,0 +1,27 @@
+# Vendored from egui-phosphor 0.14.0 (crates.io). The only change is the
+# `egui` requirement, raised from 0.36 to 0.37; the upstream source is
+# API-compatible. Drop this vendor directory and the [patch.crates-io] entry
+# once an upstream release supports egui 0.37. See VENDOR_NOTES.md.
+[package]
+name = "egui-phosphor"
+description = "Phosphor icons for egui"
+version = "0.14.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/amPerl/egui-phosphor"
+
+[dependencies]
+egui = { version = "0.37", default-features = false }
+
+[features]
+default = ["regular"]
+thin = []
+light = []
+regular = []
+bold = []
+fill = []
+subset = ["thin", "light", "regular", "bold", "fill"]
+
+[lib]
+name = "egui_phosphor"
+path = "src/lib.rs"
