@@ -1,7 +1,7 @@
 use crate::app::edit;
 use crate::app::image_op::{self, ImageOp};
 use crate::app::view;
-use crate::app::{HoveredPixel, MouseMode, PhotonApp, StatusOverlay};
+use crate::app::{HoveredPixel, MouseAction, MouseGesture, PhotonApp, StatusOverlay};
 use eframe::egui;
 use std::sync::Arc;
 
@@ -151,102 +151,72 @@ impl PhotonApp {
         let scale_x = image_size.x / texture_size.x;
         let scale_y = image_size.y / texture_size.y;
 
-        // Handle input based on mode
         let mouse_pos = response.interact_pointer_pos();
 
-        // Scroll wheel - zoom or navigate
+        // Every gesture resolves through the active preset (Roadmap §10).
+        let preset = self.settings.mouse_presets.for_mode(self.mode);
+        let scale = egui::vec2(scale_x, scale_y);
+
+        // Scroll wheel: the delta's sign picks Wheel up / Wheel down; its
+        // magnitude acts in the assigned action's direction.
         let scroll_delta = ui.input(|i| i.smooth_scroll_delta.y);
         if scroll_delta != 0.0 && response.hovered() {
-            if self.mode == MouseMode::Navigate {
-                self.scroll_accumulator += scroll_delta;
-                let threshold = 30.0;
-                if self.scroll_accumulator >= threshold {
-                    self.prev_image();
-                    self.scroll_accumulator = 0.0;
-                } else if self.scroll_accumulator <= -threshold {
-                    self.next_image();
-                    self.scroll_accumulator = 0.0;
-                }
+            let magnitude = scroll_delta.abs();
+            let action = if scroll_delta > 0.0 {
+                preset.wheel_up
             } else {
-                let old_zoom = self.zoom;
-                // Use smoother log-scale zoom. Limits are derived from the
-                // image/viewport, not fixed: a giant image can zoom out to
-                // fit, a tiny one up to fill the screen (see `view`).
-                let zoom_delta = scroll_delta * 0.005;
-                let new_zoom = view::clamp_to_limits(
-                    self.zoom * (1.0 + zoom_delta),
-                    view::zoom_limits(response.rect.size(), texture_size),
-                );
-
-                // Adjust pan so the image scales around the mouse cursor or center
-                let zoom_center = ui
-                    .input(|i| i.pointer.hover_pos())
-                    .filter(|&pos| response.rect.contains(pos))
-                    .unwrap_or_else(|| image_screen_rect.center());
-
-                // The math: To keep zoom_center fixed, we adjust pan:
-                let center_dist = zoom_center - image_screen_rect.center();
-                self.pan -= center_dist * (new_zoom / old_zoom - 1.0);
-                self.zoom = new_zoom;
+                preset.wheel_down
+            };
+            match action {
+                MouseAction::ZoomIn | MouseAction::ZoomOut => {
+                    let sign = if action == MouseAction::ZoomIn {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    let hover_pos = ui.input(|i| i.pointer.hover_pos());
+                    self.zoom_by(
+                        sign * magnitude,
+                        &response,
+                        image_screen_rect,
+                        texture_size,
+                        hover_pos,
+                    );
+                }
+                MouseAction::PreviousImage => self.wheel_navigate(magnitude, true),
+                MouseAction::NextImage => self.wheel_navigate(magnitude, false),
+                _ => {}
             }
         }
 
-        // Handle mouse interaction
         if let Some(mouse_pos) = mouse_pos {
             self.last_mouse_pos = mouse_pos;
 
-            match self.mode {
-                MouseMode::Browse => {
-                    // Pan with left or middle mouse drag
-                    if response.dragged() {
-                        self.pan += response.drag_delta();
-                    }
-                }
-                MouseMode::Select => {
-                    // Left click drag for selection
-                    if response.dragged_by(egui::PointerButton::Primary) {
-                        if response.drag_started() {
-                            self.selection_start = Some(mouse_pos);
-                        }
+            // The held button picks the drag gesture. With no button down the
+            // left-drag action still runs the selection bookkeeping (click
+            // clears, release finalizes).
+            let drag = if response.dragged_by(egui::PointerButton::Primary) {
+                Some((MouseGesture::LeftDrag, egui::PointerButton::Primary))
+            } else if response.dragged_by(egui::PointerButton::Middle) {
+                Some((MouseGesture::MiddleDrag, egui::PointerButton::Middle))
+            } else if response.dragged_by(egui::PointerButton::Secondary) {
+                Some((MouseGesture::RightDrag, egui::PointerButton::Secondary))
+            } else {
+                None
+            };
+            let (gesture, button) =
+                drag.unwrap_or((MouseGesture::LeftDrag, egui::PointerButton::Primary));
+            self.apply_drag_action(
+                preset.action(gesture),
+                button,
+                &response,
+                mouse_pos,
+                center_offset,
+                scale,
+            );
 
-                        if let Some(start) = self.selection_start {
-                            let min =
-                                egui::pos2(start.x.min(mouse_pos.x), start.y.min(mouse_pos.y));
-                            let max =
-                                egui::pos2(start.x.max(mouse_pos.x), start.y.max(mouse_pos.y));
-
-                            // The selection lives in image space, so it stays
-                            // pinned to the pixels across zoom/pan.
-                            let image_min = egui::pos2(
-                                (min.x - response.rect.min.x - center_offset.x - self.pan.x)
-                                    / scale_x,
-                                (min.y - response.rect.min.y - center_offset.y - self.pan.y)
-                                    / scale_y,
-                            );
-                            let image_max = egui::pos2(
-                                (max.x - response.rect.min.x - center_offset.x - self.pan.x)
-                                    / scale_x,
-                                (max.y - response.rect.min.y - center_offset.y - self.pan.y)
-                                    / scale_y,
-                            );
-                            self.selection_image_rect =
-                                Some(egui::Rect::from_min_max(image_min, image_max));
-                        }
-                    } else if response.clicked() {
-                        // Reset selection on click
-                        self.selection_image_rect = None;
-                        self.selection_start = None;
-                    } else if !response.dragged() {
-                        // Finalize selection
-                        self.selection_start = None;
-                    }
-                }
-                MouseMode::Navigate => {
-                    // Middle mouse pan only
-                    if response.dragged_by(egui::PointerButton::Middle) {
-                        self.pan += response.drag_delta();
-                    }
-                }
+            if response.double_clicked() {
+                self.apply_double_click(preset.double_click, ui.ctx());
             }
         }
 
@@ -271,6 +241,129 @@ impl PhotonApp {
                 0.0,
                 egui::Color32::from_rgba_unmultiplied(50, 150, 255, 50),
             );
+        }
+    }
+}
+
+/// Gesture action handlers (Roadmap §10). Each one is the behaviour the old
+/// per-mode match arms ran; the preset only decides which one a gesture calls.
+impl PhotonApp {
+    fn apply_drag_action(
+        &mut self,
+        action: MouseAction,
+        button: egui::PointerButton,
+        response: &egui::Response,
+        mouse_pos: egui::Pos2,
+        center_offset: egui::Vec2,
+        scale: egui::Vec2,
+    ) {
+        match action {
+            MouseAction::Pan => {
+                if response.dragged_by(button) {
+                    self.pan += response.drag_delta();
+                }
+            }
+            MouseAction::SelectRegion => {
+                self.update_selection(response, button, mouse_pos, center_offset, scale)
+            }
+            _ => {}
+        }
+    }
+
+    /// The selection state machine. The rect lives in image space, so it stays
+    /// pinned to the pixels across zoom and pan.
+    fn update_selection(
+        &mut self,
+        response: &egui::Response,
+        button: egui::PointerButton,
+        mouse_pos: egui::Pos2,
+        center_offset: egui::Vec2,
+        scale: egui::Vec2,
+    ) {
+        if response.dragged_by(button) {
+            if response.drag_started_by(button) {
+                self.selection_start = Some(mouse_pos);
+            }
+
+            if let Some(start) = self.selection_start {
+                let min = egui::pos2(start.x.min(mouse_pos.x), start.y.min(mouse_pos.y));
+                let max = egui::pos2(start.x.max(mouse_pos.x), start.y.max(mouse_pos.y));
+
+                let image_min = egui::pos2(
+                    (min.x - response.rect.min.x - center_offset.x - self.pan.x) / scale.x,
+                    (min.y - response.rect.min.y - center_offset.y - self.pan.y) / scale.y,
+                );
+                let image_max = egui::pos2(
+                    (max.x - response.rect.min.x - center_offset.x - self.pan.x) / scale.x,
+                    (max.y - response.rect.min.y - center_offset.y - self.pan.y) / scale.y,
+                );
+                self.selection_image_rect = Some(egui::Rect::from_min_max(image_min, image_max));
+            }
+        } else if response.clicked_by(button) {
+            // Reset selection on click
+            self.selection_image_rect = None;
+            self.selection_start = None;
+        } else if !response.dragged() {
+            // Finalize selection
+            self.selection_start = None;
+        }
+    }
+
+    /// Wheel zoom in the action's direction: `delta` is the frame's scroll
+    /// amount, signed by the action. Limits are derived from the image and
+    /// viewport, not fixed: a giant image can zoom out to fit, a tiny one up
+    /// to fill the screen (see `view`).
+    fn zoom_by(
+        &mut self,
+        delta: f32,
+        response: &egui::Response,
+        image_screen_rect: egui::Rect,
+        texture_size: egui::Vec2,
+        hover_pos: Option<egui::Pos2>,
+    ) {
+        let old_zoom = self.zoom;
+        let new_zoom = view::clamp_to_limits(
+            self.zoom * (1.0 + delta * 0.005),
+            view::zoom_limits(response.rect.size(), texture_size),
+        );
+
+        // Keep the cursor point fixed: shift the pan by the cursor's distance
+        // from the image centre, scaled by the zoom change.
+        let zoom_center = hover_pos
+            .filter(|&pos| response.rect.contains(pos))
+            .unwrap_or_else(|| image_screen_rect.center());
+        let center_dist = zoom_center - image_screen_rect.center();
+        self.pan -= center_dist * (new_zoom / old_zoom - 1.0);
+        self.zoom = new_zoom;
+    }
+
+    /// Wheel image stepping: accumulate in the action's direction and step at
+    /// the 30-point threshold, then reset.
+    fn wheel_navigate(&mut self, magnitude: f32, previous: bool) {
+        self.scroll_accumulator += if previous { magnitude } else { -magnitude };
+        let threshold = 30.0;
+        if self.scroll_accumulator >= threshold {
+            self.prev_image();
+            self.scroll_accumulator = 0.0;
+        } else if self.scroll_accumulator <= -threshold {
+            self.next_image();
+            self.scroll_accumulator = 0.0;
+        }
+    }
+
+    /// Double-click actions reuse the command spine, so they match the menu
+    /// and keyboard behaviour exactly.
+    fn apply_double_click(&mut self, action: MouseAction, ctx: &egui::Context) {
+        use crate::commands::Command;
+        let command = match action {
+            MouseAction::FitImage => Some(Command::FitImage),
+            MouseAction::ActualSize => Some(Command::ZoomActualSize),
+            MouseAction::ToggleFullscreen => Some(Command::ToggleFullscreen),
+            MouseAction::NextImage => Some(Command::NextImage),
+            _ => None,
+        };
+        if let Some(command) = command {
+            self.run_command(command, ctx);
         }
     }
 }

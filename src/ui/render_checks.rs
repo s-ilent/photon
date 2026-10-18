@@ -85,7 +85,7 @@ fn render_batch_convert() {
 #[test]
 fn render_preferences() {
     // The window's default inner size (the width the forms are designed for).
-    for (name, page) in [("general", 0usize), ("view", 1), ("shortcuts", 2)] {
+    for (name, page) in [("general", 0usize), ("view", 1), ("shortcuts", 3)] {
         let mut app = PhotonApp::new();
         app.settings_open = true;
         app.preferences_page = page;
@@ -237,3 +237,23 @@ fn render_overlays() {
         });
     }
 }
+
+// ==== Mouse preferences page (Roadmap §10) ====
+// The gesture mapping page sits between View and Shortcuts; render it at the
+// default window size and the cramped minimum to check the combos and the
+// reset button do not clip.
+#[test]
+fn render_preferences_mouse() {
+    for (name, size) in [
+        ("preferences_mouse.png", [660.0, 430.0]),
+        ("preferences_mouse_small.png", [470.0, 340.0]),
+    ] {
+        let mut app = PhotonApp::new();
+        app.settings_open = true;
+        app.preferences_page = 2;
+        render(name, size, |ui| {
+            crate::ui::settings_window::render_check_preferences_body(&mut app, ui);
+        });
+    }
+}
+// ==== end Mouse preferences page ====

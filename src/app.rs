@@ -12,6 +12,7 @@ use wgpu::Device;
 use crate::commands::Command;
 use crate::render;
 
+pub(crate) use mouse_map::{MouseAction, MouseGesture, MousePreset, MousePresets};
 pub(crate) use settings::{AppSettings, Side, SortMode, ZoomReset};
 
 // Submodule Declarations
@@ -20,6 +21,9 @@ pub(crate) mod cli;
 mod clipboard;
 mod config;
 mod loader;
+// Gesture → action mapping for the mouse modes (Roadmap §10): the canvas
+// resolves every drag / wheel / double-click through the active preset.
+mod mouse_map;
 mod saver;
 // Batch conversion engine (Roadmap.md §5) — driven by the Batch Convert window.
 pub(crate) mod batch;

@@ -20,10 +20,8 @@ What's next, in the order I'd do it (full arcs in `Roadmap.md` §13):
    (saver/batch encoder threading), **ICC colour management** (shader arc; the
    `ColorSpace` field is the substrate), and **DPI** (not exposed by `image`
    0.25 — needs a direct `png` dependency and per-format header parsing).
-2. **Mouse-mode mapping** (`Roadmap.md` §10) — each button, wheel up/down,
-   double-click → a mouse mode. The keyboard half of rebinding landed
-   2026-10-14 (Settings → Shortcuts, `shortcut_overrides` in config.ron);
-   the mouse half restructures canvas input handling and wants its own pass.
+2. ~~**Mouse-mode mapping** (`Roadmap.md` §10)~~ — DONE 2026-10-18 (gesture →
+   action presets + Settings → Mouse); see the Done log.
 3. **Shader M5: cubemap view** and the **normal-map preview** — the remaining
    shader-pass items (M3 BCn and M4 HDR/tonemap both landed 2026-10-13).
 4. **Batch rename + the remaining batch items** (`Roadmap.md` §5) — the
@@ -95,13 +93,13 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
       shader pass (2026-10-11): oversized images are chunked at the GPU's
       max texture dimension and reassembled in image space; the oversized
       rejection is gone. Remaining limit is RAM for the CPU-side decode.
-- [x] **Key configuration** — DONE 2026-10-14 (keyboard half, Roadmap §10):
+- [x] **Key configuration** — DONE 2026-10-14 (keyboard, Roadmap §10):
       `shortcut_overrides` deltas in config.ron applied over the defaults, and
       the Settings → Shortcuts section (capture-a-key with Esc to cancel,
       conflicts auto-unbind last-wins, Clear/Reset All). Copy/Paste always
       answer Ctrl+C/V — egui-winit rewrites those keys into command events —
-      so rebinding manages the extra raw-key binding. The mouse-mode mapping
-      is the remaining half (recommended order item 2).
+      so rebinding manages the extra raw-key binding. **Mouse-mode mapping**
+      (the other half) landed 2026-10-18.
 - [ ] **Layout persistence** (`UI-DESIGN.md` §1) — panel sizes, open windows
       and splitter positions survive restart via egui memory persistence
       (`persistence` + eframe storage); settings currently carry only app
@@ -306,6 +304,29 @@ the escalation path if a picked crate needs a fix upstream lacks.
 ---
 
 ## Done
+
+### 2026-10-18 (mouse-mode mapping: gesture → action presets)
+- **Model** (`app/mouse_map.rs`): a gesture → action mapping per mode. Browse/
+  Navigate/Select are editable presets of the whole mapping; the defaults
+  reproduce the old canvas behaviour exactly (Browse: any drag pans, wheel
+  zooms; Navigate: middle drag pans, wheel steps images at the 30-point
+  threshold; Select: left drag selects, wheel zooms; double-click unassigned
+  everywhere). Each gesture offers only its applicable actions, and
+  `MousePreset::set_action` rejects the rest.
+- **Persistence**: `mouse_presets` in `config.ron`. Missing presets, unknown
+  action tokens and actions the gesture does not offer fall back to that
+  preset's per-gesture default, so old config files load unchanged.
+- **Canvas** (`app/canvas.rs`): every gesture resolves through the active
+  preset to one action, then dispatches to the former per-mode code as named
+  handlers (pan, selection state machine, zoom-at-cursor, wheel stepping,
+  double-click via the command spine).
+- **UI**: Preferences gains a **Mouse** page between View and Shortcuts — a
+  preset selector bound to the active preset (switching it matches Tab), six
+  gesture rows with filtered action combos, and Reset Preset. Renders checked
+  at 660×430 and 470×340.
+- **Tests**: default tables, per-gesture resolution validity, rejected
+  assignments, preset cycling/names, config round-trip, partial presets and
+  unknown/invalid fallback.
 
 ### 2026-10-14 (polish pass: rendered audit of the main chrome)
 - **Audit surface**: the render harness now also draws the main window (wide,

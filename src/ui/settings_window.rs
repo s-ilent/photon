@@ -8,7 +8,7 @@ use crate::commands::{self, Command};
 use crate::ui::{form_cell, form_label, FORM_SPACING};
 use eframe::egui;
 
-const PAGES: [&str; 3] = ["General", "View", "Shortcuts"];
+const PAGES: [&str; 4] = ["General", "View", "Mouse", "Shortcuts"];
 
 /// The detail pane carries one content column of this width: centred when the
 /// pane is wider, clamped to the pane at narrow sizes. One column for every
@@ -115,6 +115,7 @@ impl app::PhotonApp {
                                 match self.preferences_page {
                                     0 => self.general_page(ui, &ctx, field),
                                     1 => self.view_page(ui, field),
+                                    2 => self.mouse_page(ui, field),
                                     _ => self.shortcuts_page(ui, &ctx),
                                 }
                             },
@@ -330,6 +331,74 @@ impl app::PhotonApp {
                 });
                 ui.end_row();
             });
+    }
+
+    /// Gesture → action mapping for the active preset (Roadmap §10). The
+    /// selector edits the preset that Tab cycles, so every row always shows
+    /// the mapping in force on the canvas.
+    fn mouse_page(&mut self, ui: &mut egui::Ui, field: f32) {
+        use crate::app::{MouseGesture, MouseMode, MousePreset};
+
+        let mode = self.mode;
+        let mut chosen = mode;
+        {
+            let preset = self.settings.mouse_presets.for_mode_mut(mode);
+            egui::Grid::new("prefs_mouse")
+                .num_columns(2)
+                .spacing([FORM_SPACING, 6.0])
+                .show(ui, |ui| {
+                    form_label(ui, LABEL_WIDTH, "Preset:");
+                    form_field(ui, field, |ui| {
+                        egui::ComboBox::from_id_salt("mouse_preset")
+                            .wrap_mode(egui::TextWrapMode::Truncate)
+                            .selected_text(chosen.name())
+                            .show_ui(ui, |ui| {
+                                for candidate in
+                                    [MouseMode::Browse, MouseMode::Navigate, MouseMode::Select]
+                                {
+                                    ui.selectable_value(&mut chosen, candidate, candidate.name());
+                                }
+                            });
+                    });
+                    ui.end_row();
+
+                    for gesture in MouseGesture::ALL {
+                        form_label(ui, LABEL_WIDTH, gesture.label());
+                        form_field(ui, field, |ui| {
+                            let mut action = preset.action(gesture);
+                            egui::ComboBox::from_id_salt(("mouse_action", gesture))
+                                .wrap_mode(egui::TextWrapMode::Truncate)
+                                .selected_text(action.label())
+                                .show_ui(ui, |ui| {
+                                    for &candidate in gesture.allowed_actions() {
+                                        ui.selectable_value(
+                                            &mut action,
+                                            candidate,
+                                            candidate.label(),
+                                        );
+                                    }
+                                });
+                            preset.set_action(gesture, action);
+                        });
+                        ui.end_row();
+                    }
+
+                    form_label(ui, LABEL_WIDTH, "");
+                    form_field(ui, field, |ui| {
+                        if ui.button("Reset Preset").clicked() {
+                            *preset = MousePreset::for_mode(mode);
+                        }
+                    });
+                    ui.end_row();
+                });
+        }
+
+        // Selecting a different preset switches the active one, matching Tab.
+        if chosen != mode {
+            self.mode = chosen;
+            self.selection_image_rect = None;
+            self.selection_start = None;
+        }
     }
 
     /// The per-command shortcut table with its capture flow.

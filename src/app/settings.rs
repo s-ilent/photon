@@ -99,6 +99,8 @@ pub struct AppSettings {
     /// Per-command shortcut overrides as `(cli_name, shortcut text)` deltas
     /// from the defaults; `None` text = explicitly unbound (Roadmap §10).
     pub shortcut_overrides: Vec<(String, Option<String>)>,
+    /// Gesture → action presets behind the three mouse modes (Roadmap §10).
+    pub mouse_presets: crate::app::MousePresets,
 }
 
 impl Default for AppSettings {
@@ -119,6 +121,7 @@ impl Default for AppSettings {
             sidebar_side: Side::Left,
             sidebar_align: Side::Left,
             shortcut_overrides: Vec::new(),
+            mouse_presets: crate::app::MousePresets::default(),
         }
     }
 }
