@@ -243,9 +243,11 @@ HDR, normal-map preview, cubemap 3D view, compressed-VRAM DDS.
       MIME offers. Fallbacks if broken: XWayland or wl-clipboard-rs.
       2026-10-14: Ctrl+V with an image clipboard was dead — egui-winit reads the
       clipboard as *text* and returns before emitting any event when that read
-      fails, so neither the Paste event nor the key event existed. Fixed by the
-      vendored `egui-winit` patch (`VENDOR_NOTES.md`); Ctrl+V → paste now needs
-      one more manual confirmation.
+      fails, so neither the Paste event nor the key event existed. Fixed first
+      by a vendored `egui-winit` patch; egui 0.37 made that obsolete (it emits
+      `Event::PasteImage`, handled by `input::take_pasted_image`, and the fork
+      is gone). Ctrl+V → paste now needs one more manual cross-app
+      confirmation.
 - [ ] **Generated fixture set for the Image Information window** (§9) —
       deferred 2026-10-14: manual passes use the user's own images, so this is
       backlog. A generated folder with known header values (plain/palette/16-bit
@@ -307,10 +309,12 @@ the escalation path if a picked crate needs a fix upstream lacks.
       reject: LGPL-3.0-only (conflicts with the MIT/Apache posture under
       static linking), pins `egui==0.34.3` exactly, and Photon has no
       LayoutJob/rich-text usage for it to serve.
-- [x] **`egui-winit` vendored fork** (2026-10-14) — `vendor/egui-winit` behind
-      `[patch.crates-io]`, one hunk: Ctrl+V with no text on the clipboard falls
-      through as a key event so image paste reaches the app. The
-      `VENDOR_NOTES.md` pattern; upgrade steps live there.
+- [x] **`egui-winit` vendored fork** (2026-10-14, superseded 2026-10-18) —
+      `vendor/egui-winit` carried one hunk: Ctrl+V with no text on the
+      clipboard fell through as a key event so image paste reached the app.
+      egui-winit 0.37 emits `Event::PasteImage` instead, so the fork, its
+      `[patch.crates-io]` entry and the note are gone; `VENDOR_NOTES.md` now
+      covers the egui-phosphor vendor only.
 - [ ] **Roadmap: reintroduce removed deps where they earn their keep** —
       `tokio` (async walk/IO, file watching substrate), `thiserror` (typed
       loader errors; first job: replace the `"Failed to decode"` prefix
@@ -324,6 +328,26 @@ the escalation path if a picked crate needs a fix upstream lacks.
 ---
 
 ## Done
+
+### 2026-10-18 (egui 0.37 + wgpu 30 migration)
+- egui/eframe/egui-wgpu/egui_extras/egui_kittest 0.37 and wgpu 30. The
+  egui-winit fork is gone: 0.37 emits `Event::PasteImage` when Ctrl+V finds no
+  text, and `input::take_pasted_image` + `paste_color_image` feed the existing
+  `WorkerMessage::Paste` path (straight-RGBA conversion tested).
+- `egui-phosphor 0.14` is vendored (`vendor/egui-phosphor`) with its egui
+  requirement raised to 0.37; remove it when upstream supports 0.37
+  (`VENDOR_NOTES.md`).
+- wgpu 30 port of the canvas and GPU tests (`Some(..)` vertex buffer layouts,
+  `get_mapped_range` returning `Result`,
+  `RequestAdapterOptions::apply_limit_buckets`).
+- 0.37 API moves: `Panel::show` (was `show_inside`), `Id::unique`, `IdSalt` for
+  `Atom::custom`/`WidgetAtomResponse::rect`, `WgpuConfiguration::surface`;
+  dropped files expose `DroppedFile::path()`.
+- 0.37's roomier defaults are pinned back to 0.34 metrics
+  (`button_padding` (4, 1), `interact_size.y` 18) so the chrome and the Batch
+  Convert height budget are unchanged. Render checks build through the kittest
+  builder so app fonts load before the first pass, with the accessible-name
+  audit off.
 
 ### 2026-10-18 (palette families, keycaps and chips)
 - **Theme model**: `Appearance` (Dark / Light / Follow system) and `Palette`
