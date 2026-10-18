@@ -113,7 +113,7 @@ impl ImageRendererState {
                 module: &shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
-                buffers: &[vertex_layout],
+                buffers: &[Some(vertex_layout)],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -704,6 +704,7 @@ mod gpu_tests {
                 power_preference: wgpu::PowerPreference::default(),
                 force_fallback_adapter,
                 compatible_surface: None,
+                apply_limit_buckets: false,
             }))
         };
         let adapter = request(false).or_else(|_| request(true)).ok()?;
@@ -890,7 +891,10 @@ mod gpu_tests {
             .expect("buffer mapping failed");
 
         let pixels = {
-            let view = readback.slice(..).get_mapped_range();
+            let view = readback
+                .slice(..)
+                .get_mapped_range()
+                .expect("mapped range available");
             view.to_vec()
         };
         readback.unmap();
@@ -1014,7 +1018,10 @@ fn main() {
             .expect("buffer mapping failed");
 
         let values = {
-            let view = readback.slice(..).get_mapped_range();
+            let view = readback
+                .slice(..)
+                .get_mapped_range()
+                .expect("mapped range available");
             bytemuck::pod_read_unaligned::<[u32; 4]>(&view[..16])
         };
         readback.unmap();
