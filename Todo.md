@@ -51,6 +51,16 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
       the pipeline decodes/uploads mip 0 only
       (`decode_layers_mipmaps_dds(.., 0..1)`), so a mip selector needs either
       per-mip decode on demand or the full chain at load.
+- [ ] **Chunked-image UVs are wrong** (found 2026-10-18 while testing the
+      minification supersampling): `render::build_layer` builds each tile's
+      quad with image-global UVs (`tx / width`) and the shader maps uv to both
+      screen and sampling, so a chunked image (only those above
+      `max_texture_dimension_2d`) samples each tile texture at the global
+      fraction — every tile shows a sub-region of itself. Normal images never
+      take this path. Fix: keep the global uv for the vertex position and pass
+      the tile-local uv for sampling (separate attribute or a per-tile uniform),
+      with a GPU test that draws a `chunk_grid` tiled image and checks pixels
+      across the tile boundary.
 - [ ] **Info window layout redesign** — the 2026-10-14 bounding (window width
       cap + truncated value labels) is a stopgap; the user rejected a size cap
       as the solution. The real fix is a layout that adapts — long values wrap,
