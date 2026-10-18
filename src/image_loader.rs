@@ -81,6 +81,9 @@ pub struct DecodedImage {
     pub format: DecodedFormat,
     /// The transfer function of the stored bytes; see [`ColorSpace`].
     pub color_space: ColorSpace,
+    /// Display LUT built by the loader worker for a profile-carrying 8-bit
+    /// sRGB source: RGBA8, alpha 255, 33³ grid. `None` otherwise.
+    pub icc_lut: Option<Vec<u8>>,
 }
 
 /// Typed decode failure, replacing the old `Result<_, String>` + string-prefix
@@ -222,6 +225,7 @@ pub fn load_image_opts(path: &Path, opts: DecodeOptions) -> Result<DecodedImage,
         is_cubemap: false,
         format,
         color_space,
+        icc_lut: None,
     })
 }
 
@@ -283,6 +287,7 @@ fn load_dds(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeErro
                 is_cubemap,
                 format: DecodedFormat::Bc(kind),
                 color_space,
+                icc_lut: None,
             });
         }
     }
@@ -314,6 +319,7 @@ fn load_dds(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeErro
             is_cubemap,
             format: DecodedFormat::Float16,
             color_space,
+            icc_lut: None,
         });
     }
 
@@ -344,6 +350,7 @@ fn load_dds(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeErro
         is_cubemap,
         format: DecodedFormat::Rgba8,
         color_space,
+        icc_lut: None,
     })
 }
 
@@ -1034,7 +1041,11 @@ mod tests {
         );
         assert_eq!((decoded.width, decoded.height), (w, h));
         assert_eq!(decoded.layers.len(), 1);
-        assert_eq!(decoded.layers[0].len(), (w * h * 8) as usize, "8 bytes/texel");
+        assert_eq!(
+            decoded.layers[0].len(),
+            (w * h * 8) as usize,
+            "8 bytes/texel"
+        );
 
         let got: Vec<f32> = decoded.layers[0]
             .as_chunks::<2>()

@@ -474,6 +474,8 @@ mod tests {
                     is_cubemap: false,
                     color_space: crate::image_loader::ColorSpace::Srgb,
                     hdr: false,
+                    has_profile: false,
+                    icc_lut: None,
                     layers: vec![crate::render::Layer { tiles: Vec::new() }],
                 }),
             );

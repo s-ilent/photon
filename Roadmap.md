@@ -275,11 +275,19 @@ Cross-cutting:
 - [ ] **Image Information** — dimensions, colour depth/palette, frames, pages,
       compression, transparency method, file size/date, DPI (+ original size
       from DPI), progressive/interlaced, ICC profile button.
-- [ ] **ICC colour management** — enable, input profile for untagged images,
-      output profile (display / sRGB / custom), rendering intent (perceptual,
-      relative colorimetric, saturation, absolute); applied in the shader pass.
-      *(The `ColorSpace` field on each image — added with M3, 2026-10-12 — and
-      the `linear_source` shader branch are the substrate.)*
+- [x] **ICC colour management (display side)** — landed 2026-10-18
+      (`app/icc.rs` + `image.wgsl`): for an 8-bit sRGB source the loader thread
+      reads the embedded RGB block (`image_info::read_blocks`), builds a 33³
+      RGBA8 LUT to sRGB with one `qcms` transform (cached per ICC-block hash),
+      and uploads it as a `texture_3d`; every tile binds it at binding 2 and
+      samples it with the existing linear sampler. `Globals::icc` gates the
+      mapping, and Preferences → View → "Apply embedded ICC profiles"
+      (default on) toggles it live. No-profile, BC, and linear/HDR images bind
+      a 2³ identity cube and the flag stays off. **Save-side stays faithful by
+      design**: copy/save keep the original encoded pixels and the ICC profile
+      (metadata preservation), not sRGB-converted bytes. Still open: input
+      profile for *untagged* images, output profile (display / sRGB / custom),
+      rendering-intent choice, 16-bit LUTs, non-RGB profiles.
 - **Out of scope:** IPTC and GPS *editing panels* and GPS→map URLs. (IPTC/XMP
   are still *preserved* on save, per the line above.)
 

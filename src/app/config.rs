@@ -141,6 +141,7 @@ mod tests {
             fit_mode: FitMode::AlwaysFit,
             lock_zoom: true,
             exposure: -1.5,
+            apply_icc: false,
             preserve_metadata: false,
             fit_window: crate::app::view::FitWindow::AlwaysResize,
             sort_mode: SortMode::FileSizeSmallest,
@@ -195,6 +196,7 @@ mod tests {
         assert!(!parsed.preferences_open);
         assert!(!parsed.info_open);
         assert!(!parsed.convert_open);
+        assert!(parsed.apply_icc);
     }
 
     #[test]

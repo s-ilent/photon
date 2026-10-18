@@ -32,6 +32,9 @@ impl PhotonApp {
 
         std::thread::spawn(move || {
             let mut pending_requests: VecDeque<WorkerMessage> = VecDeque::new();
+            // Profile LUTs repeat across a folder's preloads; keyed by the raw
+            // ICC block so a re-encoded file with the same profile hits.
+            let mut icc_cache = crate::app::icc::IccCache::default();
 
             loop {
                 // Try blocking recv if queue is empty
@@ -98,7 +101,8 @@ impl PhotonApp {
                 let start_total = Instant::now();
                 let max_dim_limit = device.limits().max_texture_dimension_2d;
 
-                let (decoded, path_for_tx, rgba_for_res, is_active_load) = match msg_to_process {
+                let (mut decoded, path_for_tx, rgba_for_res, is_active_load) = match msg_to_process
+                {
                     Some(WorkerMessage::Load(ref req)) => {
                         let opts = crate::image_loader::DecodeOptions {
                             // Compressed DDS uploads straight to VRAM when the
@@ -110,13 +114,19 @@ impl PhotonApp {
                             max_dim: max_dim_limit,
                         };
                         match crate::image_loader::load_image_opts(&req.path, opts) {
-                            Ok(decoded) => {
+                            Ok(mut decoded) => {
                                 let active = req.priority == Priority::Active;
+                                decoded.icc_lut = icc_cache.lut_for_file(
+                                    &req.path,
+                                    decoded.format,
+                                    decoded.color_space,
+                                );
                                 log::debug!(
-                                    "decoded {:?}: format {:?}, colour space {:?}",
+                                    "decoded {:?}: format {:?}, colour space {:?}, ICC: {}",
                                     req.path.file_name(),
                                     decoded.format,
-                                    decoded.color_space
+                                    decoded.color_space,
+                                    decoded.icc_lut.is_some()
                                 );
                                 (decoded, Some(req.path.clone()), None, active)
                             }
@@ -150,6 +160,7 @@ impl PhotonApp {
                             // Clipboard images arrive as 8-bit sRGB bytes.
                             format: crate::image_loader::DecodedFormat::Rgba8,
                             color_space: crate::image_loader::ColorSpace::Srgb,
+                            icc_lut: None,
                         },
                         None,
                         Some(vec![rgba]),
@@ -191,11 +202,14 @@ impl PhotonApp {
                 let image = Arc::new(crate::render::build_render_image(
                     &render_ctx,
                     decoded.layers.clone(),
-                    width,
-                    height,
-                    is_cubemap,
-                    decoded.format,
-                    decoded.color_space,
+                    crate::render::RenderImageSpec {
+                        width,
+                        height,
+                        is_cubemap,
+                        format: decoded.format,
+                        color_space: decoded.color_space,
+                        icc_lut: decoded.icc_lut.take(),
+                    },
                 ));
                 let _upload_time = upload_start.elapsed();
 
@@ -205,10 +219,11 @@ impl PhotonApp {
 
                 if let Some(ref path) = path_for_tx {
                     log::info!(
-                        "Worker loaded: {:?} | {} layer(s), {} tile(s) | Total: {:?}",
+                        "Worker loaded: {:?} | {} layer(s), {} tile(s) | ICC LUT: {} B | Total: {:?}",
                         path.file_name(),
                         image.layers.len(),
                         image.layers.iter().map(|l| l.tiles.len()).sum::<usize>(),
+                        image.icc_lut.as_ref().map_or(0, Vec::len),
                         start_total.elapsed()
                     );
                 } else {
@@ -750,6 +765,8 @@ mod tests {
                     is_cubemap: false,
                     color_space: crate::image_loader::ColorSpace::Srgb,
                     hdr: false,
+                    has_profile: false,
+                    icc_lut: None,
                     layers: vec![crate::render::Layer { tiles: Vec::new() }],
                 }),
             );
@@ -939,6 +956,8 @@ mod tests {
                 is_cubemap: false,
                 color_space: crate::image_loader::ColorSpace::Srgb,
                 hdr: false,
+                has_profile: false,
+                icc_lut: None,
                 layers: vec![crate::render::Layer { tiles: Vec::new() }],
             }),
         );

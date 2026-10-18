@@ -16,10 +16,11 @@ comes into focus, add it here with a concrete plan.
 What's next, in the order I'd do it (full arcs in `Roadmap.md` §13):
 
 1. **Metadata follow-ups** (`Roadmap.md` §9) — Exif panel and Image Information
-   landed 2026-10-13, save-time Exif/IPTC/XMP/ICC preservation 2026-10-18;
-   what remains is **ICC colour management** (shader arc; the `ColorSpace`
-   field is the substrate) and **DPI** (not exposed by `image` 0.25 — needs a
-   direct `png` dependency and per-format header parsing).
+   landed 2026-10-13, save-time Exif/IPTC/XMP/ICC preservation 2026-10-18,
+   display-side ICC colour management 2026-10-18 (save-side deliberately keeps
+   the source pixels + profile); what remains is **DPI** (not exposed by
+   `image` 0.25 — needs a direct `png` dependency and per-format header
+   parsing) and the untagged-input/output-profile/rendering-intent choices.
 2. ~~**Mouse-mode mapping** (`Roadmap.md` §10)~~ — DONE 2026-10-18 (gesture →
    action presets + Settings → Mouse); see the Done log.
 3. **Shader M5: cubemap view** and the **normal-map preview** — the remaining
@@ -84,9 +85,10 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
 - [ ] **Full browser** (`Roadmap.md` §7) — thumbnail grid + disk cache, views,
       sort, filters, folder tree/history, preview pane, file ops.
 - [ ] **Panorama creator** (`Roadmap.md` §6) — concatenation stitch only.
-- [ ] **ICC / color profiles** (`Roadmap.md` §9) — read ICC and apply in the
-      shader pass; deferred with it. *(The Image Information window already
-      reports whether a profile is present and its size.)*
+- [x] **ICC / color profiles (display side)** (`Roadmap.md` §9) — DONE
+      2026-10-18: embedded RGB profiles render through a shader 3D LUT (see the
+      Done log). Still open: untagged-input profile, output profile, rendering
+      intent, 16-bit LUTs, non-RGB profiles.
 - [ ] **Watcher niceties** (post-MVP folder watching, shipped 2026-10-11) —
       handle the watched directory itself being deleted/renamed (currently
       the watcher just stops producing useful listings); consider a
@@ -318,6 +320,26 @@ the escalation path if a picked crate needs a fix upstream lacks.
 ---
 
 ## Done
+
+### 2026-10-18 (display-side ICC colour management, Roadmap §9)
+- **`app/icc.rs`**: `qcms` (MIT, pure Rust) builds one 33³ RGBA8 LUT (alpha
+  unused) per embedded RGB profile, mapping the source's encoded values to
+  sRGB in a single RGB8 transform; an `IccCache` keyed by an ICC-block hash
+  serves repeated profiles from the loader thread (8 entries).
+- **Settings**: `apply_icc` (default on), Preferences → View → "Apply embedded
+  ICC profiles". Toggling it changes the shader uniform, so the screen updates
+  without reloading.
+- **Shader**: every tile bind group carries the image's `Rgba8Unorm`
+  `texture_3d` at binding 2, sampled with the existing linear sampler;
+  `Globals::icc` gates `rgb = lut(rgb)` after the encode/tonemap branches and
+  before the tint. Images without a usable profile, BC textures, and
+  linear/HDR sources bind a 2³ identity cube with the flag off.
+- **Save-side stays faithful**: copy/save keep the original encoded pixels and
+  the ICC profile (metadata preservation), not sRGB-converted bytes.
+- Tests: sRGB profile near-identity (±2/255), gamma-1.0 profile 128 → 188 and
+  a GPU draw measuring 128 → 188 with the flag on (off stays 128), plus a
+  byte-identical no-profile check. Deferred: 16-bit LUTs, non-RGB profiles,
+  untagged-input and output-profile choices.
 
 ### 2026-10-18 (optional metadata preservation on save, Roadmap §9)
 - **`app/metadata.rs`**: byte-level injection after encode, from the source

@@ -354,6 +354,14 @@ impl app::PhotonApp {
                 });
                 ui.end_row();
 
+                form_label(ui, LABEL_WIDTH, "Colour management:");
+                // Display-side ICC (Roadmap §9): the shader flag updates live;
+                // the loader already built the LUT when the file carries one.
+                form_field(ui, field, |ui| {
+                    ui.checkbox(&mut self.settings.apply_icc, "Apply embedded ICC profiles");
+                });
+                ui.end_row();
+
                 form_label(ui, LABEL_WIDTH, "HDR exposure (EV):");
                 // HDR exposure (shader M4): applied to float sources before
                 // the tonemap; ignored for non-HDR images.

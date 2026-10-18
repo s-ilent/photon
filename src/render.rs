@@ -37,6 +37,10 @@ struct Globals {
     hdr_source: f32,
     /// Exposure in EV; only meaningful when `hdr_source` is 1.0.
     exposure: f32,
+    /// 1.0 when the source carries a display ICC LUT and the user enabled it.
+    icc: f32,
+    /// Pads the uniform to its 16-byte WGSL size.
+    _pad: [f32; 3],
 }
 
 /// Shared GPU state: pipeline and bind group layouts. Built once at startup
@@ -69,6 +73,16 @@ impl ImageRendererState {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -193,6 +207,11 @@ pub struct RenderImage {
     /// True for a float/HDR source (`Rgba16Float`); the shader tonemaps it
     /// before the display encode.
     pub(crate) hdr: bool,
+    /// True when `icc_lut` converts this image's pixels on screen.
+    pub(crate) has_profile: bool,
+    /// Uploaded LUT bytes (RGBA8 33³) when the source carries a profile; a
+    /// no-profile image binds the 2³ identity cube and stores `None`.
+    pub(crate) icc_lut: Option<Vec<u8>>,
     pub(crate) layers: Vec<Layer>,
 }
 
@@ -230,6 +249,7 @@ pub(crate) fn build_layer(
     height: u32,
     format: wgpu::TextureFormat,
     bytes_per_pixel: u32,
+    lut_view: &wgpu::TextureView,
     ctx: &RenderContext<'_>,
 ) -> Layer {
     let device = ctx.device;
@@ -299,6 +319,10 @@ pub(crate) fn build_layer(
                     wgpu::BindGroupEntry {
                         binding: 1,
                         resource: wgpu::BindingResource::Sampler(&linear),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(lut_view),
                     },
                 ],
             });
@@ -374,6 +398,7 @@ fn build_bc_layer(
     width: u32,
     height: u32,
     kind: crate::image_loader::BcKind,
+    lut_view: &wgpu::TextureView,
     ctx: &RenderContext<'_>,
 ) -> Layer {
     let device = ctx.device;
@@ -439,6 +464,10 @@ fn build_bc_layer(
                 binding: 1,
                 resource: wgpu::BindingResource::Sampler(&linear),
             },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(lut_view),
+            },
         ],
     });
 
@@ -491,34 +520,99 @@ pub(crate) struct RenderContext<'a> {
     pub(crate) max_dim: u32,
 }
 
+/// Metadata for one image upload. The pixel layers travel separately because
+/// they differ per layer while these fields describe the whole image.
+pub(crate) struct RenderImageSpec {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) is_cubemap: bool,
+    pub(crate) format: crate::image_loader::DecodedFormat,
+    pub(crate) color_space: crate::image_loader::ColorSpace,
+    /// Display LUT for a profile-carrying 8-bit sRGB source.
+    pub(crate) icc_lut: Option<Vec<u8>>,
+}
+
 /// Build the GPU-resident form of a decoded image (all layers, chunked as
 /// needed). Called by the loader worker.
 pub(crate) fn build_render_image(
     ctx: &RenderContext<'_>,
     layers: Vec<Vec<u8>>,
-    width: u32,
-    height: u32,
-    is_cubemap: bool,
-    format: crate::image_loader::DecodedFormat,
-    color_space: crate::image_loader::ColorSpace,
+    spec: RenderImageSpec,
 ) -> RenderImage {
+    let RenderImageSpec {
+        width,
+        height,
+        is_cubemap,
+        format,
+        color_space,
+        icc_lut,
+    } = spec;
     let hdr = matches!(format, crate::image_loader::DecodedFormat::Float16);
+    // Every tile binds a 3D LUT, so a no-profile image gets the identity cube.
+    let has_profile = icc_lut.is_some();
+    let identity = crate::app::icc::identity_lut();
+    let (lut_bytes, lut_grid) = match icc_lut.as_deref() {
+        Some(bytes) => (bytes, crate::app::icc::LUT_GRID),
+        None => (identity.as_slice(), crate::app::icc::IDENTITY_GRID),
+    };
+    let lut_texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("photon_icc_lut"),
+        size: wgpu::Extent3d {
+            width: lut_grid,
+            height: lut_grid,
+            depth_or_array_layers: lut_grid,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D3,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    ctx.queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &lut_texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: Default::default(),
+        },
+        lut_bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(lut_grid * 4),
+            rows_per_image: Some(lut_grid),
+        },
+        wgpu::Extent3d {
+            width: lut_grid,
+            height: lut_grid,
+            depth_or_array_layers: lut_grid,
+        },
+    );
+    let lut_view = lut_texture.create_view(&Default::default());
+
     let layers = layers
         .into_iter()
         .map(|bytes| match format {
-            crate::image_loader::DecodedFormat::Rgba8 => {
-                build_layer(&bytes, width, height, wgpu::TextureFormat::Rgba8Unorm, 4, ctx)
-            }
+            crate::image_loader::DecodedFormat::Rgba8 => build_layer(
+                &bytes,
+                width,
+                height,
+                wgpu::TextureFormat::Rgba8Unorm,
+                4,
+                &lut_view,
+                ctx,
+            ),
             crate::image_loader::DecodedFormat::Float16 => build_layer(
                 &bytes,
                 width,
                 height,
                 wgpu::TextureFormat::Rgba16Float,
                 8,
+                &lut_view,
                 ctx,
             ),
             crate::image_loader::DecodedFormat::Bc(kind) => {
-                build_bc_layer(&bytes, width, height, kind, ctx)
+                build_bc_layer(&bytes, width, height, kind, &lut_view, ctx)
             }
         })
         .collect();
@@ -528,6 +622,8 @@ pub(crate) fn build_render_image(
         is_cubemap,
         color_space,
         hdr,
+        has_profile,
+        icc_lut,
         layers,
     }
 }
@@ -543,6 +639,8 @@ pub(crate) struct DrawImageCallback {
     pub(crate) rect_points: egui::Rect,
     /// Exposure in EV for HDR sources.
     pub(crate) exposure: f32,
+    /// The Preferences option; the image must also carry a profile.
+    pub(crate) apply_icc: bool,
     uniform_slot: Mutex<Option<wgpu::BindGroup>>,
 }
 
@@ -554,6 +652,7 @@ impl DrawImageCallback {
         tint: [f32; 4],
         rect_points: egui::Rect,
         exposure: f32,
+        apply_icc: bool,
     ) -> Self {
         Self {
             image,
@@ -562,6 +661,7 @@ impl DrawImageCallback {
             tint,
             rect_points,
             exposure,
+            apply_icc,
             uniform_slot: Mutex::new(None),
         }
     }
@@ -601,6 +701,8 @@ impl egui_wgpu::CallbackTrait for DrawImageCallback {
             ) as u8 as f32,
             hdr_source: self.image.hdr as u8 as f32,
             exposure: self.exposure,
+            icc: (self.apply_icc && self.image.has_profile) as u8 as f32,
+            _pad: [0.0; 3],
         };
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("photon_frame_globals"),
@@ -694,7 +796,7 @@ mod tests {
 
     #[test]
     fn globals_layout_has_no_implicit_padding() {
-        assert_eq!(std::mem::size_of::<Globals>(), 64);
+        assert_eq!(std::mem::size_of::<Globals>(), 80);
         assert_eq!(std::mem::offset_of!(Globals, supersample), 24);
         assert_eq!(std::mem::offset_of!(Globals, tap_k), 28);
         assert_eq!(std::mem::offset_of!(Globals, tint), 32);
@@ -702,6 +804,7 @@ mod tests {
         assert_eq!(std::mem::offset_of!(Globals, linear_source), 52);
         assert_eq!(std::mem::offset_of!(Globals, hdr_source), 56);
         assert_eq!(std::mem::offset_of!(Globals, exposure), 60);
+        assert_eq!(std::mem::offset_of!(Globals, icc), 64);
         let g = Globals {
             viewport_px: [1.0, 2.0],
             viewport_size_px: [3.0, 4.0],
@@ -713,8 +816,10 @@ mod tests {
             linear_source: 1.0,
             hdr_source: 1.0,
             exposure: 0.0,
+            icc: 0.0,
+            _pad: [0.0; 3],
         };
-        assert_eq!(bytemuck::bytes_of(&g).len(), 64);
+        assert_eq!(bytemuck::bytes_of(&g).len(), 80);
     }
 
     #[test]
@@ -783,6 +888,8 @@ mod gpu_tests {
         supersample: bool,
         /// 0 = auto K, 2..=4 = forced K (test-only uniform).
         tap_k: u32,
+        /// User setting: convert through the image's LUT when it has one.
+        icc: bool,
     }
 
     impl Default for DrawParams {
@@ -793,6 +900,7 @@ mod gpu_tests {
                 sharp: false,
                 supersample: true,
                 tap_k: 0,
+                icc: false,
             }
         }
     }
@@ -840,6 +948,8 @@ mod gpu_tests {
             ) as u8 as f32,
             hdr_source: image.hdr as u8 as f32,
             exposure,
+            icc: (params.icc && image.has_profile) as u8 as f32,
+            _pad: [0.0; 3],
         };
         let globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("photon_gpu_test_globals"),
@@ -1094,11 +1204,14 @@ fn main() {
         let image = build_render_image(
             &ctx,
             vec![rgba],
-            2,
-            2,
-            false,
-            crate::image_loader::DecodedFormat::Rgba8,
-            crate::image_loader::ColorSpace::Srgb,
+            RenderImageSpec {
+                width: 2,
+                height: 2,
+                is_cubemap: false,
+                format: crate::image_loader::DecodedFormat::Rgba8,
+                color_space: crate::image_loader::ColorSpace::Srgb,
+                icc_lut: None,
+            },
         );
 
         let pixels = draw_offscreen(&device, &queue, &state, &image, DrawParams::default());
@@ -1117,6 +1230,133 @@ fn main() {
             px(3, 3)[0] > 200 && px(3, 3)[1] > 200 && px(3, 3)[2] > 200,
             "bottom-right should be white, got {:?}",
             px(3, 3)
+        );
+    }
+
+    /// A profile LUT converts mid-grey only while the ICC flag is on; an image
+    /// without a profile draws identically in both flag states.
+    #[test]
+    fn icc_lut_maps_profile_images_only() {
+        let Some((device, queue)) = headless_device() else {
+            eprintln!("no GPU adapter; skipping icc_lut_maps_profile_images_only");
+            return;
+        };
+        use crate::image_loader::{ColorSpace, DecodedFormat};
+
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let state = ImageRendererState::new(&device, format);
+        let ctx = RenderContext {
+            device: &device,
+            queue: &queue,
+            tile_layout: &state.tile_layout,
+            max_dim: 64,
+        };
+
+        // 4x4 mid-grey (128) source.
+        let grey: Vec<u8> = std::iter::repeat_n([128u8, 128, 128, 255], 16)
+            .flatten()
+            .collect();
+        let lut = crate::app::icc::build_lut_from_profile(&crate::app::icc::linear_gamma_profile())
+            .expect("linear-gamma LUT");
+
+        let profiled = build_render_image(
+            &ctx,
+            vec![grey],
+            RenderImageSpec {
+                width: 4,
+                height: 4,
+                is_cubemap: false,
+                format: DecodedFormat::Rgba8,
+                color_space: ColorSpace::Srgb,
+                icc_lut: Some(lut),
+            },
+        );
+        assert!(profiled.has_profile);
+        assert_eq!(
+            profiled.icc_lut.as_ref().map(Vec::len),
+            Some((crate::app::icc::LUT_GRID.pow(3) * 4) as usize)
+        );
+
+        let centre = |pixels: &[u8]| -> [u8; 4] {
+            // 1:1 draw; pixel (2,2) sits on a source texel centre.
+            let i = ((2 * 4 + 2) * 4) as usize;
+            [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+        };
+        let off = draw_offscreen(
+            &device,
+            &queue,
+            &state,
+            &profiled,
+            DrawParams {
+                icc: false,
+                ..Default::default()
+            },
+        );
+        let on = draw_offscreen(
+            &device,
+            &queue,
+            &state,
+            &profiled,
+            DrawParams {
+                icc: true,
+                ..Default::default()
+            },
+        );
+        let c_off = centre(&off);
+        let c_on = centre(&on);
+        eprintln!("ICC mid-grey: off {c_off:?}, on {c_on:?}");
+        assert!(
+            (c_off[0] as i32 - 128).abs() <= 2,
+            "ICC off should draw the stored grey, got {c_off:?}"
+        );
+        assert!(
+            c_on[0] as i32 >= c_off[0] as i32 + 40,
+            "ICC on should brighten mid-grey: off {c_off:?}, on {c_on:?}"
+        );
+        assert!(
+            (c_on[0] as i32 - 188).abs() <= 4,
+            "linear-gamma mid-grey should map near sRGB 188, got {c_on:?}"
+        );
+
+        // No profile: the identity cube is bound, the flag stays off.
+        let plain = build_render_image(
+            &ctx,
+            vec![std::iter::repeat_n([128u8, 128, 128, 255], 16)
+                .flatten()
+                .collect()],
+            RenderImageSpec {
+                width: 4,
+                height: 4,
+                is_cubemap: false,
+                format: DecodedFormat::Rgba8,
+                color_space: ColorSpace::Srgb,
+                icc_lut: None,
+            },
+        );
+        assert!(!plain.has_profile);
+        let plain_off = draw_offscreen(
+            &device,
+            &queue,
+            &state,
+            &plain,
+            DrawParams {
+                icc: false,
+                ..Default::default()
+            },
+        );
+        let plain_on = draw_offscreen(
+            &device,
+            &queue,
+            &state,
+            &plain,
+            DrawParams {
+                icc: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            plain_off, plain_on,
+            "a no-profile image must not change with the ICC setting"
         );
     }
 
@@ -1162,11 +1402,14 @@ fn main() {
         let image = build_render_image(
             &ctx,
             vec![rgba],
-            4,
-            4,
-            false,
-            DecodedFormat::Rgba8,
-            ColorSpace::Srgb,
+            RenderImageSpec {
+                width: 4,
+                height: 4,
+                is_cubemap: false,
+                format: DecodedFormat::Rgba8,
+                color_space: ColorSpace::Srgb,
+                icc_lut: None,
+            },
         );
         assert_eq!(
             image.layers[0].tiles.len(),
@@ -1228,11 +1471,14 @@ fn main() {
         let image = build_render_image(
             &ctx,
             vec![block],
-            4,
-            4,
-            false,
-            DecodedFormat::Bc(BcKind::Bc1),
-            ColorSpace::Linear,
+            RenderImageSpec {
+                width: 4,
+                height: 4,
+                is_cubemap: false,
+                format: DecodedFormat::Bc(BcKind::Bc1),
+                color_space: ColorSpace::Linear,
+                icc_lut: None,
+            },
         );
 
         let pixels = draw_offscreen(&device, &queue, &state, &image, DrawParams::default());
@@ -1275,11 +1521,14 @@ fn main() {
         let image = build_render_image(
             &ctx,
             vec![rgba],
-            4,
-            4,
-            false,
-            DecodedFormat::Float16,
-            ColorSpace::Linear,
+            RenderImageSpec {
+                width: 4,
+                height: 4,
+                is_cubemap: false,
+                format: DecodedFormat::Float16,
+                color_space: ColorSpace::Linear,
+                icc_lut: None,
+            },
         );
 
         let top_left = |pixels: &[u8]| -> [u8; 4] { [pixels[0], pixels[1], pixels[2], pixels[3]] };
@@ -1383,11 +1632,14 @@ fn main() {
         let image = build_render_image(
             &ctx,
             vec![rgba],
-            size,
-            size,
-            false,
-            crate::image_loader::DecodedFormat::Rgba8,
-            crate::image_loader::ColorSpace::Srgb,
+            RenderImageSpec {
+                width: size,
+                height: size,
+                is_cubemap: false,
+                format: crate::image_loader::DecodedFormat::Rgba8,
+                color_space: crate::image_loader::ColorSpace::Srgb,
+                icc_lut: None,
+            },
         );
         draw_offscreen(
             device,

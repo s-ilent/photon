@@ -38,6 +38,9 @@ pub(crate) mod exif;
 pub(crate) mod image_op;
 // Headers-only metadata probe behind the Image Information window (Roadmap §9).
 pub(crate) mod image_info;
+// Display-side ICC colour management (Roadmap §9): the loader thread builds a
+// 33³ RGB LUT per embedded profile; image.wgsl samples it before the tint.
+pub(crate) mod icc;
 // Save-time metadata injection: the raw blocks the probe lifts go back into
 // the encoded JPEG/PNG bytes (Roadmap §9).
 pub(crate) mod metadata;

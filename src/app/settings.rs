@@ -156,6 +156,9 @@ pub struct AppSettings {
     /// Exposure in EV applied to HDR (float) sources before tonemapping
     /// (Roadmap §5b / shader M4). Ignored for non-HDR images.
     pub exposure: f32,
+    /// Convert embedded RGB ICC profiles to sRGB for display (Roadmap §9).
+    /// Screen only: copy/save stay in the source colour space. Default on.
+    pub apply_icc: bool,
     /// Carry the source file's Exif/XMP/IPTC/ICC blocks into saved JPEG/PNG
     /// output (Roadmap §9). Default on; off saves pixels only. Other formats
     /// never carry metadata.
@@ -232,6 +235,7 @@ impl Default for AppSettings {
             fit_window: crate::app::view::FitWindow::DontFit,
             lock_zoom: false,
             exposure: 0.0,
+            apply_icc: true,
             preserve_metadata: true,
             sort_mode: SortMode::default(),
             sidebar_side: Side::Left,

@@ -133,6 +133,7 @@ impl PhotonApp {
                 tint,
                 rect,
                 self.settings.exposure,
+                self.settings.apply_icc,
             );
             painter.add(egui_wgpu::Callback::new_paint_callback(rect, callback));
         }
@@ -461,6 +462,12 @@ impl PhotonApp {
         let color_space = self
             .current_color_space
             .unwrap_or(crate::image_loader::ColorSpace::Srgb);
+        // An edit keeps the source profile's LUT, so the screen conversion
+        // survives rotate/crop/filter operations.
+        let icc_lut = self
+            .displayed_image
+            .as_ref()
+            .and_then(|image| image.icc_lut.clone());
         let built = {
             let (Some(device), Some(queue), Some(renderer)) = (
                 self.device.as_ref(),
@@ -478,11 +485,14 @@ impl PhotonApp {
             Arc::new(crate::render::build_render_image(
                 &ctx,
                 vec![image.pixels.clone()],
-                width,
-                height,
-                false,
-                crate::image_loader::DecodedFormat::Rgba8,
-                color_space,
+                crate::render::RenderImageSpec {
+                    width,
+                    height,
+                    is_cubemap: false,
+                    format: crate::image_loader::DecodedFormat::Rgba8,
+                    color_space,
+                    icc_lut,
+                },
             ))
         };
 

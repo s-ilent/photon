@@ -16,10 +16,15 @@ struct Globals {
     linear_source: f32, // > 0.5 = linear-light source
     hdr_source: f32,    // > 0.5 = float/HDR source, tonemap
     exposure: f32,      // exposure in EV (only when hdr_source)
+    icc: f32,           // > 0.5 = map through the profile LUT
+    _pad0: f32,         // pad the uniform struct to 16 bytes
+    _pad1: f32,
+    _pad2: f32,
 };
 
 @group(0) @binding(0) var tex: texture_2d<f32>;
 @group(0) @binding(1) var linear_sampler: sampler;
+@group(0) @binding(2) var icc_lut: texture_3d<f32>;
 
 @group(1) @binding(0) var<uniform> globals: Globals;
 
@@ -162,6 +167,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     if (globals.linear_source > 0.5) {
         rgb = gamma_from_linear_rgb(rgb);
+    }
+    // Display-side ICC: the LUT maps the source profile's encoded values to
+    // sRGB-encoded values. It only runs for 8-bit sRGB sources (the loader
+    // leaves the flag off otherwise) and sits before the display-space tint.
+    if (globals.icc > 0.5) {
+        rgb = clamp(
+            textureSampleLevel(icc_lut, linear_sampler, rgb, 0.0).rgb,
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
     }
     return vec4<f32>(rgb * globals.tint.rgb, sampled.a * globals.tint.a);
 }
