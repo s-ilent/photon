@@ -325,6 +325,27 @@ the escalation path if a picked crate needs a fix upstream lacks.
 
 ## Done
 
+### 2026-10-18 (window fit at 100%, Roadmap §3)
+- **Window fit accounts for chrome**: the canvas measures
+  `viewport - canvas_rect` (menu bar, toolbar, info bar, sidebar) into
+  `PhotonApp::chrome` each frame, and `fit_window_size` targets image + chrome
+  instead of the raw image. `AlwaysResize` now leaves a canvas equal to the
+  image; `EnlargeIfSmaller` compares the canvas, so it no longer over-grows by
+  the chrome. `AlwaysResize` targets are floored at 320x240 and every target
+  is clamped to the monitor (the monitor wins), with non-finite inputs
+  collapsing to zero.
+- **Post-resize zoom from the target canvas**: the OS applies
+  `InnerSize` a frame later, so `fit_window_to_image` derives the zoom from
+  `canvas_for_window(target, chrome)` via `fit_zoom` instead of the stale
+  `response.rect`; `needs_fit` is consumed so the same-frame fit cannot
+  overwrite it. A locked zoom still wins, and `fit_mode` decides when the
+  monitor clamps the image (reduce-only shows the whole image).
+- **Recentring uses the target size**: `center_window_sized(ctx, target)` is
+  called with the size just requested, not the old viewport rect.
+- Tests: pure coverage for image + chrome targets, canvas-based enlargement,
+  the floor, monitor clamping, degenerate inputs, exact 1.0/zoomed-down
+  post-resize zoom, and target-size centring.
+
 ### 2026-10-18 (batch overwrite prompt + rename preview, Roadmap §5)
 - **Interactive overwrite (`Ask`)**: the convert worker switches to a serial
   driver (`run_batch_with_ask`) and sends `BatchMessage::Conflict { target,

@@ -292,6 +292,11 @@ pub struct PhotonApp {
     pub(crate) info_probe: Option<(PathBuf, Receiver<Result<image_info::ImageInfo, String>>)>,
     pub(crate) zoom: f32,
     pub(crate) pan: egui::Vec2,
+    /// Non-canvas chrome (menu bar, toolbar, info bar, sidebar) in points, as
+    /// measured by the last canvas frame: viewport size minus canvas rect.
+    /// Zero before the first canvas frame; window fit then sizes to the raw
+    /// image.
+    pub(crate) chrome: egui::Vec2,
     pub(crate) selection_image_rect: Option<egui::Rect>,
     pub(crate) selection_start: Option<egui::Pos2>,
     pub(crate) mode: MouseMode,
@@ -395,6 +400,7 @@ impl PhotonApp {
             info_probe: None,
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
+            chrome: egui::Vec2::ZERO,
             selection_image_rect: None,
             selection_start: None,
             mode: MouseMode::Browse,

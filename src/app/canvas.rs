@@ -41,6 +41,16 @@ impl PhotonApp {
         let (response, painter) =
             ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
 
+        // Non-canvas chrome (menu bar, toolbar, info bar, sidebar) in points:
+        // the canvas is the viewport minus every panel. The fit-window path
+        // adds this to the image size so the canvas, not the window, matches
+        // the image. Clamped at zero for fractional layout rounding.
+        let viewport = ui.ctx().viewport_rect().size();
+        self.chrome = egui::vec2(
+            (viewport.x - response.rect.width()).max(0.0),
+            (viewport.y - response.rect.height()).max(0.0),
+        );
+
         // Handle auto-fit logic before calculating screen rect
         let texture_size = egui::vec2(img_w as f32, img_h as f32);
 
@@ -514,8 +524,18 @@ impl PhotonApp {
 
 /// Fit-window / zoom-to-desktop actions (Roadmap §3).
 impl PhotonApp {
-    /// Resize the OS window to the displayed image per `settings.fit_window`,
-    /// then recentre it. No-op when the mode is `DontFit` or nothing is loaded.
+    /// Resize the OS window so the canvas can show the displayed image at
+    /// 100%, then recentre it. No-op when the mode is `DontFit` or nothing is
+    /// loaded.
+    ///
+    /// The target is the image plus the measured chrome, clamped to the
+    /// monitor (`AlwaysResize` also floors it at the minimum window size). The
+    /// resulting zoom is computed for the TARGET canvas — the OS applies the
+    /// resize a frame later, so `response.rect` still holds the old canvas. A
+    /// locked zoom still wins, and `needs_fit` is consumed so the same-frame
+    /// stale-rect fit cannot overwrite the zoom. An image larger than the
+    /// monitor leaves a smaller canvas, where `settings.fit_mode` decides the
+    /// zoom (the default reduce-only shows the whole image).
     pub(crate) fn fit_window_to_image(&mut self, ctx: &egui::Context) {
         if self.settings.fit_window == view::FitWindow::DontFit {
             return;
@@ -526,12 +546,25 @@ impl PhotonApp {
         let window = ctx.viewport_rect().size();
         let monitor = monitor_size(ctx, window);
         let image = egui::vec2(width as f32, height as f32);
-        let target = view::fit_window_size(image, window, monitor, self.settings.fit_window);
+        let target = view::fit_window_size(
+            image,
+            window,
+            self.chrome,
+            monitor,
+            self.settings.fit_window,
+        );
+        // Fit for the canvas the resize will produce. This also applies when
+        // the window already matches, so a freshly loaded image shows at 100%.
+        let target_canvas = view::canvas_for_window(target, self.chrome);
+        let fit = view::fit_zoom(target_canvas, image, self.settings.fit_mode);
+        self.zoom = self.zoom_lock.apply(fit);
+        self.pan = egui::Vec2::ZERO;
+        self.needs_fit = false;
         // Only touch the window if the size actually changed (avoids churn on
         // every navigation when the window already matches).
         if (target.x - window.x).abs() >= 1.0 || (target.y - window.y).abs() >= 1.0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
-            self.center_window(ctx);
+            self.center_window_sized(ctx, target);
         }
     }
 
@@ -541,9 +574,15 @@ impl PhotonApp {
     /// monitor; a window on a secondary monitor is recentred on the primary).
     /// Wayland ignores client window positioning, so this is a no-op there.
     pub(crate) fn center_window(&self, ctx: &egui::Context) {
-        let window = ctx.viewport_rect().size();
-        let monitor = monitor_size(ctx, window);
-        let pos = view::centered_window_pos(window, monitor);
+        self.center_window_sized(ctx, ctx.viewport_rect().size());
+    }
+
+    /// Centre a window that will have inner size `size`. A resize sent this
+    /// frame lands a frame later, so the caller must pass the target size
+    /// rather than the current viewport rect.
+    fn center_window_sized(&self, ctx: &egui::Context, size: egui::Vec2) {
+        let monitor = monitor_size(ctx, size);
+        let pos = view::centered_window_pos(size, monitor);
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
             pos.x, pos.y,
         )));

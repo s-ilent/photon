@@ -98,8 +98,9 @@ cycling, DDS layer/face selection, shader sharp scaling, chunked oversized
 images.
 
 - [x] **Fit modes**: don't-fit / reduce-only-if-larger / always-fit; **fit
-      window per axis** (don't / enlarge-if-smaller / always-resize) and
-      *centre window*. (A separate free "fit bigger image to window" toggle
+      window per axis** (don't / enlarge-if-smaller / always-resize) sizing to
+      image + chrome so the canvas shows the image at 100%, and *centre
+      window*. (A separate free "fit bigger image to window" toggle
       remains open.)
 - [x] **Exif auto-rotate on load** — orient *before* fit/scrollbar math so the
       window sizes correctly; also in thumbnails.
