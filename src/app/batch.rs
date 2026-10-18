@@ -332,7 +332,13 @@ fn write_converted(job: &ConversionJob, options: &SaveOptions, target: &Path) ->
         }
     }
     if let Some(blocks) = metadata.as_ref() {
-        crate::app::metadata::inject(&mut encoded, job.format.image_format(), blocks);
+        crate::app::metadata::inject(
+            &mut encoded,
+            job.format.image_format(),
+            blocks,
+            width,
+            height,
+        );
     }
     if let Err(e) = std::fs::write(target, encoded) {
         return FileStatus::Failed(format!("failed to write {}: {}", target.display(), e));
@@ -1430,6 +1436,8 @@ mod tests {
                 iptc: None,
                 icc: Some(vec![1, 2, 3, 4]),
             },
+            1,
+            1,
         );
         std::fs::write(&source, bytes).expect("write source");
 

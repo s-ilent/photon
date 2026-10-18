@@ -237,7 +237,7 @@ pub(crate) fn encode_to_path(
     }
 
     if let Some(blocks) = metadata {
-        metadata::inject(&mut encoded, format, blocks);
+        metadata::inject(&mut encoded, format, blocks, width, height);
     }
     std::fs::write(path, encoded).map_err(|e| format!("Failed to write: {}", e))
 }

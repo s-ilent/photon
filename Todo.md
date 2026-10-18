@@ -341,10 +341,17 @@ the escalation path if a picked crate needs a fix upstream lacks.
   persisted and live-applied like the others. Saver and batch share it —
   `SaveOptions` carries it for the Convert path, synced from the setting each
   frame. Pasted images have no source file and write none.
+- **Exif sanitisation on the copy** (source untouched): `Orientation` (0x0112)
+  set to 1 because the loader already rotated the pixels; IFD0's next-IFD
+  offset zeroed so a stale embedded thumbnail is never resolved; the Exif
+  IFD's `PixelXDimension`/`PixelYDimension` set to the saved size. Both TIFF
+  byte orders are honoured; a malformed block is left unchanged.
 - Best-effort: a bad probe or an oversized block logs and the pixels still
   save. Round-trip tests cover JPEG (Exif+XMP+IPTC+ICC) and PNG
   (eXIf+iTXt+iCCP), preservation off, a metadata-free source, segment size
-  limits, ICC chunking, CRC vectors, and decodability.
+  limits, ICC chunking, CRC vectors, orientation in both byte orders, the
+  orphaned thumbnail offset, malformed blocks, the dimension tags, and
+  decodability.
 
 ### 2026-10-18 (egui 0.37 + wgpu 30 migration)
 - egui/eframe/egui-wgpu/egui_extras/egui_kittest 0.37 and wgpu 30. The
