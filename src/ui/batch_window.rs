@@ -839,13 +839,18 @@ fn rename_section(ui: &mut egui::Ui, batch: &mut BatchState) {
                 let apply_width = 52.0;
                 let field_width =
                     (ui.available_width() - apply_width - ui.spacing().item_spacing.x).max(80.0);
-                let mask = ui.add_sized(
-                    [field_width, ui.spacing().interact_size.y],
-                    egui::TextEdit::singleline(&mut batch.rename_mask)
-                        .id_salt("batch_rename_mask")
-                        .font(egui::TextStyle::Monospace)
-                        .hint_text("{name}_{width}x{height}"),
-                );
+                let mask = ui
+                    .add_sized(
+                        [field_width, ui.spacing().interact_size.y],
+                        egui::TextEdit::singleline(&mut batch.rename_mask)
+                            .id_salt("batch_rename_mask")
+                            .font(egui::TextStyle::Monospace)
+                            .hint_text("{name}_{width}x{height}"),
+                    )
+                    .on_hover_text(
+                        "Tokens: {name} {ext} {size} {date} {time} {width} {height} {bpp} \
+                         <start,step,digits>",
+                    );
                 if mask.changed() {
                     batch.rename_error = None;
                 }
@@ -888,13 +893,6 @@ fn rename_section(ui: &mut egui::Ui, batch: &mut BatchState) {
             ui.end_row();
         });
 
-    ui.label(
-        egui::RichText::new(
-            "{name} {ext} {size} {date} {time} {width} {height} {bpp} <start,step,digits>",
-        )
-        .small()
-        .color(theme::SUBDUED),
-    );
     if let Some(Err(error)) = &parsed {
         ui.label(egui::RichText::new(error).color(theme::RED));
     } else if let Some(error) = &batch.rename_error {
@@ -966,7 +964,8 @@ fn apply_rename(batch: &mut BatchState, parsed: &batch::ParsedMask) {
 
 /// The interactive overwrite prompt (UI-DESIGN §4): one bold question naming
 /// the file, the target path underneath, then the five verb answers. The
-/// destructive answers are separated from the safe pair.
+/// destructive answers are separated from the safe pair. A modal, not a
+/// window: its backdrop blocks the paused run's controls behind it.
 fn conflict_dialog(ctx: &egui::Context, batch: &mut BatchState) {
     let Some(pending) = &batch.conflict else {
         return;
@@ -978,40 +977,34 @@ fn conflict_dialog(ctx: &egui::Context, batch: &mut BatchState) {
         .unwrap_or_else(|| pending.target.display().to_string());
     let path = pending.target.display().to_string();
     let mut choice = None;
-    egui::Window::new("Overwrite")
-        .id(egui::Id::new("batch_overwrite_prompt"))
-        .collapsible(false)
-        .resizable(false)
-        .movable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .show(ctx, |ui| {
-            ui.label(
-                egui::RichText::new(format!("Overwrite \u{201c}{file_name}\u{201d}?"))
-                    .strong()
-                    .color(theme::FG),
-            );
-            ui.label(egui::RichText::new(path).small().color(theme::SUBDUED));
-            ui.add_space(ui.spacing().item_spacing.y);
-            ui.horizontal(|ui| {
-                if ui.button("Yes").clicked() {
-                    choice = Some(OverwriteDecision::Overwrite);
-                }
-                if ui.button("Yes to all").clicked() {
-                    choice = Some(OverwriteDecision::OverwriteAll);
-                }
-                ui.separator();
-                if ui.button("No").clicked() {
-                    choice = Some(OverwriteDecision::Skip);
-                }
-                if ui.button("No to all").clicked() {
-                    choice = Some(OverwriteDecision::SkipAll);
-                }
-                ui.separator();
-                if ui.button("Cancel").clicked() {
-                    choice = Some(OverwriteDecision::Cancel);
-                }
-            });
+    egui::Modal::new(egui::Id::new("batch_overwrite_prompt")).show(ctx, |ui| {
+        ui.label(
+            egui::RichText::new(format!("Overwrite \u{201c}{file_name}\u{201d}?"))
+                .strong()
+                .color(theme::FG),
+        );
+        ui.label(egui::RichText::new(path).small().color(theme::SUBDUED));
+        ui.add_space(ui.spacing().item_spacing.y);
+        ui.horizontal(|ui| {
+            if ui.button("Yes").clicked() {
+                choice = Some(OverwriteDecision::Overwrite);
+            }
+            if ui.button("Yes to all").clicked() {
+                choice = Some(OverwriteDecision::OverwriteAll);
+            }
+            ui.separator();
+            if ui.button("No").clicked() {
+                choice = Some(OverwriteDecision::Skip);
+            }
+            if ui.button("No to all").clicked() {
+                choice = Some(OverwriteDecision::SkipAll);
+            }
+            ui.separator();
+            if ui.button("Cancel").clicked() {
+                choice = Some(OverwriteDecision::Cancel);
+            }
         });
+    });
     if let Some(choice) = choice {
         if let Some(pending) = batch.conflict.take() {
             let _ = pending.reply.send(choice);

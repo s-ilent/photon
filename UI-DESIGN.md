@@ -94,8 +94,8 @@ Placement rule for a new command — ask what it touches:
 - Tool windows (Preferences, Batch Convert) are **native OS child windows** via
   `show_viewport_immediate` viewports — the WM owns their title bar, resizing
   and close button; never an `egui::Window` pane. Confirmations (the batch
-  overwrite prompt) stay `egui::Window`: non-collapsible, non-resizable,
-  anchored centre.
+  overwrite prompt) are `egui::Modal`s: centred, with an input-blocking
+  backdrop so a paused run cannot be operated behind them.
 - Alert anatomy: a bold one-line headline question; a smaller consequence
   body; verb buttons (`Discard`/`Cancel`, not `OK`); the destructive action
   visually separated from the safe pair.
