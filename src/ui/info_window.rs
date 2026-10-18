@@ -18,7 +18,7 @@ impl PhotonApp {
         let mut refresh = false;
         egui::Window::new("Image Information")
             .default_width(420.0)
-            .max_width(520.0)
+            .resizable(true)
             .open(&mut open)
             .show(ctx, |ui| refresh = info_window_body(ui, self));
         self.info_open = open;
@@ -93,78 +93,64 @@ fn info_window_body(ui: &mut egui::Ui, app: &PhotonApp) -> bool {
     let info = match result {
         Ok(info) => info,
         Err(error) => {
-            ui.label(error);
+            wrapping_value(ui, error.as_str());
             return refresh_button(ui);
         }
     };
 
-    egui::Grid::new("info_file")
-        .num_columns(2)
-        .spacing([12.0, 4.0])
-        .show(ui, |ui| {
-            ui.label("File:");
-            truncated(
-                ui,
-                path.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| path.display().to_string()),
-            );
-            ui.label("Path:");
-            truncated(ui, path.display().to_string());
-            ui.label("Format:");
-            ui.label(&info.format);
-            ui.label("Size:");
-            ui.label(image_info::format_size(info.file_size));
-            ui.label("Modified:");
-            ui.label(
-                info.modified
-                    .map(image_info::format_modified)
-                    .unwrap_or_else(|| "-".to_string()),
-            );
-        });
+    form_row(ui, "File:", |ui| {
+        wrapping_value(
+            ui,
+            path.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.display().to_string()),
+        );
+    });
+    form_row(ui, "Path:", |ui| {
+        wrapping_value(ui, path.display().to_string());
+    });
+    form_row(ui, "Format:", |ui| ui.label(&info.format));
+    form_row(ui, "Size:", |ui| {
+        ui.label(image_info::format_size(info.file_size));
+    });
+    form_row(ui, "Modified:", |ui| {
+        ui.label(
+            info.modified
+                .map(image_info::format_modified)
+                .unwrap_or_else(|| "-".to_string()),
+        );
+    });
     ui.separator();
-    egui::Grid::new("info_image")
-        .num_columns(2)
-        .spacing([12.0, 4.0])
-        .show(ui, |ui| {
-            ui.label("Dimensions:");
-            ui.label(format!("{} × {} px", info.width, info.height));
-            ui.label("Colour depth:");
-            ui.label(&info.colour_depth);
-            ui.label("Alpha:");
-            ui.label(if info.alpha { "yes" } else { "no" });
-            ui.label("Colour space:");
-            let space = match app.current_color_space {
-                Some(crate::image_loader::ColorSpace::Srgb) => "sRGB",
-                Some(crate::image_loader::ColorSpace::Linear) => "Linear",
-                None => "-",
-            };
-            ui.label(if app.current_hdr {
-                format!("{space} (HDR, tonemapped)")
-            } else {
-                space.to_string()
-            });
-            if let Some(compression) = &info.dds_compression {
-                ui.label("Compression:");
-                ui.label(compression);
-            }
-            ui.label("Frames:");
-            ui.label(frames_label(app));
+    form_row(ui, "Dimensions:", |ui| {
+        ui.label(format!("{} × {} px", info.width, info.height));
+    });
+    form_row(ui, "Colour depth:", |ui| ui.label(&info.colour_depth));
+    form_row(ui, "Alpha:", |ui| {
+        ui.label(if info.alpha { "yes" } else { "no" })
+    });
+    form_row(ui, "Colour space:", |ui| {
+        let space = match app.current_color_space {
+            Some(crate::image_loader::ColorSpace::Srgb) => "sRGB",
+            Some(crate::image_loader::ColorSpace::Linear) => "Linear",
+            None => "-",
+        };
+        ui.label(if app.current_hdr {
+            format!("{space} (HDR, tonemapped)")
+        } else {
+            space.to_string()
         });
+    });
+    if let Some(compression) = &info.dds_compression {
+        form_row(ui, "Compression:", |ui| ui.label(compression));
+    }
+    form_row(ui, "Frames:", |ui| ui.label(frames_label(app)));
     ui.separator();
-    egui::Grid::new("info_metadata")
-        .num_columns(2)
-        .spacing([12.0, 4.0])
-        .show(ui, |ui| {
-            ui.label("ICC profile:");
-            ui.label(present(info.icc));
-            ui.label("XMP:");
-            ui.label(present(info.xmp));
-            ui.label("IPTC:");
-            ui.label(present(info.iptc));
-            ui.label("Exif:");
-            ui.label(present(info.exif.as_ref().map(|b| b.len())));
-        });
+    form_row(ui, "ICC profile:", |ui| ui.label(present(info.icc)));
+    form_row(ui, "XMP:", |ui| ui.label(present(info.xmp)));
+    form_row(ui, "IPTC:", |ui| ui.label(present(info.iptc)));
+    form_row(ui, "Exif:", |ui| {
+        ui.label(present(info.exif.as_ref().map(|b| b.len())));
+    });
 
     if let Some(block) = info.exif.as_ref() {
         let rows = crate::app::exif::parse(block);
@@ -175,18 +161,9 @@ fn info_window_body(ui: &mut egui::Ui, app: &PhotonApp) -> bool {
                 egui::ScrollArea::vertical()
                     .max_height(240.0)
                     .show(ui, |ui| {
-                        egui::Grid::new("info_exif")
-                            .num_columns(3)
-                            .striped(true)
-                            .spacing([12.0, 4.0])
-                            .show(ui, |ui| {
-                                for row in &rows {
-                                    ui.label(row.ifd);
-                                    ui.label(&row.tag);
-                                    truncated(ui, &row.value);
-                                    ui.end_row();
-                                }
-                            });
+                        for (index, row) in rows.iter().enumerate() {
+                            exif_row(ui, row, index % 2 == 1);
+                        }
                     });
             });
         }
@@ -196,23 +173,71 @@ fn info_window_body(ui: &mut egui::Ui, app: &PhotonApp) -> bool {
 }
 
 fn pasted_section(ui: &mut egui::Ui, app: &PhotonApp) {
-    egui::Grid::new("info_pasted")
-        .num_columns(2)
-        .spacing([12.0, 4.0])
-        .show(ui, |ui| {
-            ui.label("Source:");
-            ui.label("Clipboard paste (not on disk)");
-            if let Some((w, h)) = app.image_dimensions {
-                ui.label("Dimensions:");
-                ui.label(format!("{w} × {h} px"));
-            }
-            ui.label("Colour space:");
-            ui.label(match app.current_color_space {
-                Some(crate::image_loader::ColorSpace::Srgb) => "sRGB",
-                Some(crate::image_loader::ColorSpace::Linear) => "Linear",
-                None => "-",
+    form_row(ui, "Source:", |ui| {
+        ui.label("Clipboard paste (not on disk)");
+    });
+    if let Some((w, h)) = app.image_dimensions {
+        form_row(ui, "Dimensions:", |ui| {
+            ui.label(format!("{w} × {h} px"));
+        });
+    }
+    form_row(ui, "Colour space:", |ui| {
+        ui.label(match app.current_color_space {
+            Some(crate::image_loader::ColorSpace::Srgb) => "sRGB",
+            Some(crate::image_loader::ColorSpace::Linear) => "Linear",
+            None => "-",
+        });
+    });
+}
+
+/// Width of the label column in the two-column rows.
+const LABEL_COL: f32 = 104.0;
+
+/// One label/value row. The value gets the remaining width, and a wrapped
+/// value reports only its wrapped width back, so a long value cannot widen
+/// the window beyond the width it already has.
+fn form_row<R>(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui) -> R) {
+    ui.horizontal_top(|ui| {
+        let label_width = LABEL_COL.min((ui.available_width() - 24.0).max(24.0));
+        cell(ui, label_width, |ui| {
+            ui.label(label);
+        });
+        let value_width = ui.available_width().max(1.0);
+        cell(ui, value_width, value);
+    });
+    ui.add_space(4.0);
+}
+
+/// Allocate a left-aligned cell of exactly `width`; content may overflow it.
+fn cell<R>(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 0.0),
+        egui::Layout::left_to_right(egui::Align::TOP),
+        |ui| {
+            ui.set_min_width(width);
+            add(ui);
+        },
+    );
+}
+
+/// One Exif row. The IFD and tag columns are fixed width and the value wraps
+/// in the rest; odd rows carry the same faint stripe as `Grid::striped`.
+fn exif_row(ui: &mut egui::Ui, row: &crate::app::exif::ExifRow, striped: bool) {
+    let mut frame = egui::Frame::new();
+    if striped {
+        frame = frame.fill(ui.visuals().faint_bg_color);
+    }
+    frame.show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal_top(|ui| {
+            cell(ui, 44.0, |ui| ui.label(row.ifd));
+            cell(ui, 132.0, |ui| wrapping_value(ui, row.tag.as_str()));
+            let value_width = ui.available_width().max(1.0);
+            cell(ui, value_width, |ui| {
+                wrapping_value(ui, row.value.as_str());
             });
         });
+    });
 }
 
 /// How many layers the displayed image has: a flat image, a cubemap, or a
@@ -239,10 +264,20 @@ fn present(bytes: Option<usize>) -> String {
     }
 }
 
-/// A value that is cut off at the window edge instead of widening it; egui
-/// shows the full text on hover when it is elided.
-fn truncated(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
-    ui.add(egui::Label::new(text).truncate());
+/// A value that wraps inside the available width. Label's plain wrap mode
+/// breaks at word boundaries only, so an unbroken path or URL would still set
+/// the window's minimum width; `break_anywhere` removes that floor.
+fn wrapping_value(ui: &mut egui::Ui, text: impl Into<String>) {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.into(),
+        egui::TextFormat {
+            font_id: egui::TextStyle::Body.resolve(ui.style()),
+            color: ui.visuals().text_color(),
+            ..Default::default()
+        },
+    );
+    job.wrap.break_anywhere = true;
+    ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Wrap));
 }
 
 fn refresh_button(ui: &mut egui::Ui) -> bool {

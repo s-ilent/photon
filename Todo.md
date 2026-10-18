@@ -51,11 +51,10 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
       the pipeline decodes/uploads mip 0 only
       (`decode_layers_mipmaps_dds(.., 0..1)`), so a mip selector needs either
       per-mip decode on demand or the full chain at load.
-- [ ] **Info window layout redesign** — the 2026-10-14 bounding (window width
-      cap + truncated value labels) is a stopgap; the user rejected a size cap
-      as the solution. The real fix is a layout that adapts — long values wrap,
-      the window stays resizable — rather than clamping. Redesign when next
-      touched.
+- [x] **Info window layout redesign** — DONE (2026-10-18): the width cap and
+      truncated values are gone. Hand-laid rows replace `Grid`, and file name,
+      path, and Exif values wrap anywhere (`LayoutJob::break_anywhere`), so a
+      long unbroken value cannot widen the window.
 - [~] **Batch converter + operation chain** (`Roadmap.md` §5) — engine core
       (`app/batch.rs`) and the **Convert… window** (`ui/batch_window.rs`) are
       DONE (2026-10-11): file list, format/quality/folder, operation chain,
