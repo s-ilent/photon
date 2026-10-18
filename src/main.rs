@@ -99,7 +99,7 @@ impl eframe::App for app::PhotonApp {
             if self.is_loading_dir {
                 self.ui_status_overlay(
                     &ctx,
-                    app::StatusOverlay::Loading("Loading Directory...".to_string()),
+                    app::StatusOverlay::Loading("Loading Directory…".to_string()),
                 );
             } else {
                 self.draw_image_workspace(ui);

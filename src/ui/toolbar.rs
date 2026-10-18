@@ -136,11 +136,12 @@ impl app::PhotonApp {
                         if command.starts_menu_section() {
                             ui.separator();
                         }
+                        let mut button = egui::Button::new(command.label());
+                        if let Some(text) = command.shortcut_text(ctx, &self.bindings) {
+                            button = button.shortcut_text(text);
+                        }
                         if ui
-                            .add_enabled(
-                                self.command_enabled(command),
-                                egui::Button::new(command.label()),
-                            )
+                            .add_enabled(self.command_enabled(command), button)
                             .clicked()
                         {
                             ui.close();
@@ -294,7 +295,7 @@ mod tests {
             "the View menu closes when File is hovered"
         );
         assert!(
-            harness.query_by_label("Image Information…").is_some(),
+            harness.query_by_label_contains("Image Information").is_some(),
             "File's menu opens on hover"
         );
     }
@@ -308,7 +309,7 @@ mod tests {
         harness.get_by_label("File").hover();
         harness.run();
         harness.run();
-        assert!(harness.query_by_label("Open…").is_none());
+        assert!(harness.query_by_label_contains("Open…").is_none());
         assert!(harness.query_by_label("Zoom to Desktop").is_none());
     }
 }

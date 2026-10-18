@@ -125,6 +125,16 @@ impl Command {
         )
     }
 
+    /// The first binding for this command; multi-key commands keep row order.
+    fn binding(
+        &self,
+        bindings: &[(Command, Option<egui::KeyboardShortcut>)],
+    ) -> Option<egui::KeyboardShortcut> {
+        bindings
+            .iter()
+            .find_map(|(c, s)| if c == self { *s } else { None })
+    }
+
     /// The tooltip shortcut hint, e.g. " (Ctrl+O)"; empty when unbound. The
     /// first binding wins for multi-key commands.
     pub(crate) fn shortcut_hint(
@@ -132,11 +142,19 @@ impl Command {
         ctx: &egui::Context,
         bindings: &[(Command, Option<egui::KeyboardShortcut>)],
     ) -> String {
-        bindings
-            .iter()
-            .find_map(|(c, s)| if c == self { *s } else { None })
+        self.binding(bindings)
             .map(|s| format!(" ({})", ctx.format_shortcut(&s)))
             .unwrap_or_default()
+    }
+
+    /// The menu shortcut label, e.g. "Ctrl+O"; `None` when unbound, so menu
+    /// items stay bare instead of showing a placeholder.
+    pub(crate) fn shortcut_text(
+        &self,
+        ctx: &egui::Context,
+        bindings: &[(Command, Option<egui::KeyboardShortcut>)],
+    ) -> Option<String> {
+        self.binding(bindings).map(|s| ctx.format_shortcut(&s))
     }
 }
 
@@ -662,6 +680,12 @@ mod tests {
         assert!(!Command::SaveImageAs.shortcut_hint(&ctx, default_bindings()).is_empty());
         assert!(Command::OpenBatchConvert.shortcut_hint(&ctx, default_bindings()).is_empty());
         assert!(Command::ToggleSidebar.shortcut_hint(&ctx, default_bindings()).is_empty());
+        assert!(Command::Open
+            .shortcut_text(&ctx, default_bindings())
+            .is_some_and(|text| text.contains('O')));
+        assert!(Command::OpenBatchConvert
+            .shortcut_text(&ctx, default_bindings())
+            .is_none());
     }
 
     #[test]
@@ -672,7 +696,13 @@ mod tests {
             ("fullscreen".into(), None),
         ]);
         assert!(Command::Open.shortcut_hint(&ctx, &bindings).contains("Shift"));
+        assert!(Command::Open
+            .shortcut_text(&ctx, &bindings)
+            .is_some_and(|text| text.contains("Shift")));
         assert!(Command::ToggleFullscreen.shortcut_hint(&ctx, &bindings).is_empty());
+        assert!(Command::ToggleFullscreen
+            .shortcut_text(&ctx, &bindings)
+            .is_none());
     }
 
     #[test]

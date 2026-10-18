@@ -12,23 +12,34 @@ const OUT: &str = "target/snapshots";
 /// driver intermittently. Renders serialize on this lock.
 static RENDER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Draw `body` for a few frames (so layout settles) and save the render.
-fn render(path: &str, size: [f32; 2], mut body: impl FnMut(&mut egui::Ui)) {
-    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut harness = egui_kittest::Harness::new_ui(move |ui| body(ui));
+/// Build a harness with the app fonts and theme applied, sized to `size`.
+fn harness<'a>(size: [f32; 2], body: impl FnMut(&mut egui::Ui) + 'a) -> egui_kittest::Harness<'a> {
+    let mut harness = egui_kittest::Harness::new_ui(body);
     harness.set_size(egui::vec2(size[0], size[1]));
     // The real windows carry the app fonts (phosphor icons) and theme; without
     // them the icon glyphs render as tofu and colours cannot be judged.
     crate::app::PhotonApp::load_custom_font(&harness.ctx);
     let defaults = crate::app::AppSettings::default();
     crate::app::PhotonApp::apply_theme(&harness.ctx, defaults.dark_mode, defaults.font_size);
-    for _ in 0..3 {
-        harness.run();
-    }
+    harness
+}
+
+/// Render the harness's current frame to `target/snapshots/<path>`.
+fn save(mut harness: egui_kittest::Harness<'_>, path: &str) {
     let image = harness.render().expect("kittest render");
     let path = std::path::Path::new(OUT).join(path);
     std::fs::create_dir_all(path.parent().unwrap()).expect("create snapshot dir");
     image.save(&path).expect("save snapshot png");
+}
+
+/// Draw `body` for a few frames (so layout settles) and save the render.
+fn render<'a>(path: &str, size: [f32; 2], mut body: impl FnMut(&mut egui::Ui) + 'a) {
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut harness = harness(size, move |ui| body(ui));
+    // Fixed steps, not `run()`: an animated surface (the loading spinner)
+    // requests a repaint every frame and `run()` never settles.
+    harness.run_steps(4);
+    save(harness, path);
 }
 
 /// A batch state with rows that exercise every status icon and two chain
@@ -118,4 +129,111 @@ fn render_info_bar() {
     render("info_bar.png", [900.0, 40.0], |ui| {
         egui::Panel::bottom("info").show_inside(ui, |ui| app.ui_info_bar(ui));
     });
+}
+
+// --- Main-window chrome -----------------------------------------------------
+// The panels the app draws around the canvas, composed the same way `App::ui`
+// composes them. The canvas itself needs the GPU render state, so the central
+// panel stays empty.
+
+fn main_window_app() -> PhotonApp {
+    let mut app = PhotonApp::new();
+    app.images = [
+        "textures/albedo_ground_01.png",
+        "textures/albedo_rock_02.png",
+        "textures/normal_rock.dds",
+        "textures/roughness.exr",
+        "renders/beauty_pass_final_v3.png",
+        "reference/hdr/probe_01.hdr",
+        "reference/hdr/probe_02.exr",
+        "notes/screenshot.png",
+    ]
+    .iter()
+    .map(std::path::PathBuf::from)
+    .collect();
+    app.current_index = 4;
+    app.sidebar_open = true;
+    app.image_dimensions = Some((3840, 2160));
+    app.current_color_space = Some(crate::image_loader::ColorSpace::Srgb);
+    app.mode = crate::app::MouseMode::Select;
+    app
+}
+
+fn main_window_body(app: &mut PhotonApp, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    egui::Panel::top("menubar").show_inside(ui, |ui| app.ui_menu_bar(ui, &ctx));
+    egui::Panel::top("toolbar").show_inside(ui, |ui| app.ui_toolbar(ui, &ctx));
+    egui::Panel::bottom("info").show_inside(ui, |ui| app.ui_info_bar(ui));
+    egui::Panel::left("sidebar")
+        .resizable(true)
+        .min_size(200.0)
+        .show_inside(ui, |ui| app.ui_sidebar(ui));
+    egui::CentralPanel::default().show_inside(ui, |_| {});
+}
+
+#[test]
+fn render_main_window() {
+    for (name, size) in [
+        ("main_window.png", [960.0, 560.0]),
+        ("main_window_narrow.png", [620.0, 420.0]),
+    ] {
+        let mut app = main_window_app();
+        render(name, size, move |ui| main_window_body(&mut app, ui));
+    }
+}
+
+/// The empty state: no folder opened, so the overlay owns the canvas.
+#[test]
+fn render_main_window_empty() {
+    let mut app = PhotonApp::new();
+    app.sidebar_open = true;
+    render("main_window_empty.png", [960.0, 560.0], move |ui| {
+        main_window_body(&mut app, ui);
+        // The app draws this overlay from its workspace when nothing is loaded.
+        app.ui_status_overlay(ui.ctx(), crate::app::StatusOverlay::NoImages);
+    });
+}
+
+/// Every top-level menu opened, so labels, shortcuts, separators and enabled
+/// states are readable in one pass.
+#[test]
+fn render_menus() {
+    use egui_kittest::kittest::Queryable as _;
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for title in ["File", "Edit", "Image", "View"] {
+        let mut app = main_window_app();
+        let mut harness = harness([960.0, 560.0], move |ui| main_window_body(&mut app, ui));
+        harness.run();
+        harness.get_by_label(title).click();
+        harness.run();
+        harness.run();
+        save(harness, &format!("menu_{}.png", title.to_lowercase()));
+    }
+}
+
+#[test]
+fn render_overlays() {
+    for (name, state) in [
+        (
+            "overlay_loading.png",
+            crate::app::StatusOverlay::Loading("Loading Directory…".to_owned()),
+        ),
+        (
+            "overlay_error.png",
+            crate::app::StatusOverlay::Error("failed to decode image data".to_owned()),
+        ),
+        (
+            "overlay_unsupported.png",
+            crate::app::StatusOverlay::UnsupportedFormat(
+                "file.tiff: unsupported pixel layout".to_owned(),
+            ),
+        ),
+    ] {
+        let app = PhotonApp::new();
+        let state = state.clone();
+        render(name, [960.0, 560.0], move |ui| {
+            egui::CentralPanel::default().show_inside(ui, |_| {});
+            app.ui_status_overlay(ui.ctx(), state.clone());
+        });
+    }
 }

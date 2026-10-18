@@ -51,6 +51,8 @@ Placement rule for a new command — ask what it touches:
   separators than content.
 - Every command has an enable state. Disable, never hide (`add_enabled`) —
   vanishing items shift the menu.
+- Menu items show their shortcut right-aligned, read from the live binding
+  table (an unbound command shows no hint).
 - Microcopy:
   - Menu items, buttons, window titles: Title Case.
   - Checkbox/radio labels, body text: sentence case.

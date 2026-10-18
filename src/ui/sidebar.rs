@@ -157,6 +157,8 @@ fn middle_elide(
 }
 
 /// Phosphor's filetype glyphs where they exist, a generic file otherwise.
+/// Compressed GPU textures and HDR sources get their own category glyphs so a
+/// mixed folder reads at a glance.
 fn file_type_icon(path: &std::path::Path) -> &'static str {
     match path
         .extension()
@@ -166,6 +168,8 @@ fn file_type_icon(path: &std::path::Path) -> &'static str {
     {
         Some("png") => icons::FILE_PNG,
         Some("jpg") | Some("jpeg") => icons::FILE_JPG,
+        Some("dds") => icons::CUBE,
+        Some("hdr") | Some("exr") => icons::SUN_HORIZON,
         _ => icons::FILE,
     }
 }

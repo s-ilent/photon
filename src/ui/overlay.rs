@@ -39,11 +39,11 @@ impl PhotonApp {
     pub(crate) fn loading_text(&self) -> String {
         if let Some(p) = &self.target_path {
             format!(
-                "Loading {}...",
+                "Loading {}…",
                 p.file_name().unwrap_or_default().to_string_lossy()
             )
         } else {
-            "Loading...".to_string()
+            "Loading…".to_string()
         }
     }
 }
