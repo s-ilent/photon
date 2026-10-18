@@ -20,6 +20,9 @@ pub(crate) struct ImageInfo {
     pub format: String,
     pub width: u32,
     pub height: u32,
+    /// Stored bits per pixel; `0` when the format does not report one. Drives
+    /// the batch-rename `{bpp}` token.
+    pub bits_per_pixel: u16,
     /// Colour depth of the stored pixels, human-readable.
     pub colour_depth: String,
     /// True when the stored pixels carry an alpha channel.
@@ -91,6 +94,7 @@ pub(crate) fn probe(path: &Path) -> Result<ImageInfo, String> {
         format,
         width,
         height,
+        bits_per_pixel: original.bits_per_pixel(),
         colour_depth,
         alpha,
         exif,
@@ -122,6 +126,7 @@ fn probe_dds(
         format: "Dds".to_string(),
         width,
         height,
+        bits_per_pixel: dxgi.map(dds_bits_per_pixel).unwrap_or(0),
         colour_depth: dxgi
             .map(dds_colour_depth)
             .unwrap_or_else(|| "DDS".to_string()),
@@ -167,6 +172,20 @@ fn dds_colour_depth(format: image_dds::ddsfile::DxgiFormat) -> String {
         R16G16B16A16_Float => "RGBA, 16-bit float".to_string(),
         R8G8B8A8_UNorm => "RGBA, 8-bit/channel".to_string(),
         _ => "DDS".to_string(),
+    }
+}
+
+/// Stored bits per pixel for a DDS DXGI format; `0` when unknown.
+fn dds_bits_per_pixel(format: image_dds::ddsfile::DxgiFormat) -> u16 {
+    use image_dds::ddsfile::DxgiFormat::*;
+    match format {
+        BC1_UNorm | BC1_UNorm_sRGB | BC4_UNorm | BC4_SNorm => 4,
+        BC2_UNorm | BC2_UNorm_sRGB | BC3_UNorm | BC3_UNorm_sRGB | BC5_UNorm | BC5_SNorm
+        | BC6H_UF16 | BC6H_SF16 | BC7_UNorm | BC7_UNorm_sRGB => 8,
+        R8G8B8A8_UNorm | R8G8B8A8_UNorm_sRGB => 32,
+        R16G16B16A16_Float => 64,
+        R32G32B32A32_Float => 128,
+        _ => 0,
     }
 }
 
@@ -239,11 +258,26 @@ pub(crate) fn format_size(bytes: u64) -> String {
 
 /// Local-time "2026-10-13 14:02:11" for the file's mtime, when it converts.
 pub(crate) fn format_modified(time: SystemTime) -> String {
+    format_local(time, "%Y-%m-%d %H:%M:%S")
+}
+
+/// Local-time date for the batch-rename `{date}` token.
+pub(crate) fn format_date(time: SystemTime) -> String {
+    format_local(time, "%Y-%m-%d")
+}
+
+/// Local-time clock for the batch-rename `{time}` token. Dashes, not colons:
+/// colons are invalid in Windows file names.
+pub(crate) fn format_time(time: SystemTime) -> String {
+    format_local(time, "%H-%M-%S")
+}
+
+fn format_local(time: SystemTime, format: &str) -> String {
     // Dates before 1970 or beyond jiff's range format as the raw timestamp.
     match jiff::Timestamp::try_from(time) {
         Ok(timestamp) => timestamp
             .to_zoned(jiff::tz::TimeZone::system())
-            .strftime("%Y-%m-%d %H:%M:%S")
+            .strftime(format)
             .to_string(),
         Err(_) => format!("{time:?}"),
     }

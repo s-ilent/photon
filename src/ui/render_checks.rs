@@ -257,3 +257,96 @@ fn render_preferences_mouse() {
     }
 }
 // ==== end Mouse preferences page ====
+// --- Batch overwrite dialog + rename preview (ws/batch-rename) --------------
+// Appended section: the interactive overwrite prompt and the Rename section
+// with its preview/status columns.
+
+fn rename_state() -> BatchState {
+    use crate::app::batch::{RenameData, RenameImage, RenameProbeState, RenameStatus};
+    use std::time::SystemTime;
+    let files = vec![
+        std::path::PathBuf::from("textures/really_long_texture_name_a.png"),
+        std::path::PathBuf::from("textures/b.jpg"),
+        std::path::PathBuf::from("c.dds"),
+    ];
+    let mut probes = std::collections::HashMap::new();
+    for (index, (stem, ext, width, height)) in [
+        ("really_long_texture_name_a", "png", 2048, 2048),
+        ("b", "jpg", 1920, 1080),
+        ("c", "dds", 512, 512),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        probes.insert(
+            files[index].clone(),
+            RenameProbeState::Ready(RenameData {
+                stem: stem.to_string(),
+                ext: ext.to_string(),
+                size: 1_500_000 + index as u64 * 250_000,
+                modified: Some(
+                    SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000),
+                ),
+                image: Some(RenameImage {
+                    width,
+                    height,
+                    bpp: Some(32),
+                }),
+            }),
+        );
+    }
+    BatchState {
+        files,
+        rename_mask: "{name}_{width}x{height}".to_string(),
+        rename_search: "really_long_".to_string(),
+        rename_replace: String::new(),
+        rename_probes: probes,
+        rename_status: vec![
+            Some(RenameStatus::Renamed),
+            Some(RenameStatus::Unchanged),
+            Some(RenameStatus::Failed("target already exists".to_string())),
+        ],
+        ..BatchState::default()
+    }
+}
+
+#[test]
+fn render_batch_rename_preview() {
+    let mut batch = rename_state();
+    render("batch_rename_default.png", [640.0, 560.0], |ui| {
+        crate::ui::batch_window::render_check_body(ui, &mut batch, &[]);
+    });
+    render("batch_rename_small.png", [420.0, 380.0], |ui| {
+        crate::ui::batch_window::render_check_body(ui, &mut batch, &[]);
+    });
+}
+
+#[test]
+fn render_batch_overwrite_dialog() {
+    let mut batch = BatchState {
+        files: vec![
+            std::path::PathBuf::from("textures/really_long_texture_name_a.png"),
+            std::path::PathBuf::from("textures/really_long_texture_name_b.png"),
+        ],
+        overwrite: crate::app::batch::OverwritePolicy::Ask,
+        running: true,
+        progress: (1, 2),
+        ..BatchState::default()
+    };
+    let (reply, _answer) = std::sync::mpsc::channel();
+    batch.conflict = Some(crate::app::PendingConflict {
+        target: std::path::PathBuf::from("output/really_long_texture_name_a.png"),
+        reply,
+    });
+    render("batch_overwrite_dialog.png", [640.0, 560.0], |ui| {
+        crate::ui::batch_window::render_check_body(ui, &mut batch, &[]);
+    });
+    let (reply, _answer) = std::sync::mpsc::channel();
+    batch.conflict = Some(crate::app::PendingConflict {
+        target: std::path::PathBuf::from("output/really_long_texture_name_a.png"),
+        reply,
+    });
+    render("batch_overwrite_dialog_small.png", [420.0, 300.0], |ui| {
+        crate::ui::batch_window::render_check_body(ui, &mut batch, &[]);
+    });
+}

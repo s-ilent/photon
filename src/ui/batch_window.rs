@@ -5,17 +5,19 @@
 //! reporting through the `BatchMessage` channel drained in `check_batch_status`.
 
 use crate::app::batch::{
-    self, ConversionJob, FileStatus, OutputFormat, OverwritePolicy, SaveOptions,
+    self, ConversionJob, FileStatus, OutputFormat, OverwriteDecision, OverwritePolicy,
+    RenameProbeState, RenameStatus, SaveOptions,
 };
 use crate::app::image_op::{self, FilterKind, ImageOp, ResampleFilter};
 use crate::app::theme;
-use crate::app::{BatchMessage, BatchState, PhotonApp};
+use crate::app::{BatchMessage, BatchState, PendingConflict, PhotonApp};
 use crate::ui::{form_label, FORM_SPACING};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icons;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::time::Duration;
 
 /// One entry of the "add step" combo. Kept as a small ordinal list so the
 /// selection can live in [`BatchState`] as a plain `usize`.
@@ -191,6 +193,7 @@ fn add_files(batch: &mut BatchState, paths: Vec<PathBuf>) {
             batch.files.push(path);
         }
     }
+    batch.rename_status.clear();
 }
 
 /// Convert `jobs` on a background thread and report progress plus the per-file
@@ -198,6 +201,10 @@ fn add_files(batch: &mut BatchState, paths: Vec<PathBuf>) {
 /// work out across `rayon`'s pool and reports `(done, total)` as files finish,
 /// so the progress bar is determinate; the final `Finished` message arrives once
 /// every file is done.
+///
+/// `Ask` runs serially: each conflict sends `BatchMessage::Conflict` with a
+/// reply sender and blocks until the window answers. A dropped reply sender
+/// (window closed) is treated as `Skip`, so the worker cannot hang.
 fn spawn_batch(
     jobs: Vec<ConversionJob>,
     policy: OverwritePolicy,
@@ -206,10 +213,30 @@ fn spawn_batch(
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let progress_tx = tx.clone();
-        let statuses =
+        let statuses = if policy == OverwritePolicy::Ask {
+            let conflict_tx = tx.clone();
+            batch::run_batch_with_ask(
+                &jobs,
+                &options,
+                move |done, total| {
+                    let _ = progress_tx.send(BatchMessage::Progress { done, total });
+                },
+                move |target| {
+                    let (reply, answer) = channel();
+                    if conflict_tx
+                        .send(BatchMessage::Conflict { target, reply })
+                        .is_err()
+                    {
+                        return OverwriteDecision::Skip;
+                    }
+                    answer.recv().unwrap_or(OverwriteDecision::Skip)
+                },
+            )
+        } else {
             batch::run_batch_with_progress(&jobs, policy, &options, move |done, total| {
                 let _ = progress_tx.send(BatchMessage::Progress { done, total });
-            });
+            })
+        };
         let _ = tx.send(BatchMessage::Finished(statuses));
     });
     rx
@@ -245,25 +272,47 @@ impl PhotonApp {
     /// has been closed; `request_repaint` keeps the spinner and progress bar
     /// animating while it works.
     pub(crate) fn check_batch_status(&mut self, ctx: &egui::Context) {
-        if let Some(receiver) = self.batch.receiver.take() {
+        // A closed window cannot answer a prompt. Dropping the pending reply
+        // sender makes the worker skip that file and continue (never deadlock).
+        if !self.batch.open {
+            self.batch.conflict = None;
+        }
+        loop {
+            let Some(receiver) = self.batch.receiver.take() else {
+                break;
+            };
             match receiver.try_recv() {
                 Ok(BatchMessage::Progress { done, total }) => {
                     self.batch.progress = (done, total);
                     self.batch.receiver = Some(receiver);
                     ctx.request_repaint();
                 }
+                Ok(BatchMessage::Conflict { target, reply }) => {
+                    if self.batch.open && self.batch.conflict.is_none() {
+                        self.batch.conflict = Some(PendingConflict { target, reply });
+                    }
+                    // Closed window or a lost dialog: dropping `reply` answers
+                    // Skip, and the worker moves on. It is blocked meanwhile,
+                    // so no further messages can arrive.
+                    self.batch.receiver = Some(receiver);
+                    ctx.request_repaint();
+                    break;
+                }
                 Ok(BatchMessage::Finished(statuses)) => {
                     self.batch.statuses = statuses.into_iter().map(Some).collect();
                     self.batch.running = false;
                     ctx.request_repaint();
+                    break;
                 }
                 Err(TryRecvError::Empty) => {
                     self.batch.receiver = Some(receiver);
                     ctx.request_repaint();
+                    break;
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.batch.running = false;
                     ctx.request_repaint();
+                    break;
                 }
             }
         }
@@ -280,8 +329,8 @@ pub(crate) fn show(ctx: &egui::Context, batch: &mut BatchState, images: &[PathBu
     }
     let mut builder = egui::ViewportBuilder::default()
         .with_title("Batch Convert")
-        // Default shows the whole surface (file table, options, operations,
-        // recipe, Run) without scrolling; smaller sizes scroll the stack.
+        // Default shows the file table plus the options/operations stack; a
+        // short window scrolls the stack with the Run row pinned.
         .with_inner_size([640.0, 560.0])
         .with_min_inner_size([380.0, 260.0])
         .with_active(true);
@@ -297,6 +346,9 @@ pub(crate) fn show(ctx: &egui::Context, batch: &mut BatchState, images: &[PathBu
             if class == egui::ViewportClass::Immediate {
                 if ui.input(|i| i.viewport().close_requested()) {
                     batch.open = false;
+                    // Dropping the prompt answers No, so a run blocked on it
+                    // finishes instead of waiting for a window nobody sees.
+                    batch.conflict = None;
                     return;
                 }
                 egui::CentralPanel::default().show_inside(ui, |ui| {
@@ -324,6 +376,7 @@ pub(crate) fn show(ctx: &egui::Context, batch: &mut BatchState, images: &[PathBu
 /// into each other. When a short window cannot show the stack alongside the
 /// table's share, the stack scrolls instead.
 fn batch_window_body(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBuf]) {
+    poll_rename_probes(ui.ctx(), batch);
     let lower_id = egui::Id::new("batch_lower_height");
     let full = ui.available_rect_before_wrap();
     let lower_last = ui
@@ -361,6 +414,8 @@ fn batch_window_body(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
                 .show(ui, |ui| {
                     output_section(ui, batch);
                     ui.separator();
+                    rename_section(ui, batch);
+                    ui.separator();
                     operations_section(ui, batch);
                     ui.separator();
                     recipe_section(ui, batch);
@@ -370,6 +425,7 @@ fn batch_window_body(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
     );
     ui.ctx()
         .data_mut(|d| d.insert_temp(lower_id, stack.response.rect.height()));
+    conflict_dialog(ui.ctx(), batch);
 }
 
 /// The two form grids' label column: one width for both, so their field
@@ -379,9 +435,7 @@ fn batch_window_body(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
 const LABEL_WIDTH: f32 = 120.0;
 
 /// Height the file area keeps for itself even in a short window, so the table
-/// keeps a usable viewport while the control stack scrolls instead. Sized so
-/// the stack's ~275 pt of content still shows whole (recipe included) at the
-/// default window size.
+/// keeps a usable viewport while the control stack scrolls instead.
 const FILE_AREA_MIN: f32 = 140.0;
 
 /// egui_extras paints a line at every resizable column boundary every frame,
@@ -423,27 +477,48 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
         if ui.button("Clear").clicked() {
             batch.files.clear();
             batch.statuses.clear();
+            batch.rename_status.clear();
+            batch.rename_probes.clear();
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(format!("{} file(s)", batch.files.len()));
         });
     });
 
+    // The preview column appears only for a mask that parses; a malformed mask
+    // is reported in the Rename section instead of as a column of errors.
+    let parsed = (!batch.rename_mask.trim().is_empty())
+        .then(|| batch::parse_mask(&batch.rename_mask).ok())
+        .flatten();
+    let show_preview = parsed.is_some();
+    let show_rename_status = !batch.rename_status.is_empty();
+
     // Fill the remaining height and scroll internally, so a large window gets
     // a tall table instead of dead space below the content.
     let table_height = ui.available_height().max(40.0);
     ui.scope(|ui| {
         hide_column_dividers(ui);
-        TableBuilder::new(ui)
+        // Exact (non-resizable) widths: a resizable column keeps its first-frame
+        // width, and the preview column's content would then push the fixed
+        // status columns past the window edge at small sizes. Exact shares
+        // re-fit every frame, so the table stays inside the window.
+        let mut table = TableBuilder::new(ui)
             .id_salt("batch_file_list")
             .striped(true)
-            .resizable(true)
-            .column(Column::initial(width * 0.28).resizable(true).clip(true))
-            // Non-resizable remainder columns re-fit every frame; a resizable one
-            // keeps its first-frame width and overflows (or strands) at other
-            // window sizes.
-            .column(Column::remainder().resizable(false).clip(true))
-            .column(Column::exact(26.0).resizable(false).clip(true))
+            .resizable(false)
+            .column(Column::exact(
+                width * if show_preview { 0.22 } else { 0.28 },
+            ));
+        if show_preview {
+            table = table.column(Column::exact(width * 0.36));
+        }
+        // The path takes what is left ("remainder" re-fits every frame).
+        table = table.column(Column::remainder().resizable(false).clip(true));
+        table = table.column(Column::exact(26.0).resizable(false).clip(true));
+        if show_rename_status {
+            table = table.column(Column::exact(26.0).resizable(false).clip(true));
+        }
+        table
             .column(Column::exact(26.0).resizable(false).clip(true))
             .max_scroll_height(table_height)
             .auto_shrink([false, false])
@@ -451,10 +526,18 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
                 header.col(|ui| {
                     header_label(ui, "Filename");
                 });
+                if show_preview {
+                    header.col(|ui| {
+                        header_label(ui, "New name");
+                    });
+                }
                 header.col(|ui| {
                     header_label(ui, "Path");
                 });
                 header.col(|_ui| {});
+                if show_rename_status {
+                    header.col(|_ui| {});
+                }
                 header.col(|_ui| {});
             })
             .body(|body| {
@@ -468,6 +551,11 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
                             .unwrap_or_else(|| path.display().to_string());
                         ui.label(name);
                     });
+                    if let Some(parsed) = &parsed {
+                        row.col(|ui| {
+                            preview_cell(ui, parsed, batch, index, path);
+                        });
+                    }
                     row.col(|ui| {
                         let parent = path
                             .parent()
@@ -483,6 +571,14 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
                                 .on_hover_text(status_label(status));
                         });
                     });
+                    if show_rename_status {
+                        row.col(|ui| {
+                            rename_status_cell(
+                                ui,
+                                batch.rename_status.get(index).and_then(|s| s.as_ref()),
+                            );
+                        });
+                    }
                     row.col(|ui| {
                         if ui.small_button(icons::X).clicked() {
                             remove = Some(index);
@@ -492,9 +588,65 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
             });
     });
     if let Some(index) = remove {
-        batch.files.remove(index);
+        let path = batch.files.remove(index);
+        batch.rename_probes.remove(&path);
         if index < batch.statuses.len() {
             batch.statuses.remove(index);
+        }
+        if index < batch.rename_status.len() {
+            batch.rename_status.remove(index);
+        }
+    }
+}
+
+/// One row's computed new name. The probe runs on its own thread (see
+/// [`ensure_rename_probes`]), so an unprobed row shows a placeholder and the
+/// next frame fills it in — the UI never blocks on decoding.
+fn preview_cell(
+    ui: &mut egui::Ui,
+    parsed: &batch::ParsedMask,
+    batch: &BatchState,
+    index: usize,
+    path: &Path,
+) {
+    let result = match batch.rename_probes.get(path) {
+        Some(RenameProbeState::Ready(data)) => {
+            parsed.compute(data, index, &batch.rename_search, &batch.rename_replace)
+        }
+        Some(RenameProbeState::Failed(error)) => Err(error.clone()),
+        None | Some(RenameProbeState::Pending) => {
+            ui.label("\u{2026}");
+            return;
+        }
+    };
+    match result {
+        Ok(name) => {
+            ui.add(egui::Label::new(name.clone()).truncate())
+                .on_hover_text(name);
+        }
+        Err(error) => {
+            ui.label(egui::RichText::new("invalid").color(theme::RED))
+                .on_hover_text(error);
+        }
+    }
+}
+
+fn rename_status_cell(ui: &mut egui::Ui, status: Option<&RenameStatus>) {
+    match status {
+        None => {
+            ui.label(egui::RichText::new(icons::CIRCLE_NOTCH).color(theme::SUBDUED));
+        }
+        Some(RenameStatus::Renamed) => {
+            ui.label(egui::RichText::new(icons::CHECK).color(theme::FG))
+                .on_hover_text("Renamed");
+        }
+        Some(RenameStatus::Unchanged) => {
+            ui.label(egui::RichText::new(icons::MINUS).color(theme::SUBDUED))
+                .on_hover_text("Unchanged");
+        }
+        Some(RenameStatus::Failed(error)) => {
+            ui.label(egui::RichText::new(icons::X_CIRCLE).color(theme::RED))
+                .on_hover_text(error);
         }
     }
 }
@@ -538,8 +690,7 @@ fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
                 .selected_text(match batch.overwrite {
                     OverwritePolicy::Overwrite => "Overwrite",
                     OverwritePolicy::Skip => "Skip",
-                    // Headlessly there is nobody to ask, so `Ask` behaves as skip.
-                    OverwritePolicy::Ask => "Ask (skips)",
+                    OverwritePolicy::Ask => "Ask",
                 })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
@@ -548,7 +699,8 @@ fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
                         "Overwrite",
                     );
                     ui.selectable_value(&mut batch.overwrite, OverwritePolicy::Skip, "Skip");
-                    ui.selectable_value(&mut batch.overwrite, OverwritePolicy::Ask, "Ask (skips)");
+                    // Each conflict prompts; the run is serial while asking.
+                    ui.selectable_value(&mut batch.overwrite, OverwritePolicy::Ask, "Ask");
                 });
             ui.end_row();
 
@@ -570,6 +722,294 @@ fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
             });
             ui.end_row();
         });
+}
+
+/// Drain finished probes and schedule missing ones. The probe is the
+/// headers-only `image_info::probe` plus one stat, run on a single worker
+/// thread: the preview stays non-blocking, an unprobed row shows "…", and the
+/// cache keeps each file probed once per path. Probes are only requested while
+/// a mask is present, so the file table costs nothing when Rename is unused.
+fn poll_rename_probes(ctx: &egui::Context, batch: &mut BatchState) {
+    if let Some(receiver) = batch.rename_probe_rx.take() {
+        let mut disconnected = false;
+        loop {
+            match receiver.try_recv() {
+                Ok((path, result)) => {
+                    let state = match result {
+                        Ok(data) => RenameProbeState::Ready(data),
+                        Err(error) => RenameProbeState::Failed(error),
+                    };
+                    batch.rename_probes.insert(path, state);
+                    ctx.request_repaint();
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
+        if disconnected {
+            batch.rename_probe_tx = None;
+        } else {
+            batch.rename_probe_rx = Some(receiver);
+        }
+    }
+
+    if !batch.rename_mask.trim().is_empty() && !batch.files.is_empty() {
+        if batch.rename_probe_tx.is_none() {
+            let (request_tx, request_rx) = channel::<PathBuf>();
+            let (result_tx, result_rx) = channel();
+            std::thread::spawn(move || {
+                while let Ok(path) = request_rx.recv() {
+                    let result = batch::probe_rename_data(&path);
+                    if result_tx.send((path, result)).is_err() {
+                        break;
+                    }
+                }
+            });
+            batch.rename_probe_tx = Some(request_tx);
+            batch.rename_probe_rx = Some(result_rx);
+        }
+        let mut requests = Vec::new();
+        for path in &batch.files {
+            if !batch.rename_probes.contains_key(path) {
+                batch
+                    .rename_probes
+                    .insert(path.clone(), RenameProbeState::Pending);
+                requests.push(path.clone());
+            }
+        }
+        if let Some(sender) = &batch.rename_probe_tx {
+            for path in requests {
+                let _ = sender.send(path);
+            }
+        }
+    }
+
+    if batch
+        .rename_probes
+        .values()
+        .any(|state| matches!(state, RenameProbeState::Pending))
+    {
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
+}
+
+/// Apply needs a `Ready` probe for every queued file: it supplies both the
+/// metadata tokens and the image attributes.
+fn probes_settled(batch: &BatchState) -> bool {
+    batch.files.iter().all(|path| {
+        matches!(
+            batch.rename_probes.get(path),
+            Some(RenameProbeState::Ready(_))
+        )
+    })
+}
+
+/// First probe failure among the queued files, if any.
+fn probe_failure(batch: &BatchState) -> Option<String> {
+    batch
+        .files
+        .iter()
+        .find_map(|path| match batch.rename_probes.get(path) {
+            Some(RenameProbeState::Failed(error)) => Some(format!("{}: {error}", path.display())),
+            _ => None,
+        })
+}
+
+fn rename_section(ui: &mut egui::Ui, batch: &mut BatchState) {
+    ui.label("Rename");
+    let parsed = if batch.rename_mask.trim().is_empty() {
+        None
+    } else {
+        Some(batch::parse_mask(&batch.rename_mask))
+    };
+    let parsed_ok = parsed.as_ref().and_then(|result| result.as_ref().ok());
+    let can_apply =
+        !batch.running && !batch.files.is_empty() && parsed_ok.is_some() && probes_settled(batch);
+
+    let mut apply = false;
+    egui::Grid::new("batch_rename")
+        .num_columns(2)
+        .spacing([FORM_SPACING, 6.0])
+        .show(ui, |ui| {
+            form_label(ui, LABEL_WIDTH, "Mask:");
+            ui.horizontal(|ui| {
+                let apply_width = 52.0;
+                let field_width =
+                    (ui.available_width() - apply_width - ui.spacing().item_spacing.x).max(80.0);
+                let mask = ui
+                    .add_sized(
+                        [field_width, ui.spacing().interact_size.y],
+                        egui::TextEdit::singleline(&mut batch.rename_mask)
+                            .id_salt("batch_rename_mask")
+                            .font(egui::TextStyle::Monospace)
+                            .hint_text("{name}_{width}x{height}"),
+                    )
+                    .on_hover_text(
+                        "Tokens: {name} {ext} {size} {date} {time} {width} {height} {bpp} \
+                         <start,step,digits>",
+                    );
+                if mask.changed() {
+                    batch.rename_error = None;
+                }
+                if ui
+                    .add_enabled(can_apply, egui::Button::new("Apply"))
+                    .on_hover_text("Rename the queued files on disk")
+                    .clicked()
+                {
+                    apply = true;
+                }
+            });
+            ui.end_row();
+
+            form_label(ui, LABEL_WIDTH, "Search:");
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut batch.rename_search)
+                        .id_salt("batch_rename_search")
+                        .hint_text("literal text")
+                        .desired_width(ui.available_width()),
+                )
+                .changed()
+            {
+                batch.rename_error = None;
+            }
+            ui.end_row();
+
+            form_label(ui, LABEL_WIDTH, "Replace:");
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut batch.rename_replace)
+                        .id_salt("batch_rename_replace")
+                        .hint_text("replacement")
+                        .desired_width(ui.available_width()),
+                )
+                .changed()
+            {
+                batch.rename_error = None;
+            }
+            ui.end_row();
+        });
+
+    if let Some(Err(error)) = &parsed {
+        ui.label(egui::RichText::new(error).color(theme::RED));
+    } else if let Some(error) = &batch.rename_error {
+        ui.label(egui::RichText::new(error).color(theme::RED));
+    } else if let Some(error) = probe_failure(batch) {
+        ui.label(egui::RichText::new(error).color(theme::RED));
+    } else if !batch.files.is_empty()
+        && !batch.rename_mask.trim().is_empty()
+        && !probes_settled(batch)
+    {
+        let what = if parsed_ok.is_some_and(|parsed| parsed.needs_image()) {
+            "image attributes"
+        } else {
+            "file attributes"
+        };
+        ui.label(egui::RichText::new(format!("Reading {what}\u{2026}")).color(theme::SUBDUED));
+    }
+
+    if apply {
+        if let Some(Ok(parsed)) = parsed {
+            apply_rename(batch, &parsed);
+        }
+    }
+}
+
+/// Apply is the only path that touches the filesystem. It computes every target
+/// first, refuses the whole plan on a conflict, then renames in place and
+/// updates the queue row by row. Rows keep their order, so no selection moves.
+fn apply_rename(batch: &mut BatchState, parsed: &batch::ParsedMask) {
+    batch.rename_error = None;
+    let mut names = Vec::with_capacity(batch.files.len());
+    for (index, path) in batch.files.iter().enumerate() {
+        let data = match batch.rename_probes.get(path) {
+            Some(RenameProbeState::Ready(data)) => data,
+            Some(RenameProbeState::Failed(error)) => {
+                batch.rename_error = Some(format!("{}: {error}", path.display()));
+                return;
+            }
+            _ => {
+                batch.rename_error = Some(format!("still reading {}", path.display()));
+                return;
+            }
+        };
+        match parsed.compute(data, index, &batch.rename_search, &batch.rename_replace) {
+            Ok(name) => names.push(name),
+            Err(error) => {
+                batch.rename_error = Some(format!("{}: {error}", path.display()));
+                return;
+            }
+        }
+    }
+
+    let targets = match batch::plan_renames(&batch.files, &names) {
+        Ok(targets) => targets,
+        Err(error) => {
+            batch.rename_error = Some(error);
+            return;
+        }
+    };
+    let statuses = batch::run_renames(&batch.files, &targets);
+    for (index, status) in statuses.iter().enumerate() {
+        if matches!(status, RenameStatus::Renamed) {
+            let old = std::mem::replace(&mut batch.files[index], targets[index].clone());
+            batch.rename_probes.remove(&old);
+        }
+    }
+    batch.rename_status = statuses.into_iter().map(Some).collect();
+}
+
+/// The interactive overwrite prompt (UI-DESIGN §4): one bold question naming
+/// the file, the target path underneath, then the five verb answers. The
+/// destructive answers are separated from the safe pair. A modal, not a
+/// window: its backdrop blocks the paused run's controls behind it.
+fn conflict_dialog(ctx: &egui::Context, batch: &mut BatchState) {
+    let Some(pending) = &batch.conflict else {
+        return;
+    };
+    let file_name = pending
+        .target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| pending.target.display().to_string());
+    let path = pending.target.display().to_string();
+    let mut choice = None;
+    egui::Modal::new(egui::Id::new("batch_overwrite_prompt")).show(ctx, |ui| {
+        ui.label(
+            egui::RichText::new(format!("Overwrite \u{201c}{file_name}\u{201d}?"))
+                .strong()
+                .color(theme::FG),
+        );
+        ui.label(egui::RichText::new(path).small().color(theme::SUBDUED));
+        ui.add_space(ui.spacing().item_spacing.y);
+        ui.horizontal(|ui| {
+            if ui.button("Yes").clicked() {
+                choice = Some(OverwriteDecision::Overwrite);
+            }
+            if ui.button("Yes to all").clicked() {
+                choice = Some(OverwriteDecision::OverwriteAll);
+            }
+            ui.separator();
+            if ui.button("No").clicked() {
+                choice = Some(OverwriteDecision::Skip);
+            }
+            if ui.button("No to all").clicked() {
+                choice = Some(OverwriteDecision::SkipAll);
+            }
+            ui.separator();
+            if ui.button("Cancel").clicked() {
+                choice = Some(OverwriteDecision::Cancel);
+            }
+        });
+    });
+    if let Some(choice) = choice {
+        if let Some(pending) = batch.conflict.take() {
+            let _ = pending.reply.send(choice);
+        }
+    }
 }
 
 fn operations_section(ui: &mut egui::Ui, batch: &mut BatchState) {
