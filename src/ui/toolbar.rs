@@ -201,7 +201,6 @@ impl app::PhotonApp {
         // whether the Batch Convert window is currently open.
         self.check_batch_status(ctx);
 
-        // Far-right elements are laid out first (right-to-left)
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for button in &TOOLS_RIGHT {
                 self.toolbar_button(ui, ctx, button);
@@ -221,7 +220,6 @@ impl app::PhotonApp {
                 self.run_command(Command::CycleMouseMode, ctx);
             }
 
-            // Left-aligned elements fill the remaining space on the left (left-to-right)
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 for slot in &TOOLS_LEFT {
                     match slot {

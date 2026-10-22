@@ -183,7 +183,6 @@ impl PhotonApp {
         }
 
         if self.animation_pending_seek.is_some() {
-            // A wrap or seek is already in flight.
             return;
         }
         let loop_count = image

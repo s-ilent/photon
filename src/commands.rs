@@ -2,12 +2,10 @@
 //!
 //! Every user-visible operation is one [`Command`]. Shortcuts are scanned
 //! through [`default_bindings`] and dispatched through
-//! [`PhotonApp::run_command`]; the config rebinding and chainable CLI of
-//! Roadmap §10 will hang off the same enum and table later. This module is
-//! therefore the *only* place a key is associated with an action.
-//!
-//! This first step deliberately stops at routing the existing keyboard
-//! shortcuts: no params, no enable predicates, no CLI parser yet.
+//! [`PhotonApp::run_command`]; the config rebinding and the chainable CLI
+//! dispatch through the same enum and table. This module is therefore the
+//! *only* place a key is associated with an action. Enable state lives in
+//! [`PhotonApp::command_enabled`].
 
 use crate::app::image_op::ImageOp;
 use crate::app::PhotonApp;
@@ -82,9 +80,8 @@ impl MenuGroup {
 }
 
 impl Command {
-    /// The menu bar group this command belongs to. Taxonomy: files and tool
-    /// windows are File, edit history and clipboard are Edit, changes to the
-    /// current image's pixels are Image, viewport/app state is View.
+    /// The menu bar group this command belongs to (placement rules:
+    /// UI-DESIGN.md §2).
     pub(crate) fn menu_group(&self) -> MenuGroup {
         match self {
             Command::Open
@@ -168,9 +165,8 @@ impl Command {
 
 impl Command {
     /// All commands, in presentation order: grouped by [`MenuGroup`], sections
-    /// separated by [`Command::starts_menu_section`]. The binding table, and
-    /// any future menu or CLI listing, iterate this rather than hardcoding
-    /// commands.
+    /// separated by [`Command::starts_menu_section`]. The binding table, the
+    /// menus and the CLI iterate this rather than hardcoding commands.
     pub(crate) fn all() -> &'static [Command] {
         &[
             Command::Open,
@@ -390,7 +386,6 @@ pub(crate) fn effective_bindings(
             continue;
         };
         let shortcut = match text {
-            // Explicitly unbound.
             None => None,
             Some(text) => match shortcut_from_text(text) {
                 Some(shortcut) => Some(shortcut),
@@ -496,8 +491,7 @@ pub(crate) fn shortcut_from_text(text: &str) -> Option<egui::KeyboardShortcut> {
 
 impl PhotonApp {
     /// Dispatch one command. This is the single entry point shared by the
-    /// keyboard path today and, later, menus, the CLI, batch recipes and
-    /// rebinding (Roadmap §1/§10).
+    /// keyboard, the menus and the CLI (Roadmap §1/§10).
     pub(crate) fn run_command(&mut self, command: Command, ctx: &egui::Context) {
         match command {
             Command::Open => self.open_file(),
@@ -681,7 +675,6 @@ mod tests {
                 "{command:?} should be disabled"
             );
         }
-        // Commands that do not need a loaded image stay enabled.
         assert!(app.command_enabled(Command::Open));
         assert!(app.command_enabled(Command::Paste));
         assert!(app.command_enabled(Command::OpenBatchConvert));
@@ -781,7 +774,6 @@ mod tests {
             1,
             "NextImage keeps its non-conflicting key"
         );
-        // PrevImage's own row carries the rebound key.
         assert!(bindings
             .iter()
             .any(|&(c, s)| c == Command::PrevImage && s == Some(space)));

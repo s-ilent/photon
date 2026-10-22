@@ -1,16 +1,11 @@
 //! Interactive editing operations (Roadmap.md §4) and the undo stack.
 //!
 //! Pure, GPU-free transforms over RGBA8 buffers — rotate / flip / crop,
-//! grayscale / negative — plus a whole-image undo history. Filled in by the
-//! editing workstream; the canvas/UI wiring lands separately.
+//! grayscale / negative — plus a whole-image undo history.
 //!
 //! Every operation is a whole-image swap: it consumes a borrowed [`Rgba`] and
 //! returns a fresh one, so there is no in-place aliasing and any edit is
-//! undoable by construction (Roadmap.md §2). The `image` crate's `imageops`
-//! offers the same behaviour, but these transforms are small enough to spell
-//! out here, which keeps the module testable without pulling an extra decode
-//! path in and matches the style of [`crate::app::batch`] — without calling
-//! into it.
+//! undoable by construction (Roadmap.md §2).
 
 /// A decoded RGBA8 image: row-major `pixels` (`width * height * 4` bytes) plus
 /// its dimensions. The single currency of this module — every operation takes
@@ -41,7 +36,7 @@ impl Rgba {
     }
 
     /// Number of pixels (`width * height`).
-    #[allow(dead_code)] // retained; no current caller, kept per the no-opportunistic-deletion rule
+    #[allow(dead_code)]
     fn pixel_count(&self) -> usize {
         self.width as usize * self.height as usize
     }
@@ -354,7 +349,6 @@ mod tests {
         assert_eq!((out.width, out.height), (2, 1));
         assert_eq!(levels(&out), vec![5, 6]);
 
-        // Offset past the image entirely clamps to an empty region.
         let out = sample_3x2().crop(CropRect {
             x: 50,
             y: 50,

@@ -15,7 +15,7 @@ impl eframe::App for app::PhotonApp {
         // Owned Context (an Arc internally): panel closures below get `&mut ui`
         // via Panel::show, so a borrow of `ui` must not be held across them.
         let ctx = ui.ctx().clone();
-        // 0. Initial Setup (First Frame)
+        // One-shot first-frame startup: apply the theme and load the font.
         static STARTUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
         if STARTUP.swap(false, std::sync::atomic::Ordering::SeqCst) {
             self.apply_current_theme(&ctx);
@@ -25,7 +25,6 @@ impl eframe::App for app::PhotonApp {
         // and on every later change.
         self.sync_system_theme(&ctx);
 
-        // 0. Terminal Trace Logging
         ctx.input(|i| {
             for event in &i.events {
                 if let egui::Event::Key {
@@ -68,12 +67,10 @@ impl eframe::App for app::PhotonApp {
             self.open_path(file.path().to_path_buf());
         }
 
-        // 0. Image Information Window
         if self.info_open {
             self.ui_info_window(&ctx);
         }
 
-        // Check for completed background loads
         self.check_load_complete(&ctx);
         self.check_dir_load_complete();
         self.check_dir_watch();
@@ -83,16 +80,12 @@ impl eframe::App for app::PhotonApp {
         self.check_image_info();
         self.check_cli_launch(&ctx);
 
-        // Persist settings when they changed this frame
         self.save_config_if_changed();
 
-        // 1. Top Menu Bar (registry-driven)
         egui::Panel::top("menubar").show(ui, |ui| self.ui_menu_bar(ui, &ctx));
 
-        // 1. Top Toolbar (App State & Settings)
         egui::Panel::top("toolbar").show(ui, |ui| self.ui_toolbar(ui, &ctx));
 
-        // 2. Bottom Info Bar (Image Data)
         egui::Panel::bottom("info").show(ui, |ui| self.ui_info_bar(ui));
 
         if self.sidebar_open {
@@ -122,7 +115,6 @@ impl eframe::App for app::PhotonApp {
             }
         }
 
-        // 3. Central Workspace
         egui::CentralPanel::default().show(ui, |ui| {
             if self.is_loading_dir {
                 self.ui_status_overlay(
@@ -134,7 +126,7 @@ impl eframe::App for app::PhotonApp {
             }
         });
 
-        // 4. Tool windows are native OS child windows (viewports), rendered
+        // Tool windows are native OS child windows (viewports), rendered
         // after the panels so their state edits land as complete passes.
         // The batch engine shares the saver's metadata setting.
         self.batch.save_options.preserve_metadata = self.settings.preserve_metadata;
@@ -210,7 +202,6 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| {
             let mut app = PhotonApp::new();
 
-            // Initialize wgpu state from CreationContext
             if let Some(wgpu_state) = cc.wgpu_render_state.as_ref() {
                 app.device = Some(wgpu_state.device.clone());
                 app.queue = Some(Arc::new(wgpu_state.queue.clone()));
@@ -234,10 +225,10 @@ fn main() -> eframe::Result<()> {
             app.bindings = commands::effective_bindings(&app.settings.shortcut_overrides);
             app.init_worker();
 
-            // Apply the command-line launch: one path opens with its folder,
-            // several file paths form a playlist in argument order (Roadmap
-            // §10). The op chain and --save target are consumed per frame
-            // once the first image is displayed (cli::check_cli_launch).
+            // Apply the command-line launch. One path opens with its folder,
+            // several file paths form a playlist in argument order; ops and
+            // --save are consumed per frame once the first image displays
+            // (cli::check_cli_launch).
             let app::cli::CliLaunch {
                 paths,
                 ops,

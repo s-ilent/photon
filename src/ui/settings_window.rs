@@ -71,7 +71,6 @@ impl app::PhotonApp {
         // A plain `horizontal` reserves one interact-row of height; the
         // master-detail row needs the full window height.
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-            // Master: the category column.
             ui.allocate_ui(egui::vec2(120.0, ui.available_height()), |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     for (index, label) in PAGES.iter().enumerate() {
@@ -85,10 +84,10 @@ impl app::PhotonApp {
                 });
             });
             ui.separator();
-            // Detail: the selected page on one centred content column, so a
-            // page switch never moves the form. The pane fills the window
-            // height (the shrink-to-content default collapses it to a sliver
-            // while the grid inside is still measuring itself).
+            // One centred content column, so a page switch never moves the
+            // form. The pane fills the window height (the shrink-to-content
+            // default collapses it to a sliver while the grid inside is
+            // still measuring itself).
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -308,9 +307,7 @@ impl app::PhotonApp {
                 ui.end_row();
 
                 form_label(ui, LABEL_WIDTH, "Zoom:");
-                // Lock zoom (Roadmap §3): when enabled, capture the current
-                // magnification and hold it across navigation, overriding the
-                // reset policy above.
+                // Overrides the reset policy above.
                 form_field(ui, field, |ui| {
                     let mut lock_zoom = self.settings.lock_zoom;
                     if ui

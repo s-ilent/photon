@@ -21,8 +21,6 @@ pub(crate) fn take_commands(
     let mut commands = Vec::new();
 
     ctx.input_mut(|i| {
-        // The real winit path: egui-winit turned Ctrl+C/V into command events.
-        // Consume them so no widget sees them later in the pass.
         if i.events
             .iter()
             .any(|event| matches!(event, egui::Event::Copy))

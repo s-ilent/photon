@@ -105,7 +105,7 @@ fn render_batch_convert() {
     render("batch_convert_small.png", [420.0, 300.0], |ui| {
         crate::ui::batch_window::render_check_body(ui, &mut batch, &[]);
     });
-    // A size the user actually had: the layout must look intentional large too.
+    // A large size: the layout must look intentional at that size too.
     render("batch_convert_large.png", [873.0, 825.0], |ui| {
         crate::ui::batch_window::render_check_body(ui, &mut batch, &[]);
     });
@@ -255,7 +255,6 @@ fn render_main_window_empty() {
     app.sidebar_open = true;
     render("main_window_empty.png", [960.0, 560.0], move |ui| {
         main_window_body(&mut app, ui);
-        // The app draws this overlay from its workspace when nothing is loaded.
         app.ui_status_overlay(ui.ctx(), crate::app::StatusOverlay::NoImages);
     });
 }
@@ -323,9 +322,9 @@ fn render_preferences_mouse() {
     }
 }
 // ==== end Mouse preferences page ====
-// --- Batch overwrite dialog + rename preview (ws/batch-rename) --------------
-// Appended section: the interactive overwrite prompt and the Rename section
-// with its preview/status columns.
+// --- Batch overwrite dialog + rename preview ---
+// The interactive overwrite prompt and the Rename section with its
+// preview/status columns.
 
 fn rename_state() -> BatchState {
     use crate::app::batch::{RenameData, RenameImage, RenameProbeState, RenameStatus};
@@ -580,7 +579,7 @@ fn render_info_window() {
     render_info("info_window_narrow.png", [336.0, 940.0], sample_info_app());
 }
 
-// ==== Theme palettes (ws/themes) ====
+// ==== Theme palettes ====
 // All eight colour variants at the main window size, in the one standard
 // chrome. Preferences → General shows the two theme combos.
 #[test]

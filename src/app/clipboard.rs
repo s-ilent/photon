@@ -142,7 +142,6 @@ impl PhotonApp {
         };
         let (img_width, img_height) = (width as usize, height as usize);
 
-        // If there's a selection in image-space, crop to it
         let (final_rgba, final_width, final_height) = if let Some(sel) = &self.selection_image_rect
         {
             crop_rgba(&rgba, img_width, img_height, *sel)
@@ -150,7 +149,6 @@ impl PhotonApp {
             (rgba, img_width, img_height)
         };
 
-        // Copy to clipboard
         std::thread::spawn(move || {
             let mut clipboard = match Clipboard::new() {
                 Ok(c) => c,
@@ -310,7 +308,7 @@ mod tests {
         let (out, w, h) = crop_rgba(&rgba, 2, 2, rect);
         assert_eq!(w, 1);
         assert_eq!(h, 1);
-        assert_eq!(out, vec![0, 255, 0, 255]); // the green pixel
+        assert_eq!(out, vec![0, 255, 0, 255]);
     }
 
     #[test]

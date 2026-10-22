@@ -476,7 +476,6 @@ mod tests {
 
     #[test]
     fn reduce_only_shrinks_large_images() {
-        // 400x200 into 100x100: limiting axis gives 0.25.
         assert_eq!(
             fit_zoom(v(100.0, 100.0), v(400.0, 200.0), FitMode::ReduceOnly),
             0.25
@@ -498,7 +497,6 @@ mod tests {
             fit_zoom(v(100.0, 100.0), v(50.0, 50.0), FitMode::AlwaysFit),
             2.0
         );
-        // Limiting axis is the narrower one: 200x50 into 100x100 -> 0.5.
         assert_eq!(
             fit_zoom(v(100.0, 100.0), v(200.0, 50.0), FitMode::AlwaysFit),
             0.5
@@ -556,7 +554,8 @@ mod tests {
         // 100k-wide panorama in a 1920x1080 viewport.
         let (min, max) = zoom_limits(v(1920.0, 1080.0), v(100_000.0, 1000.0));
         let fit = fit_zoom(v(1920.0, 1080.0), v(100_000.0, 1000.0), FitMode::ReduceOnly);
-        // The old fixed floor was 0.1; fit here is ~0.019 and must be reachable.
+        // Adaptive limits exist because fit here is ~0.019: a fixed 0.1 floor
+        // could not reach it.
         assert!(fit < 0.1, "fit zoom should be below the old floor");
         assert!(
             min <= fit,
@@ -931,8 +930,8 @@ mod tests {
 
     #[test]
     fn fit_window_target_refuses_an_image_too_tall_for_the_monitor() {
-        // 1000x1200 plus chrome is over 1080 vertically but under 1920
-        // horizontally: the old per-axis clamp still widened the window.
+        // 1000x1200 plus chrome exceeds 1080 vertically but fits 1920
+        // horizontally.
         assert_eq!(
             fit_window_target(
                 v(1000.0, 1200.0),
@@ -1021,7 +1020,7 @@ mod tests {
 
     #[test]
     fn fit_window_target_floors_a_tiny_fitting_image() {
-        // 100x100 + 50x50 chrome = 150x150, raised to the 320x240 floor.
+        // 100x100 + 50x50 chrome, raised to the 320x240 floor.
         assert_eq!(
             fit_window_target(
                 v(100.0, 100.0),

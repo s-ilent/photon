@@ -68,7 +68,8 @@ impl app::PhotonApp {
             self.scroll_to_target = false;
         }
 
-        // Force zero spacing for perfect predictability
+        // Item spacing must stay 0: each row keeps the exact `row_height`
+        // the scroll math assumes.
         ui.spacing_mut().item_spacing.y = 0.0;
 
         scroll_area.show_rows(ui, row_height, num_images, |ui, row_range| {
@@ -111,7 +112,6 @@ fn sidebar_row(
         ui.painter().rect_filled(response.rect, 0.0, fill);
     }
 
-    // Selection text uses the palette's on-accent token.
     let text_color = if is_selected {
         palette.on_accent
     } else {

@@ -479,7 +479,7 @@ mod tests {
     fn size_and_date_format_helpers() {
         assert_eq!(format_size(0), "0 B");
         assert_eq!(format_size(512), "512 B");
-        // 1.5 MB in decimal units.
+        // Decimal units, not binary.
         assert_eq!(format_size(1_500_000), "1.50 MB");
 
         let epoch = SystemTime::UNIX_EPOCH;

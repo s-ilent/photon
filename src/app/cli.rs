@@ -235,7 +235,6 @@ impl PhotonApp {
         if self.cli_ops.is_none() && self.cli_save_to.is_none() {
             return;
         }
-        // Wait until the first image is displayed (or has failed).
         if self.is_loading_dir || self.is_loading {
             return;
         }
