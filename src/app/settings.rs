@@ -117,6 +117,11 @@ impl Side {
     }
 }
 
+/// Slider range and load-time clamp for `exposure`: the HDR shader's
+/// `exp2(exposure)` overflows to inf/NaN beyond it, and config.ron can carry
+/// anything.
+pub(crate) const EXPOSURE_RANGE: std::ops::RangeInclusive<f32> = -6.0..=6.0;
+
 /// User-facing settings. Persisted to `config.ron` (see `app/config.rs`).
 /// `#[serde(default)]` fills missing fields from `Default` so partial or
 /// older config files stay loadable.
@@ -154,7 +159,8 @@ pub struct AppSettings {
     /// the `zoom_reset` policy.
     pub lock_zoom: bool,
     /// Exposure in EV applied to HDR (float) sources before tonemapping
-    /// (Roadmap §5b / shader M4). Ignored for non-HDR images.
+    /// (Roadmap §5b / shader M4). Ignored for non-HDR images. Clamped to
+    /// `EXPOSURE_RANGE` when loaded from config.
     pub exposure: f32,
     /// Convert embedded RGB ICC profiles to sRGB for display (Roadmap §9).
     /// Screen only: copy/save stay in the source colour space. Default on.

@@ -165,10 +165,12 @@ locations. Priorities when a test-writing workstream picks this up:
   `filter_label` / `status_icon` / `probes_settled`, `file_type_icon`, and the
   mouse_map token round-trip (`config_name`/`from_config_name` pin 3 of 10
   tokens — a typo is silently masked by the config fallbacks).
-- **real defects a test would catch**: `dds_layer_count` multiplies a DXGI
-  cubemap's array count by 6 twice (array_size×36, contradicting its own doc
-  comment), and `fit_zoom`/`zoom_to_fill`/`clamp_to_limits` return NaN on
-  all-NaN axis pairs where the documented 1.0 fallback should hold.
+- **real defects** — the sweep's two headline hypotheses were audited and
+  **refuted** (see `Test-gaps.md` § Status audit): `dds_layer_count` ×36 was
+  a ddsfile-version mixup (0.5.2 is locked and correct), and the NaN fallback
+  leak is both semantically wrong and unreachable. The same audit confirmed
+  instead: the paste path accepted buffer/size pairs it did not compute and
+  config.ron could load an out-of-range exposure — both fixed and tested.
 - **clusters worth one test each** — every `*::label()` string in settings
   (6 functions, ~18 strings), the serde snake_case wire names (round-trip
   every variant — a wrong name silently falls back to defaults), the
