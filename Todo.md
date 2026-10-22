@@ -147,6 +147,38 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
       `is_unsupported_format()` instead of the `"Failed to decode"` prefix. The
       `thiserror` reintroduction stays optional (the manual impl is fine).
 
+## Test-gap backlog (2026-10-22 sweep)
+
+A 16-auditor workflow sweep (325 proposals) with an independent verifier pass
+kept 291 coverage gaps and left 10 uncertain; the full list with verifier
+notes lives in `Test-gaps.md`. Line references there are verdict-time
+locations. Priorities when a test-writing workstream picks this up:
+
+- **claimed-missing** — AGENTS §5's stated coverage is not in the tests: the
+  cli expansion tests never take a leading `~`, the saver's JPEG test asserts
+  size only (not the alpha drop it claims), and `tick_animation` never
+  exercises finite loop counts, the truncated stop path or the stale-buffer
+  purge. Add the test or trim the AGENTS claim — decide which.
+- **load-bearing untested fns** — `image_loader::load_frame` (clipboard's
+  frame path depends on it), `IccCache::lut_for_file` (the loader's ICC gate),
+  `crop_op_from_selection`, the batch window's `operation_label` /
+  `filter_label` / `status_icon` / `probes_settled`, `file_type_icon`, and the
+  mouse_map token round-trip (`config_name`/`from_config_name` pin 3 of 10
+  tokens — a typo is silently masked by the config fallbacks).
+- **real defects a test would catch**: `dds_layer_count` multiplies a DXGI
+  cubemap's array count by 6 twice (array_size×36, contradicting its own doc
+  comment), and `fit_zoom`/`zoom_to_fill`/`clamp_to_limits` return NaN on
+  all-NaN axis pairs where the documented 1.0 fallback should hold.
+- **clusters worth one test each** — every `*::label()` string in settings
+  (6 functions, ~18 strings), the serde snake_case wire names (round-trip
+  every variant — a wrong name silently falls back to defaults), the
+  metadata.rs boundary matrix (segment sizes, malformed-Orientation,
+  non-TIFF Exif blocks, PNG guard branches), `DecodeError`'s Display arms
+  beyond FileNotFound, and the config enum round-trips beyond the one
+  variant each.
+- The 10 uncertain items are canvas/render/clipboard integration shapes —
+  decide whether their pure parts are extractable before writing tests.
+
 ## Shader pass milestones (the long arc)
 
 Upload textures as their native format, do gamma/tonemap/sharp filtering on
