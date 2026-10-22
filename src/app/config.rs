@@ -327,7 +327,7 @@ mod tests {
             parsed.mouse_presets.browse.double_click,
             crate::app::MouseAction::None
         );
-        // Presets not named in the file keep their own defaults.
+        // Only `browse` is overridden in this fixture.
         assert_eq!(
             parsed.mouse_presets.navigate,
             crate::app::MousePreset::navigate()

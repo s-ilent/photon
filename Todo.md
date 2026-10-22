@@ -202,6 +202,10 @@ HDR, normal-map preview, cubemap 3D view, compressed-VRAM DDS.
 
 ## Deferred / needs a spec
 
+- [ ] **Retained dead code: `edit::pixel_count`** — no current caller; was
+      kept deliberately per the no-opportunistic-deletion rule (its code
+      comment said so and was removed in the 2026-10-22 comment-discipline
+      pass). Delete or wire it deliberately.
 - [ ] **Frame-aware edits + extract** — edits are disabled for animations.
       Roadmap §2 wants whole-frame-list edits, undo, and extract current/all.
       Encoding is asymmetric: `GifEncoder::encode_frames` exists, APNG needs

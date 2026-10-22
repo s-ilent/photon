@@ -151,7 +151,6 @@ impl app::PhotonApp {
                     }
                 }
 
-                // Cursor pixel readout: R,G,B  A  #RRGGBB, click to copy the hex.
                 if let Some(px) = self.hovered_pixel {
                     ui.separator();
                     let hex = app::view::html_hex(px.rgba);
@@ -173,7 +172,6 @@ impl app::PhotonApp {
                     }
                 }
 
-                // Cubemap face / array layer selector
                 let layer_count = self
                     .displayed_image
                     .as_ref()

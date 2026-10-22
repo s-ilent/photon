@@ -163,7 +163,7 @@ pub(crate) struct MousePreset {
 }
 
 impl MousePreset {
-    /// Today's Browse mode: any drag pans, the wheel zooms at the cursor.
+    /// The default Browse mode: any drag pans, the wheel zooms at the cursor.
     pub(crate) fn browse() -> Self {
         Self {
             left_drag: MouseAction::Pan,
@@ -175,7 +175,7 @@ impl MousePreset {
         }
     }
 
-    /// Today's Navigate mode: middle drag pans, the wheel steps images.
+    /// The default Navigate mode: middle drag pans, the wheel steps images.
     pub(crate) fn navigate() -> Self {
         Self {
             left_drag: MouseAction::None,
@@ -187,7 +187,7 @@ impl MousePreset {
         }
     }
 
-    /// Today's Select mode: left drag draws the selection, the wheel zooms.
+    /// The default Select mode: left drag draws the selection, the wheel zooms.
     pub(crate) fn select() -> Self {
         Self {
             left_drag: MouseAction::SelectRegion,

@@ -99,8 +99,7 @@ impl ZoomReset {
     }
 }
 
-/// User-facing settings. Persisted to `config.ron` (see `app/config.rs`);
-/// Which edge something docks to / aligns against.
+/// A dock edge to align against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
@@ -118,6 +117,7 @@ impl Side {
     }
 }
 
+/// User-facing settings. Persisted to `config.ron` (see `app/config.rs`).
 /// `#[serde(default)]` fills missing fields from `Default` so partial or
 /// older config files stay loadable.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]

@@ -4,15 +4,13 @@
 //! This is deliberately the GPU-free core: it decodes through
 //! [`crate::image_loader::load_image`] (CPU), applies a chain of pure
 //! operations, and encodes with the `image` crate. There is no UI, no
-//! `PhotonApp`, and no wgpu here — the batch window and recipe import/export
-//! land on top of these functions later.
+//! `PhotonApp`, and no wgpu here.
 //!
 //! **[`run_batch`] fans the jobs out across CPU cores with `rayon`.**
 //!
-//! Scope note: this CPU engine covers the cheap chain steps (format, resize,
-//! rotate/flip, grayscale/negative). Convolution/effect filters are intended to
-//! move to a `wgpu` compute pass (`Roadmap.md` §5b); **this CPU path is the
-//! retained fallback**, so a filter step may run here until that lands.
+//! Scope: the cheap chain steps (format, resize, rotate/flip,
+//! grayscale/negative). Convolution filters run on CPU until a `wgpu`
+//! compute pass replaces them (Roadmap §5b); CPU stays as the fallback.
 
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};

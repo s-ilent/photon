@@ -16,7 +16,6 @@ use crate::render;
 pub(crate) use mouse_map::{MouseAction, MouseGesture, MousePreset, MousePresets};
 pub(crate) use settings::{AppSettings, Appearance, PaletteFamily, Side, SortMode, ZoomReset};
 
-// Submodule Declarations
 // Animation playback clock (Roadmap §2): advances the displayed frame and
 // schedules the next repaint; state lives on PhotonApp.
 mod animation;
@@ -282,10 +281,6 @@ pub struct HoveredPixel {
 }
 
 /// Labels for cubemap faces in DirectX file order (+X, -X, +Y, -Y, +Z, -Z).
-///
-/// (The texture cache stores `Arc<RenderImage>` directly — all metadata lives
-/// on the RenderImage, and GPU lifetime is wgpu refcounting, so eviction is
-/// just dropping the Arc.)
 const CUBEMAP_FACE_LABELS: [&str; 6] = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"];
 
 /// Mouse modes that change how input is interpreted
@@ -545,7 +540,6 @@ impl PhotonApp {
 
     pub(crate) fn cycle_mode(&mut self) {
         self.mode = self.mode.next();
-        // Clear selection when switching modes
         self.selection_image_rect = None;
         self.selection_start = None;
     }

@@ -347,7 +347,6 @@ pub(crate) fn parse_recipe(text: &str) -> Result<Vec<ImageOp>, String> {
     let mut ops = Vec::new();
     while let Some(word) = words.next() {
         if !word.starts_with("--") {
-            // A value word (or plain text) with no switch before it.
             return Err(format!(
                 "{word:?} is not a switch (expected a leading '--')"
             ));
@@ -532,7 +531,6 @@ mod tests {
 
     #[test]
     fn rotate_right_swaps_dimensions_and_moves_pixels() {
-        // 3x1 row [1, 2, 3] becomes a 1x3 column.
         let (out, w, h) = apply(gray_pixels(&[1, 2, 3]), 3, 1, &[ImageOp::RotateRight]);
         assert_eq!((w, h), (1, 3));
         let mut levels = gray_levels(&out);
@@ -565,7 +563,6 @@ mod tests {
 
     #[test]
     fn flip_vertical_reverses_rows() {
-        // 2x2 [[1, 2], [3, 4]] -> [[3, 4], [1, 2]].
         let (out, w, h) = apply(gray_pixels(&[1, 2, 3, 4]), 2, 2, &[ImageOp::FlipVertical]);
         assert_eq!((w, h), (2, 2));
         assert_eq!(gray_levels(&out), vec![3, 4, 1, 2]);

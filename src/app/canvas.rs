@@ -37,7 +37,6 @@ impl PhotonApp {
             return;
         };
 
-        // Allocate an interactive canvas area
         let (response, painter) =
             ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
 
@@ -51,7 +50,6 @@ impl PhotonApp {
             (viewport.y - response.rect.height()).max(0.0),
         );
 
-        // Handle auto-fit logic before calculating screen rect
         let texture_size = egui::vec2(img_w as f32, img_h as f32);
 
         // A freshly displayed image resizes the OS window to it per the
@@ -162,7 +160,6 @@ impl PhotonApp {
             self.ui_status_overlay(ui.ctx(), StatusOverlay::Loading(self.loading_text()));
         }
 
-        // Calculate scale factors for image <-> screen conversion
         let scale_x = image_size.x / texture_size.x;
         let scale_y = image_size.y / texture_size.y;
 
@@ -315,11 +312,9 @@ impl PhotonApp {
                 self.selection_image_rect = Some(egui::Rect::from_min_max(image_min, image_max));
             }
         } else if response.clicked_by(button) {
-            // Reset selection on click
             self.selection_image_rect = None;
             self.selection_start = None;
         } else if !response.dragged() {
-            // Finalize selection
             self.selection_start = None;
         }
     }

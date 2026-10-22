@@ -106,7 +106,6 @@ impl PhotonApp {
     ) {
         let mut dialog = rfd::FileDialog::new().set_file_name(suggested);
 
-        // One dropdown entry per format so the user can pick by type.
         for (name, exts) in SAVE_FILTERS {
             dialog = dialog.add_filter(*name, exts);
         }

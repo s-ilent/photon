@@ -252,8 +252,6 @@ fn spawn_batch(
     rx
 }
 
-/// Validate the current state and kick off a run. No-op when preconditions
-/// are unmet (no files); the Run button is disabled in that case anyway.
 /// Re-derive the recipe field's text from the chain (after a button changed
 /// it). Typed edits flow the other way: text parses into `operations`.
 fn sync_recipe_text(batch: &mut BatchState) {
@@ -366,7 +364,6 @@ pub(crate) fn show(ctx: &egui::Context, batch: &mut BatchState, images: &[PathBu
                     batch_window_body(ui, batch, images);
                 });
             } else {
-                // Embedded fallback: the surface is a child Ui of the host.
                 batch_window_body(ui, batch, images);
             }
         },
@@ -1115,8 +1112,6 @@ fn operations_section(ui: &mut egui::Ui, batch: &mut BatchState) {
         batch.add_step_open = true;
     }
 
-    // Rename names files, not pixels, so it is not a chain step; it shares the
-    // Operations section under a subdued sub-heading.
     ui.separator();
     ui.label(egui::RichText::new("Rename").color(theme::palette(ui.ctx()).subdued));
     rename_section(ui, batch);

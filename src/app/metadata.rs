@@ -1062,7 +1062,6 @@ mod tests {
         let decoded = ::image::open(&target).expect("saved jpeg decodes");
         assert_eq!((decoded.width(), decoded.height()), (2, 2));
 
-        // Preservation off: pixels only.
         let plain = dir.path().join("plain.jpg");
         encode_to_path(&plain, &rgba(), 2, 2, None).expect("save plain");
         assert!(probe(&plain).expect("probe plain").metadata.is_empty());

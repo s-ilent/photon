@@ -338,7 +338,6 @@ impl crate::app::PhotonApp {
         visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
         visuals.widgets.active.corner_radius = radius;
 
-        // Open menu/combo background.
         visuals.widgets.open.weak_bg_fill = palette.surface_hover;
         visuals.widgets.open.bg_fill = palette.surface_hover;
         visuals.widgets.open.fg_stroke = egui::Stroke::new(1.0_f32, palette.fg);

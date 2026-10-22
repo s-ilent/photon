@@ -157,13 +157,10 @@ pub struct DecodedImage {
     pub animation: Option<AnimationInfo>,
 }
 
-/// Typed decode failure, replacing the old `Result<_, String>` + string-prefix
-/// classification (Roadmap §8). The variants form the fixed vocabulary the
-/// roadmap calls for; the payload carries the underlying error text so the
+/// Typed decode failure; the payload carries the underlying error text so the
 /// user-visible overlay message stays as detailed as before.
 ///
-/// Some variants are not constructed yet — they are the agreed vocabulary for
-/// the broader codec work in §8 — so the whole enum is allowed to be dead.
+/// Some variants are not constructed yet, so the whole enum is allowed to be dead.
 #[allow(dead_code)]
 #[derive(Debug)]
 pub enum DecodeError {
@@ -189,10 +186,9 @@ pub enum DecodeError {
 
 impl DecodeError {
     /// Whether this failure should surface as the "unsupported format" overlay
-    /// rather than the generic error overlay. Reproduces the old
-    /// `e.starts_with("Failed to decode")` classification exactly: decode-time
-    /// failures (image decode, DDS header/decode/size checks) are format
-    /// errors; open and format-guess failures are not.
+    /// rather than the generic error overlay: decode-time failures (image
+    /// decode, DDS header/decode/size checks) are format errors; open and
+    /// format-guess failures are not.
     pub fn is_unsupported_format(&self) -> bool {
         matches!(
             self,
@@ -261,9 +257,8 @@ pub fn load_image_opts(path: &Path, opts: DecodeOptions) -> Result<DecodedImage,
         .with_guessed_format()
         .map_err(|e| DecodeError::UnknownFormat(e.to_string()))?;
 
-    // Animated GIF/APNG/WebP take the frame decoder. A failed animation parse
-    // falls back to the still path below, which also keeps 16-bit APNG and
-    // other still-only PNG variants working.
+    // A failed animation parse falls back to the still path below, which also
+    // keeps 16-bit APNG and other still-only PNG variants working.
     if let Some(decoded) = load_animation(path, img_reader.format(), opts) {
         return Ok(decoded);
     }
@@ -774,7 +769,7 @@ fn load_dds(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeErro
         });
     }
 
-    // CPU fallback: decode every layer's mip 0 to RGBA8.
+    // CPU fallback.
     let img = image_dds::SurfaceRgba8::decode_layers_mipmaps_dds(&dds, 0..layer_count, 0..1)
         .map_err(|e| DecodeError::InvalidData(format!("DDS decode failed: {}", e)))?
         .into_image()
@@ -1016,7 +1011,7 @@ mod tests {
     }
 
     /// Malformed DDS bytes reach the header/decode path and classify as a
-    /// format error (matching the old "Failed to decode" prefix behaviour).
+    /// format error.
     #[test]
     fn test_corrupt_dds_is_format_error() {
         let dir = tempfile::tempdir().expect("tempdir");

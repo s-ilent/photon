@@ -106,7 +106,7 @@ impl PhotonApp {
             return false;
         }
 
-        // Decode-latency sample: how long this request took end to end.
+        // Latency sample feeding the animation lookahead's EWMA.
         if let Some(position) = self
             .animation_in_flight
             .iter()
@@ -146,7 +146,6 @@ impl PhotonApp {
             return true;
         }
 
-        // Sequential successor: queue it behind the frames already buffered.
         let expected = self
             .animation_ready
             .back()
@@ -250,7 +249,6 @@ impl PhotonApp {
             let mut icc_cache = crate::app::icc::IccCache::default();
 
             loop {
-                // Try blocking recv if queue is empty
                 if pending_requests.is_empty() {
                     match req_rx.recv() {
                         Ok(msg) => pending_requests.push_back(msg),
@@ -258,12 +256,10 @@ impl PhotonApp {
                     }
                 }
 
-                // Read all available without blocking
                 while let Ok(msg) = req_rx.try_recv() {
                     pending_requests.push_back(msg);
                 }
 
-                // Cleanup stale preloads keeping only requests close to target
                 let current_target_id = latest_req_id.load(Ordering::SeqCst);
                 pending_requests.retain(|msg| {
                     match msg {
@@ -282,7 +278,6 @@ impl PhotonApp {
 
                 let msg_to_process = pick_message(&mut pending_requests);
 
-                // Process request
                 let start_total = Instant::now();
 
                 let (mut decoded, path_for_tx, rgba_for_res, is_active_load) = match msg_to_process
@@ -517,7 +512,6 @@ impl PhotonApp {
             self.reset_animation();
         }
 
-        // 1. Check if already in cache and fully loaded
         if let Some(cached) = self.texture_cache.get(&path).cloned() {
             // Compare against the *previous* image's dimensions before they
             // are replaced below: zoom resets only when the new image is a
@@ -555,7 +549,6 @@ impl PhotonApp {
                 self.start_animation_if_enabled();
             }
 
-            // Reset zoom on cached loads according to the configured behavior.
             let reset = match self.settings.zoom_reset {
                 ZoomReset::Always => true,
                 ZoomReset::DimensionChange => dimensions_changed,
@@ -589,7 +582,6 @@ impl PhotonApp {
             self.scroll_to_target = true;
         }
 
-        // 2. Preload neighbors
         if self.images.len() > 1 {
             let next_idx = (self.current_index + 1) % self.images.len();
             let prev_idx = if self.current_index == 0 {
@@ -619,7 +611,6 @@ impl PhotonApp {
         while let Ok(result) = receiver.try_recv() {
             match result {
                 LoadResult::Loaded { path, image, rgba } => {
-                    // Update display if this was the active target
                     let is_active = if let Some(ref p) = path {
                         self.target_path.as_ref() == Some(p)
                     } else {
@@ -676,7 +667,6 @@ impl PhotonApp {
                         self.animation_requested_through = 0;
                         self.animation_pending_seek = None;
                         self.animation_pending_wrap = false;
-                        // The fresh frame 0 completes a first-frame upgrade.
                         self.animation_upgrade = false;
 
                         let reset = match self.settings.zoom_reset {
@@ -710,9 +700,7 @@ impl PhotonApp {
                         self.start_animation_if_enabled();
                     }
                     // Non-target results (neighbor preloads, stale
-                    // actives) are cached above but never displayed:
-                    // showing them as a dimmed "intermediate" put the
-                    // neighbor's pixels on screen for the wrong file.
+                    // actives) are cached above but never displayed.
                     // While loading, the previous image stays visible
                     // under the spinner until the target arrives.
 
@@ -772,7 +760,6 @@ impl PhotonApp {
                         });
                         ctx.request_repaint();
                     } else {
-                        // Stale preload failure — leave the active image alone.
                         log::debug!("Stale preload failed for {:?}: {}", path, message);
                     }
                 }
@@ -902,7 +889,6 @@ impl PhotonApp {
                     self.error_overlay = None;
                     self.sort_images(self.settings.sort_mode);
 
-                    // Try to restore old target path or index
                     let mut found = false;
                     if let Some(target) = &self.target_path {
                         if let Some(idx) = self.images.iter().position(|p| p == target) {
@@ -1605,7 +1591,7 @@ mod tests {
         assert!(app.error_overlay.is_none());
         assert!(app.is_loading, "the first image is being fetched");
 
-        // Once the first image is in the cache, the cached-load path shows it.
+        // Once the first image sits in the cache, the cached-load path shows it.
         app.texture_cache
             .put(PathBuf::from("z.png"), still_image(10, 10));
         app.request_current();

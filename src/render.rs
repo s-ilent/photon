@@ -512,7 +512,7 @@ fn build_bc_layer(
         ],
     });
 
-    // One tile: the image-normalized and tile-local uv quads coincide.
+    // One tile spanning the whole layer, so tile-local uv equals image-global uv.
     let vertices = [
         Vertex {
             uv: [0.0, 0.0],

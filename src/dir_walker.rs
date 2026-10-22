@@ -21,10 +21,8 @@ impl DirWalker {
         let is_dir = base_path.is_dir();
 
         let files: Vec<PathBuf> = if is_dir {
-            // If it's a directory, scan for all images in it
             Self::scan_directory(&base_path)
         } else if base_path.is_file() {
-            // If it's a file, use its parent directory and find its index
             if let Some(parent) = base_path.parent() {
                 let mut files = Self::scan_directory(parent);
                 files.sort();
@@ -79,7 +77,6 @@ mod tests {
         assert!(DirWalker::is_supported_image(Path::new("test.PNG")));
         assert!(DirWalker::is_supported_image(Path::new("test.dds")));
         assert!(DirWalker::is_supported_image(Path::new("test.exr")));
-        // Newly-enabled codecs.
         assert!(DirWalker::is_supported_image(Path::new("test.tga")));
         assert!(DirWalker::is_supported_image(Path::new("test.pnm")));
         assert!(DirWalker::is_supported_image(Path::new("test.pbm")));
@@ -88,7 +85,7 @@ mod tests {
         assert!(DirWalker::is_supported_image(Path::new("test.ico")));
         assert!(DirWalker::is_supported_image(Path::new("test.cur")));
         assert!(DirWalker::is_supported_image(Path::new("test.hdr")));
-        // Case-insensitivity preserved for the new extensions too.
+        // Case-insensitive matching covers every extension.
         assert!(DirWalker::is_supported_image(Path::new("test.TGA")));
         assert!(DirWalker::is_supported_image(Path::new("test.HDR")));
         assert!(DirWalker::is_supported_image(Path::new("test.ICO")));
