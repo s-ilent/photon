@@ -4,8 +4,9 @@ use arboard::Clipboard;
 use eframe::egui;
 
 /// Crop an RGBA buffer to the given image-space rect, clamped to image bounds.
-/// Returns `(cropped_rgba, width, height)`. If the (clamped) rect is empty or
-/// the rect is non-positive, returns the full buffer unchanged.
+/// Returns `(cropped_rgba, width, height)`. If the rect is empty/non-positive,
+/// or the buffer length disagrees with the dimensions (cropping is not defined
+/// against bytes the dims don't describe), returns the full buffer unchanged.
 ///
 /// Pure function; safe to unit-test.
 pub(crate) fn crop_rgba(
@@ -14,6 +15,10 @@ pub(crate) fn crop_rgba(
     height: usize,
     rect: egui::Rect,
 ) -> (Vec<u8>, usize, usize) {
+    if rgba.len() != width * height * 4 {
+        return (rgba.to_vec(), width, height);
+    }
+
     let crop_x = rect.min.x.max(0.0) as usize;
     let crop_y = rect.min.y.max(0.0) as usize;
     let crop_w = rect.width() as usize;
@@ -173,6 +178,18 @@ impl PhotonApp {
     /// Send decoded pixel bytes to the loader worker as a paste; shared by the
     /// clipboard read and the `Event::PasteImage` path.
     fn begin_paste(&mut self, rgba: Vec<u8>, width: u32, height: u32, ctx: &egui::Context) {
+        // External clipboard data is the one decoded source that trusts dims
+        // it did not compute; refuse a mismatched buffer instead of letting it
+        // panic in crop/copy or slice short in the render pass.
+        if rgba.len() != width as usize * height as usize * 4 {
+            log::warn!(
+                "Paste rejected: buffer/size mismatch ({} bytes for {}x{}x4)",
+                rgba.len(),
+                width,
+                height
+            );
+            return;
+        }
         if self.request_sender.is_some() {
             // A paste replaces the displayed target; stop any stream running
             // for the image it displaces.
@@ -320,5 +337,43 @@ mod tests {
         assert_eq!(w, 2);
         assert_eq!(h, 1);
         assert_eq!(out, rgba);
+    }
+
+    #[test]
+    fn crop_rgba_ignores_a_buffer_whose_length_disagrees_with_the_dimensions() {
+        // Cropping is undefined against bytes the dims don't describe (short
+        // buffer used to index-panic); the input is returned unchanged.
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(2.0, 2.0));
+        let (out, w, h) = crop_rgba(&[1, 2, 3], 3, 2, rect.clone());
+        assert_eq!((out, w, h), (vec![1, 2, 3], 3, 2));
+        // Same for a buffer longer than the dimensions describe.
+        let (out, w, h) = crop_rgba(&vec![0u8; 25], 2, 2, rect);
+        assert_eq!((out, w, h), (vec![0u8; 25], 2, 2));
+    }
+
+    #[test]
+    fn begin_paste_rejects_a_buffer_that_disagrees_with_its_dimensions() {
+        use crate::app::{PhotonApp, WorkerMessage};
+
+        let mut app = PhotonApp::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.request_sender = Some(tx);
+        let ctx = egui::Context::default();
+
+        // 12 bytes for 2x2x4: rejected before any worker message flies.
+        app.begin_paste(vec![0; 12], 2, 2, &ctx);
+        assert!(!app.is_pasted);
+        assert!(rx.try_recv().is_err());
+
+        // An exact buffer goes through as a normal paste.
+        app.begin_paste(vec![0; 16], 2, 2, &ctx);
+        assert!(app.is_pasted);
+        match rx.try_recv() {
+            Ok(WorkerMessage::Paste { rgba, width, height }) => {
+                assert_eq!((rgba.len(), width, height), (16, 2, 2));
+            }
+            Ok(_) => panic!("the worker received something other than a paste"),
+            Err(e) => panic!("the paste never reached the worker: {e}"),
+        }
     }
 }

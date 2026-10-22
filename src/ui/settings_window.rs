@@ -375,7 +375,7 @@ impl app::PhotonApp {
                 // the tonemap; ignored for non-HDR images.
                 form_field(ui, field, |ui| {
                     ui.add(
-                        egui::Slider::new(&mut self.settings.exposure, -6.0..=6.0)
+                        egui::Slider::new(&mut self.settings.exposure, crate::app::EXPOSURE_RANGE.clone())
                             .fixed_decimals(2),
                     );
                 });

@@ -44,6 +44,12 @@ pub(crate) fn parse_config(text: &str) -> AppSettings {
             crate::app::Appearance::Light
         };
     }
+    // A hand-edited config.ron can carry any f32; the HDR shader's
+    // exp2(exposure) overflows to NaN beyond the slider's range, and the
+    // loaded value would persist forever (save only rewrites changes).
+    settings.exposure = settings
+        .exposure
+        .clamp(*crate::app::EXPOSURE_RANGE.start(), *crate::app::EXPOSURE_RANGE.end());
     settings
 }
 
@@ -124,6 +130,14 @@ mod tests {
     #[test]
     fn empty_config_yields_defaults() {
         assert_eq!(parse_config(""), AppSettings::default());
+    }
+
+    #[test]
+    fn out_of_range_exposure_is_clamped_to_the_slider_range() {
+        let parsed = parse_config("(exposure: 1000.0)");
+        assert_eq!(parsed.exposure, 6.0);
+        let parsed = parse_config("(exposure: -99.0)");
+        assert_eq!(parsed.exposure, -6.0);
     }
 
     #[test]

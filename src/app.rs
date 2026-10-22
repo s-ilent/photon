@@ -14,7 +14,10 @@ use crate::commands::Command;
 use crate::render;
 
 pub(crate) use mouse_map::{MouseAction, MouseGesture, MousePreset, MousePresets};
-pub(crate) use settings::{AppSettings, Appearance, PaletteFamily, Side, SortMode, ZoomReset};
+pub(crate) use settings::{
+    Appearance, EXPOSURE_RANGE, PaletteFamily, Side, SortMode, ZoomReset,
+};
+pub(crate) use settings::AppSettings;
 
 // Animation playback clock (Roadmap §2): advances the displayed frame and
 // schedules the next repaint; state lives on PhotonApp.

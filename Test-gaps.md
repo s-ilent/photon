@@ -4,6 +4,10 @@ Source: workflow `dwfrun-af2cf0f2` — 16 bucket audits over every file in `src/
 
 Work from the `claimed-missing` items first, then `untested` on functions other code depends on. Categories: `untested` = no covering test; `claimed-missing` = AGENTS.md §5 claims coverage that the tests do not provide; `edge` = an unpinned boundary.
 
+## Status audit (2026-10-22 defect confirmation run)
+
+Eight suspects drawn from the "load-bearing untested" and defect hypotheses below were audited, each verdict second-read by an independent verifier. Refuted: the DXGI ×36 cubic-layer count (the repo locks `ddsfile` 0.5.2, whose `get_num_array_layers()` does **not** fold cubemap faces — the refuting analysis showed the sweep had read 0.6.0 from the registry cache; Photon and image_dds 0.7.2 compute the identical count), the NaN leak past `fit_zoom`/`zoom_to_fill`/`clamp_to_limits` (the claimed `f32` semantics were wrong — `min`/`max` ignore NaN — and no caller can supply NaN axes), `image_pixel_at` under infinite zoom (reachable by no caller), off-screen crop returning the whole image (intended margins semantics, documented since the original implementation commit), and `centered_window_pos` vs a non-finite monitor. Confirmed and fixed on `ws/defects`: the paste path was the only producer that trusted a buffer/size pair it did not compute (now validated at `begin_paste`, with `crop_rgba` defined on mismatch), and the HDR exposure slider's −6..=6 range was widget-only (now a shared `EXPOSURE_RANGE` applied as a clamp at `parse_config`).
+
 ## Kept gaps (291)
 
 ### src/app.rs
