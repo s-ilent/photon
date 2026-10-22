@@ -10,11 +10,158 @@ use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
 impl PhotonApp {
+    /// Insert into the texture cache. A playing animation's frames live only
+    /// in the display state; the one exception is a preloaded first frame
+    /// (`incomplete`), which makes the next/previous animation open instantly
+    /// without decoding anything else in the folder.
+    fn insert_cached_image(&mut self, path: PathBuf, image: Arc<crate::render::RenderImage>) {
+        if !image.is_animation() || image.animation_incomplete() {
+            self.texture_cache.put(path, image);
+        }
+    }
+
+    /// Cancel any in-flight animation stream by invalidating its request id.
+    pub(crate) fn cancel_streams(&mut self) {
+        self.latest_req_id
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.animation_in_flight.clear();
+        self.animation_requested_through = 0;
+        self.animation_ready.clear();
+        self.animation_generation = self.animation_generation.wrapping_add(1);
+        self.animation_pending_seek = None;
+        self.animation_pending_wrap = false;
+    }
+
+    /// Ask the animation worker for one frame. `wrap` marks a loop restart
+    /// (the loop count advances on arrival); `seek` makes the playhead jump
+    /// to `target`. A seek starts a new generation, so frames still queued
+    /// for the old position are skipped by the worker instead of decoded.
+    pub(crate) fn request_animation_frame(&mut self, target: usize, wrap: bool, seek: bool) {
+        let Some(path) = self.target_path.clone() else {
+            return;
+        };
+        if seek {
+            self.animation_generation = self.animation_generation.wrapping_add(1);
+            self.animation_in_flight.clear();
+            self.animation_ready.clear();
+            self.animation_requested_through = target.saturating_sub(1);
+            self.animation_pending_seek = Some(target);
+            self.animation_pending_wrap = wrap;
+        }
+        let Some(sender) = &self.animation_sender else {
+            return;
+        };
+        let _ = sender.send(WorkerMessage::AnimationFetch {
+            path,
+            request_id: self.latest_req_id.load(Ordering::SeqCst),
+            target,
+            generation: self.animation_generation,
+        });
+        self.animation_in_flight.push_back((target, Instant::now()));
+        self.animation_requested_through = self.animation_requested_through.max(target);
+    }
+
+    /// Keep up to `lookahead` frames requested ahead of the playhead, so the
+    /// worker decodes continuously instead of idling between frames.
+    pub(crate) fn top_up_animation_requests(&mut self, lookahead: usize) {
+        let Some(path) = self.target_path.clone() else {
+            return;
+        };
+        let total = self.animation_total;
+        while self.animation_in_flight.len() < lookahead {
+            let next = self.animation_requested_through + 1;
+            if total.is_some_and(|total| next >= total) {
+                break;
+            }
+            let Some(sender) = &self.animation_sender else {
+                return;
+            };
+            let _ = sender.send(WorkerMessage::AnimationFetch {
+                path: path.clone(),
+                request_id: self.latest_req_id.load(Ordering::SeqCst),
+                target: next,
+                generation: self.animation_generation,
+            });
+            self.animation_in_flight.push_back((next, Instant::now()));
+            self.animation_requested_through = next;
+        }
+    }
+
+    /// Buffer one decoded animation frame. A sequential successor queues
+    /// until its deadline; a seek target displays at once; anything else is
+    /// stale and dropped.
+    pub(crate) fn apply_animation_frame(
+        &mut self,
+        path: &Path,
+        request_id: u64,
+        index: usize,
+        image: Arc<crate::render::RenderImage>,
+        rgba: Option<Vec<Vec<Vec<u8>>>>,
+        total: Option<usize>,
+    ) -> bool {
+        if request_id != self.latest_req_id.load(Ordering::SeqCst) {
+            return false;
+        }
+        if self.target_path.as_deref() != Some(path) {
+            return false;
+        }
+
+        // Decode-latency sample: how long this request took end to end.
+        if let Some(position) = self
+            .animation_in_flight
+            .iter()
+            .position(|(sent_index, _)| *sent_index == index)
+        {
+            let (_, sent) = self
+                .animation_in_flight
+                .remove(position)
+                .expect("just found");
+            let sample = sent.elapsed();
+            self.animation_decode_ewma = Some(match self.animation_decode_ewma {
+                Some(previous) => previous.mul_f64(0.75) + sample.mul_f64(0.25),
+                None => sample,
+            });
+        }
+        if let Some(total) = total {
+            self.animation_total = Some(total);
+        }
+
+        let seek = self.animation_pending_seek;
+        let want_wrap = self.animation_pending_wrap;
+        let was_playing = self.animation_playing;
+
+        if seek == Some(index) {
+            self.animation_pending_seek = None;
+            self.animation_pending_wrap = false;
+            self.animation_ready.clear();
+            self.displayed_image = Some(image);
+            self.active_rgba = rgba;
+            self.current_frame = index;
+            if want_wrap && index == 0 {
+                self.animation_loops_done += 1;
+            }
+            if was_playing {
+                self.animation_frame_started = Some(Instant::now());
+            }
+            return true;
+        }
+
+        // Sequential successor: queue it behind the frames already buffered.
+        let expected = self
+            .animation_ready
+            .back()
+            .map_or(self.current_frame + 1, |frame| frame.index + 1);
+        if was_playing && index == expected {
+            self.animation_ready
+                .push_back(crate::app::AnimationReadyFrame { index, image, rgba });
+        }
+        true
+    }
+
     pub(crate) fn init_worker(&mut self) {
         if self.request_sender.is_some() {
             return;
         }
-
         let device = self.device.clone().expect("wgpu device not initialized");
         let queue = self.queue.clone().expect("wgpu queue not initialized");
         let renderer = self
@@ -24,11 +171,77 @@ impl PhotonApp {
         let tile_layout = renderer.tile_layout.clone();
 
         let (req_tx, req_rx) = mpsc::channel::<WorkerMessage>();
+        let (anim_tx, anim_rx) = mpsc::channel::<WorkerMessage>();
         let (res_tx, res_rx) = mpsc::sync_channel(5);
 
-        self.request_sender = Some(req_tx);
+        self.request_sender = Some(req_tx.clone());
+        self.animation_sender = Some(anim_tx);
         self.load_receiver = Some(res_rx);
         let latest_req_id = self.latest_req_id.clone();
+        let max_dim_limit = device.limits().max_texture_dimension_2d;
+
+        // Animation decode worker: owns the one decoder session. Separate
+        // from the image loader so playback decodes never queue behind (or
+        // evict) directory loads, and vice versa.
+        {
+            let device = device.clone();
+            let queue = queue.clone();
+            let tile_layout = tile_layout.clone();
+            let res_tx = res_tx.clone();
+            let loader_tx = req_tx.clone();
+            let latest_req_id = latest_req_id.clone();
+            std::thread::spawn(move || {
+                let mut icc_cache = crate::app::icc::IccCache::default();
+                let mut session: Option<AnimationSession> = None;
+                while let Ok(msg) = anim_rx.recv() {
+                    let WorkerMessage::AnimationFetch {
+                        path,
+                        request_id,
+                        target,
+                        generation,
+                    } = msg
+                    else {
+                        continue;
+                    };
+                    let alive = session
+                        .as_ref()
+                        .is_some_and(|s| s.path == path && s.request_id == request_id);
+                    if let Some(session) = session.as_mut() {
+                        if alive {
+                            // A seek made an older request pointless: skip it
+                            // instead of decoding to a position nobody wants.
+                            if generation < session.generation {
+                                continue;
+                            }
+                            session.generation = generation;
+                        }
+                    }
+                    if !alive {
+                        session = None;
+                        let opened = open_animation_session(
+                            &mut session,
+                            &path,
+                            request_id,
+                            generation,
+                            &device,
+                            &queue,
+                            &tile_layout,
+                            max_dim_limit,
+                            &mut icc_cache,
+                            &res_tx,
+                            &loader_tx,
+                            latest_req_id.clone(),
+                        );
+                        if !opened {
+                            continue;
+                        }
+                    }
+                    if let Some(session) = session.as_mut() {
+                        session.fetch_frame(target, &res_tx);
+                    }
+                }
+            });
+        }
 
         std::thread::spawn(move || {
             let mut pending_requests: VecDeque<WorkerMessage> = VecDeque::new();
@@ -63,43 +276,14 @@ impl PhotonApp {
                             }
                         }
                         WorkerMessage::Paste { .. } => true, // Paste is always active
+                        WorkerMessage::AnimationFetch { .. } => true, // never routed here, kept for exhaustiveness
                     }
                 });
 
-                // Find the best request to process
-                let mut target_idx = None;
-                let mut has_active = false;
-                for (i, m) in pending_requests.iter().enumerate() {
-                    match m {
-                        WorkerMessage::Load(r) if r.priority == Priority::Active => {
-                            target_idx = Some(i);
-                            has_active = true;
-                            break;
-                        }
-                        WorkerMessage::Paste { .. } => {
-                            target_idx = Some(i);
-                            has_active = true;
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
-
-                let msg_to_process: Option<WorkerMessage> = if let Some(idx) = target_idx {
-                    let msg = pending_requests.remove(idx);
-                    // If we just picked up an Active/Paste request, drop all PREVIOUS preloads
-                    // as they are likely from an old folder/index
-                    if has_active {
-                        pending_requests.retain(|m| matches!(m, WorkerMessage::Paste { .. }));
-                    }
-                    msg
-                } else {
-                    pending_requests.pop_front()
-                };
+                let msg_to_process = pick_message(&mut pending_requests);
 
                 // Process request
                 let start_total = Instant::now();
-                let max_dim_limit = device.limits().max_texture_dimension_2d;
 
                 let (mut decoded, path_for_tx, rgba_for_res, is_active_load) = match msg_to_process
                 {
@@ -112,6 +296,10 @@ impl PhotonApp {
                                 .features()
                                 .contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
                             max_dim: max_dim_limit,
+                            // The loader never decodes a frame list: an
+                            // animation is a first frame here (preload) or
+                            // the animation worker's job (active).
+                            animation: crate::image_loader::AnimationMode::FirstFrameOnly,
                         };
                         match crate::image_loader::load_image_opts(&req.path, opts) {
                             Ok(mut decoded) => {
@@ -147,13 +335,20 @@ impl PhotonApp {
                             }
                         }
                     }
+                    Some(WorkerMessage::AnimationFetch { .. }) => {
+                        // Fetches are the animation worker's queue.
+                        continue;
+                    }
                     Some(WorkerMessage::Paste {
                         rgba,
                         width,
                         height,
                     }) => (
                         crate::image_loader::DecodedImage {
-                            layers: vec![rgba.clone()],
+                            frames: vec![crate::image_loader::Frame {
+                                layers: vec![rgba.clone()],
+                                delay: None,
+                            }],
                             width,
                             height,
                             is_cubemap: false,
@@ -161,9 +356,10 @@ impl PhotonApp {
                             format: crate::image_loader::DecodedFormat::Rgba8,
                             color_space: crate::image_loader::ColorSpace::Srgb,
                             icc_lut: None,
+                            animation: None,
                         },
                         None,
-                        Some(vec![rgba]),
+                        Some(vec![vec![rgba]]),
                         true,
                     ),
                     None => continue,
@@ -201,7 +397,7 @@ impl PhotonApp {
                 };
                 let image = Arc::new(crate::render::build_render_image(
                     &render_ctx,
-                    decoded.layers.clone(),
+                    &decoded.frames,
                     crate::render::RenderImageSpec {
                         width,
                         height,
@@ -209,20 +405,36 @@ impl PhotonApp {
                         format: decoded.format,
                         color_space: decoded.color_space,
                         icc_lut: decoded.icc_lut.take(),
+                        animation: decoded.animation,
                     },
                 ));
                 let _upload_time = upload_start.elapsed();
 
                 let is_rgba8 = decoded.format == crate::image_loader::DecodedFormat::Rgba8;
-                let rgba_for_res =
-                    rgba_for_res.or_else(|| (is_active_load && is_rgba8).then_some(decoded.layers));
+                // Move the decoded bytes into the result (no copy): the render
+                // image was built from a borrow above.
+                let rgba_for_res = rgba_for_res.or_else(|| {
+                    (is_active_load && is_rgba8).then(|| {
+                        decoded
+                            .frames
+                            .into_iter()
+                            .map(|frame| frame.layers)
+                            .collect()
+                    })
+                });
 
                 if let Some(ref path) = path_for_tx {
                     log::info!(
-                        "Worker loaded: {:?} | {} layer(s), {} tile(s) | ICC LUT: {} B | Total: {:?}",
+                        "Worker loaded: {:?} | {} frame(s), {} layer(s), {} tile(s) | ICC LUT: {} B | Total: {:?}",
                         path.file_name(),
-                        image.layers.len(),
-                        image.layers.iter().map(|l| l.tiles.len()).sum::<usize>(),
+                        image.frame_count(),
+                        image.frames.iter().map(|f| f.layers.len()).sum::<usize>(),
+                        image
+                            .frames
+                            .iter()
+                            .flat_map(|f| &f.layers)
+                            .map(|l| l.tiles.len())
+                            .sum::<usize>(),
                         image.icc_lut.as_ref().map_or(0, Vec::len),
                         start_total.elapsed()
                     );
@@ -244,16 +456,37 @@ impl PhotonApp {
     }
 
     pub(crate) fn load_image(&mut self, path: PathBuf, priority: Priority) {
-        if let Some(sender) = &self.request_sender {
-            let req_id = if priority == Priority::Active {
-                self.target_path = Some(path.clone());
-                let id = self.latest_req_id.fetch_add(1, Ordering::SeqCst) + 1;
-                self.latest_req_id.store(id, Ordering::SeqCst);
-                id
-            } else {
-                0
-            };
+        let req_id = if priority == Priority::Active {
+            self.target_path = Some(path.clone());
+            let id = self.latest_req_id.fetch_add(1, Ordering::SeqCst) + 1;
+            self.latest_req_id.store(id, Ordering::SeqCst);
+            id
+        } else {
+            0
+        };
 
+        // Active animation loads belong to the animation worker: it decodes
+        // frame 0 and then only what playback asks for. Everything else
+        // (stills, pastes, and animation preloads — first frame only) goes
+        // to the image loader.
+        if priority == Priority::Active && animation_path(&path) {
+            self.animation_generation = self.animation_generation.wrapping_add(1);
+            self.animation_in_flight.clear();
+            self.animation_ready.clear();
+            self.animation_requested_through = 0;
+            if let Some(sender) = &self.animation_sender {
+                let _ = sender.send(WorkerMessage::AnimationFetch {
+                    path: path.clone(),
+                    request_id: req_id,
+                    target: 0,
+                    generation: self.animation_generation,
+                });
+                self.animation_in_flight.push_back((0, Instant::now()));
+            }
+            return;
+        }
+
+        if let Some(sender) = &self.request_sender {
             let _ = sender.send(WorkerMessage::Load(LoadRequest {
                 path,
                 priority,
@@ -277,8 +510,11 @@ impl PhotonApp {
         // a same-target reload (directory refresh) must not yank the list.
         let target_changed = self.target_path.as_ref() != Some(&path);
         if target_changed {
+            // Stop any in-flight animation stream for the previous image.
+            self.cancel_streams();
             self.active_rgba = None;
             self.clear_edit_history();
+            self.reset_animation();
         }
 
         // 1. Check if already in cache and fully loaded
@@ -290,10 +526,13 @@ impl PhotonApp {
             let dimensions_changed = self.image_dimensions != Some((w, h));
             let color_space = cached.color_space;
             let hdr = cached.hdr;
-            self.displayed_image = Some(cached);
+            self.displayed_image = Some(cached.clone());
             self.current_color_space = Some(color_space);
             self.current_hdr = hdr;
             self.pending_window_fit = true;
+            // A partial window can start away from frame 0; show its first
+            // resident frame until the fresh active load replaces it.
+            self.current_frame = cached.window_start;
             self.current_layer = 0;
             self.layers_are_cubemap = self
                 .displayed_image
@@ -303,6 +542,18 @@ impl PhotonApp {
             self.target_path = Some(path.clone());
             self.is_loading = false;
             self.is_pasted = false;
+
+            // A cached animation is only ever its first frame (a preload):
+            // show it instantly and start the active animation load, which
+            // runs on the animation worker.
+            if cached.animation_incomplete() {
+                self.animation_upgrade = true;
+                self.animation_playing = false;
+                self.animation_frame_started = None;
+                self.load_image(path.clone(), Priority::Active);
+            } else {
+                self.start_animation_if_enabled();
+            }
 
             // Reset zoom on cached loads according to the configured behavior.
             let reset = match self.settings.zoom_reset {
@@ -360,110 +611,174 @@ impl PhotonApp {
     }
 
     pub(crate) fn check_load_complete(&mut self, ctx: &egui::Context) {
-        if let Some(ref mut receiver) = self.load_receiver {
-            while let Ok(result) = receiver.try_recv() {
-                match result {
-                    LoadResult::Loaded { path, image, rgba } => {
-                        // No manual GPU frees: cached and displayed images are
-                        // Arcs; wgpu frees the resources when the last
-                        // reference (including in-flight frames) drops.
-                        let effective_path =
-                            path.clone().unwrap_or_else(|| PathBuf::from("__pasted__"));
-                        self.texture_cache.put(effective_path, image.clone());
+        // Take the receiver so the loop can call `&mut self` methods (cache
+        // insert, animation start) without a field-borrow conflict.
+        let Some(receiver) = self.load_receiver.take() else {
+            return;
+        };
+        while let Ok(result) = receiver.try_recv() {
+            match result {
+                LoadResult::Loaded { path, image, rgba } => {
+                    // Update display if this was the active target
+                    let is_active = if let Some(ref p) = path {
+                        self.target_path.as_ref() == Some(p)
+                    } else {
+                        self.is_pasted
+                    };
+                    // Animation frames are decoded on demand and never
+                    // cached; a stale one is dropped outright.
+                    if !is_active && image.is_animation() {
+                        log::debug!("Dropping stale animation frame for {:?}", path);
+                        continue;
+                    }
 
-                        // Update display if this was the active target
-                        let is_active = if let Some(ref p) = path {
-                            self.target_path.as_ref() == Some(p)
-                        } else {
-                            self.is_pasted
+                    // No manual GPU frees: cached and displayed images are
+                    // Arcs; wgpu frees the resources when the last
+                    // reference (including in-flight frames) drops.
+                    let effective_path =
+                        path.clone().unwrap_or_else(|| PathBuf::from("__pasted__"));
+                    self.insert_cached_image(effective_path, image.clone());
+
+                    if is_active {
+                        let (width, height) = image.dims();
+                        let dimensions_changed = self.image_dimensions != Some((width, height));
+                        let is_cubemap = image.is_cubemap;
+                        let color_space = image.color_space;
+                        let hdr = image.hdr;
+                        self.displayed_image = Some(image);
+                        self.current_color_space = Some(color_space);
+                        self.current_hdr = hdr;
+                        self.pending_window_fit = true;
+                        self.current_frame = 0;
+                        self.current_layer = 0;
+                        self.layers_are_cubemap = is_cubemap;
+                        self.image_dimensions = Some((width, height));
+                        self.is_loading = false;
+                        self.error_overlay = None;
+                        // Fresh pipeline for this animation. The frame-0
+                        // response is also the first decode-latency sample.
+                        if let Some(position) = self
+                            .animation_in_flight
+                            .iter()
+                            .position(|(index, _)| *index == 0)
+                        {
+                            let (_, sent) =
+                                self.animation_in_flight.remove(position).expect("found");
+                            let sample = sent.elapsed();
+                            self.animation_decode_ewma = Some(match self.animation_decode_ewma {
+                                Some(previous) => previous.mul_f64(0.75) + sample.mul_f64(0.25),
+                                None => sample,
+                            });
+                        }
+                        self.animation_loops_done = 0;
+                        self.animation_in_flight.clear();
+                        self.animation_ready.clear();
+                        self.animation_requested_through = 0;
+                        self.animation_pending_seek = None;
+                        self.animation_pending_wrap = false;
+                        // The fresh frame 0 completes a first-frame upgrade.
+                        self.animation_upgrade = false;
+
+                        let reset = match self.settings.zoom_reset {
+                            ZoomReset::Always => true,
+                            ZoomReset::DimensionChange => dimensions_changed,
+                            ZoomReset::Never => false,
                         };
-
-                        if is_active {
-                            let (width, height) = image.dims();
-                            let dimensions_changed = self.image_dimensions != Some((width, height));
-                            let is_cubemap = image.is_cubemap;
-                            let color_space = image.color_space;
-                            let hdr = image.hdr;
-                            self.displayed_image = Some(image);
-                            self.current_color_space = Some(color_space);
-                            self.current_hdr = hdr;
-                            self.pending_window_fit = true;
-                            self.current_layer = 0;
-                            self.layers_are_cubemap = is_cubemap;
-                            self.image_dimensions = Some((width, height));
-                            self.is_loading = false;
-                            self.error_overlay = None;
-
-                            let reset = match self.settings.zoom_reset {
-                                ZoomReset::Always => true,
-                                ZoomReset::DimensionChange => dimensions_changed,
-                                ZoomReset::Never => false,
-                            };
-                            if reset {
-                                self.zoom = 1.0;
-                                self.pan = egui::Vec2::ZERO;
-                                self.selection_image_rect = None;
-                                self.selection_start = None;
-
-                                if self.settings.scale_to_fit {
-                                    self.needs_fit = true;
-                                }
-                            }
-
-                            if path.is_none() {
-                                self.pasted_rgba = rgba.and_then(|mut layers| layers.pop());
-                            } else {
-                                self.pasted_rgba = None;
-                                self.active_rgba = rgba;
-                            }
+                        if reset {
+                            self.zoom = 1.0;
+                            self.pan = egui::Vec2::ZERO;
+                            self.selection_image_rect = None;
+                            self.selection_start = None;
 
                             if self.settings.scale_to_fit {
                                 self.needs_fit = true;
                             }
                         }
-                        // Non-target results (neighbor preloads, stale
-                        // actives) are cached above but never displayed:
-                        // showing them as a dimmed "intermediate" put the
-                        // neighbor's pixels on screen for the wrong file.
-                        // While loading, the previous image stays visible
-                        // under the spinner until the target arrives.
 
+                        if path.is_none() {
+                            self.pasted_rgba = rgba
+                                .and_then(|mut frames| frames.pop())
+                                .and_then(|mut layers| layers.pop());
+                        } else {
+                            self.pasted_rgba = None;
+                            self.active_rgba = rgba;
+                        }
+
+                        if self.settings.scale_to_fit {
+                            self.needs_fit = true;
+                        }
+                        self.start_animation_if_enabled();
+                    }
+                    // Non-target results (neighbor preloads, stale
+                    // actives) are cached above but never displayed:
+                    // showing them as a dimmed "intermediate" put the
+                    // neighbor's pixels on screen for the wrong file.
+                    // While loading, the previous image stays visible
+                    // under the spinner until the target arrives.
+
+                    ctx.request_repaint();
+                }
+                LoadResult::AnimationFrame {
+                    path,
+                    request_id,
+                    index,
+                    image,
+                    rgba,
+                    total,
+                } => {
+                    if self.apply_animation_frame(&path, request_id, index, image, rgba, total) {
+                        ctx.request_repaint();
+                    } else {
+                        log::debug!("Dropped stale animation frame for {:?}", path);
+                    }
+                }
+                LoadResult::AnimationEnd {
+                    path,
+                    request_id,
+                    total,
+                } => {
+                    if request_id == self.latest_req_id.load(Ordering::SeqCst)
+                        && self.target_path.as_deref() == Some(path.as_path())
+                    {
+                        self.animation_total = Some(total);
+                        self.animation_in_flight.clear();
                         ctx.request_repaint();
                     }
-                    LoadResult::Failed {
-                        path,
-                        is_format_error,
-                        message,
-                    } => {
-                        // Only react if the failure is for the currently displayed target,
-                        // not a stale preload for a previously-current image.
-                        let is_active = if let Some(ref p) = &path {
-                            self.target_path.as_ref() == Some(p)
-                        } else {
-                            self.is_pasted
-                        };
+                }
+                LoadResult::Failed {
+                    path,
+                    is_format_error,
+                    message,
+                } => {
+                    // Only react if the failure is for the currently displayed target,
+                    // not a stale preload for a previously-current image.
+                    let is_active = if let Some(ref p) = &path {
+                        self.target_path.as_ref() == Some(p)
+                    } else {
+                        self.is_pasted
+                    };
 
-                        if is_active {
-                            self.is_loading = false;
-                            let filename = path
-                                .as_ref()
-                                .and_then(|p| p.file_name())
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_default();
-                            self.error_overlay = Some(if is_format_error {
-                                StatusOverlay::UnsupportedFormat(filename)
-                            } else {
-                                StatusOverlay::Error(message)
-                            });
-                            ctx.request_repaint();
+                    if is_active {
+                        self.is_loading = false;
+                        let filename = path
+                            .as_ref()
+                            .and_then(|p| p.file_name())
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        self.error_overlay = Some(if is_format_error {
+                            StatusOverlay::UnsupportedFormat(filename)
                         } else {
-                            // Stale preload failure — leave the active image alone.
-                            log::debug!("Stale preload failed for {:?}: {}", path, message);
-                        }
+                            StatusOverlay::Error(message)
+                        });
+                        ctx.request_repaint();
+                    } else {
+                        // Stale preload failure — leave the active image alone.
+                        log::debug!("Stale preload failed for {:?}: {}", path, message);
                     }
                 }
             }
         }
+        self.load_receiver = Some(receiver);
     }
 
     pub(crate) fn load_directory(&mut self, path: &Path) {
@@ -472,8 +787,10 @@ impl PhotonApp {
 
         // Drop all cached and displayed images; wgpu frees the GPU resources
         // when the last reference (including in-flight frames) is gone.
+        self.cancel_streams();
         self.texture_cache.clear();
         self.displayed_image = None;
+        self.reset_animation();
 
         let (tx, rx) = mpsc::channel();
         self.dir_load_receiver = Some(rx);
@@ -558,6 +875,7 @@ impl PhotonApp {
         // in-flight walk/watch of a previous directory goes with them.
         self.texture_cache.clear();
         self.displayed_image = None;
+        self.reset_animation();
         self.dir_load_receiver = None;
         self.dir_watch_receiver = None;
         self.dir_watch_stop = None;
@@ -745,10 +1063,361 @@ impl PhotonApp {
     }
 }
 
+/// Pick the next message to process. Active loads and pastes preempt
+/// preloads. Picking anything drops pending preloads (stale folder state) —
+/// but never an Active load or paste. Pure; unit-tested.
+fn pick_message(pending: &mut VecDeque<WorkerMessage>) -> Option<WorkerMessage> {
+    let mut target_idx = None;
+    for (i, msg) in pending.iter().enumerate() {
+        match msg {
+            WorkerMessage::Load(request) if request.priority == Priority::Active => {
+                target_idx = Some(i);
+                break;
+            }
+            WorkerMessage::Paste { .. } => {
+                target_idx = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let picked = target_idx.and_then(|index| pending.remove(index))?;
+    pending.retain(
+        |msg| !matches!(msg, WorkerMessage::Load(request) if request.priority == Priority::Preload),
+    );
+    Some(picked)
+}
+
+/// One active animation decoder. It lives on the dedicated animation worker
+/// and decodes strictly on demand: every request produces exactly one frame,
+/// and nothing decoded is retained. A request behind the decode frontier
+/// restarts the sequential decoder at frame 0.
+struct AnimationSession {
+    path: PathBuf,
+    request_id: u64,
+    /// Seek generation; requests from an older one are skipped.
+    generation: u64,
+    stream: crate::image_loader::AnimationStream,
+    uploader: crate::render::FrameUploader,
+    loop_count: crate::image_loader::LoopCount,
+    icc_lut: Option<Vec<u8>>,
+    width: u32,
+    height: u32,
+    /// Absolute index of the next frame the stream will yield.
+    next_index: usize,
+    /// Known total once the decoder reached the end.
+    total: Option<usize>,
+    truncated: bool,
+}
+
+/// Record a stream end without clobbering a total measured by an earlier
+/// pass: a re-opened decoder re-reads the same file and must end at the same
+/// frame. `failed` marks a decode error (an unconditional truncation).
+fn note_end(session: &mut AnimationSession, failed: bool) {
+    if failed {
+        session.truncated = true;
+    } else {
+        session.truncated |= session.stream.truncated;
+    }
+    if session.total.is_none() {
+        session.total = Some(session.next_index);
+    }
+}
+
+impl AnimationSession {
+    /// Decode, upload and send exactly frame `target`. Frames before it are
+    /// decoded and dropped (the codecs are sequential); a target behind the
+    /// frontier restarts the decoder at frame 0.
+    fn fetch_frame(&mut self, target: usize, res_tx: &mpsc::SyncSender<LoadResult>) {
+        if target < self.next_index {
+            let known_total = self.total;
+            let known_truncated = self.truncated;
+            self.stream = match crate::image_loader::open_animation(&self.path) {
+                Some(stream) => stream,
+                None => return,
+            };
+            self.stream.set_limited(false);
+            self.next_index = 0;
+            self.total = known_total;
+            self.truncated = known_truncated;
+        }
+
+        // Decode-drop everything before the target.
+        while self.next_index < target {
+            match self.stream.next_frame() {
+                Some(Ok(_)) => self.next_index += 1,
+                Some(Err(e)) => {
+                    log::warn!(
+                        "Animation frame decode failed after {} frame(s): {}",
+                        self.next_index,
+                        e
+                    );
+                    note_end(self, true);
+                    break;
+                }
+                None => {
+                    note_end(self, false);
+                    break;
+                }
+            }
+        }
+
+        if self.next_index > target {
+            // The stream ended before the target: report the real total so
+            // the playhead can clamp.
+            let _ = res_tx.send(LoadResult::AnimationEnd {
+                path: self.path.clone(),
+                request_id: self.request_id,
+                total: self.total.unwrap_or(self.next_index),
+            });
+            return;
+        }
+
+        match self.stream.next_frame() {
+            Some(Ok(frame)) => {
+                self.next_index += 1;
+                let image_frame = crate::image_loader::Frame {
+                    layers: vec![frame.rgba],
+                    delay: Some(frame.delay),
+                };
+                let render = self.uploader.build_frame(&image_frame);
+                let raw = image_frame
+                    .layers
+                    .into_iter()
+                    .next()
+                    .expect("animation frame has one layer");
+                let image = Arc::new(crate::render::RenderImage {
+                    width: self.width,
+                    height: self.height,
+                    is_cubemap: false,
+                    color_space: crate::image_loader::ColorSpace::Srgb,
+                    hdr: false,
+                    has_profile: self.icc_lut.is_some(),
+                    icc_lut: self.icc_lut.clone(),
+                    frames: vec![render],
+                    animation: Some(crate::image_loader::AnimationInfo {
+                        loop_count: self.loop_count,
+                        truncated: self.truncated,
+                        incomplete: false,
+                        streaming: self.total.is_none(),
+                        total_frames: self.total,
+                    }),
+                    window_start: target,
+                });
+                let _ = res_tx.send(LoadResult::AnimationFrame {
+                    path: self.path.clone(),
+                    request_id: self.request_id,
+                    index: target,
+                    image,
+                    rgba: Some(vec![vec![raw]]),
+                    total: self.total,
+                });
+            }
+            Some(Err(e)) => {
+                log::warn!(
+                    "Animation frame decode failed after {} frame(s): {}",
+                    self.next_index,
+                    e
+                );
+                note_end(self, true);
+                let _ = res_tx.send(LoadResult::AnimationEnd {
+                    path: self.path.clone(),
+                    request_id: self.request_id,
+                    total: self.total.unwrap_or(self.next_index),
+                });
+            }
+            None => {
+                note_end(self, false);
+                let _ = res_tx.send(LoadResult::AnimationEnd {
+                    path: self.path.clone(),
+                    request_id: self.request_id,
+                    total: self.total.unwrap_or(self.next_index),
+                });
+            }
+        }
+    }
+}
+
+/// Open the decoder session for an active animation and send frame 0.
+/// Returns false when the file is not an animation this worker handles; the
+/// caller then forwards the load to the image loader queue.
+#[allow(clippy::too_many_arguments)]
+fn open_animation_session(
+    session: &mut Option<AnimationSession>,
+    path: &Path,
+    request_id: u64,
+    generation: u64,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    tile_layout: &wgpu::BindGroupLayout,
+    max_dim: u32,
+    icc_cache: &mut crate::app::icc::IccCache,
+    res_tx: &mpsc::SyncSender<LoadResult>,
+    loader_tx: &mpsc::Sender<WorkerMessage>,
+    latest_req_id: Arc<std::sync::atomic::AtomicU64>,
+) -> bool {
+    if !animation_path(path) {
+        return false;
+    }
+
+    let Some(mut stream) = crate::image_loader::open_animation(path) else {
+        // A same-extension file without animation (plain PNG, still WebP):
+        // decode it as an ordinary image on the loader queue.
+        let _ = loader_tx.send(WorkerMessage::Load(LoadRequest {
+            path: path.to_path_buf(),
+            priority: Priority::Active,
+            request_id: latest_req_id.load(std::sync::atomic::Ordering::SeqCst),
+        }));
+        return false;
+    };
+    // The session decodes on demand and retains nothing; the one-shot caps
+    // would hard-stop long files mid-playback.
+    stream.set_limited(false);
+    let Some(first) = stream.next_frame() else {
+        return false;
+    };
+    let first = match first {
+        Ok(frame) => frame,
+        Err(e) => {
+            log::debug!("Animation decode failed for {:?}: {}", path, e);
+            return false;
+        }
+    };
+    let animated = stream.peek_more();
+    let loop_count = stream.loop_count();
+    let (width, height) = (first.width, first.height);
+    if width == 0 || height == 0 {
+        return false;
+    }
+
+    let icc_lut = icc_cache.lut_for_file(
+        path,
+        crate::image_loader::DecodedFormat::Rgba8,
+        crate::image_loader::ColorSpace::Srgb,
+    );
+    let render_ctx = crate::render::RenderContext {
+        device,
+        queue,
+        tile_layout,
+        max_dim,
+    };
+    let uploader = crate::render::FrameUploader::new(
+        &render_ctx,
+        width,
+        height,
+        crate::image_loader::DecodedFormat::Rgba8,
+        icc_lut.as_deref(),
+    );
+
+    let image_frame = crate::image_loader::Frame {
+        layers: vec![first.rgba],
+        delay: animated.then_some(first.delay),
+    };
+    let render = uploader.build_frame(&image_frame);
+    let first_raw = image_frame
+        .layers
+        .into_iter()
+        .next()
+        .expect("animation frame has one layer");
+
+    if !animated {
+        // A single-frame GIF is a still; send it directly.
+        let image = Arc::new(crate::render::RenderImage {
+            width,
+            height,
+            is_cubemap: false,
+            color_space: crate::image_loader::ColorSpace::Srgb,
+            hdr: false,
+            has_profile: icc_lut.is_some(),
+            icc_lut,
+            frames: vec![render],
+            animation: None,
+            window_start: 0,
+        });
+        let _ = res_tx.send(LoadResult::Loaded {
+            path: Some(path.to_path_buf()),
+            image,
+            rgba: Some(vec![vec![first_raw]]),
+        });
+        return true;
+    }
+
+    let image = Arc::new(crate::render::RenderImage {
+        width,
+        height,
+        is_cubemap: false,
+        color_space: crate::image_loader::ColorSpace::Srgb,
+        hdr: false,
+        has_profile: icc_lut.is_some(),
+        icc_lut: icc_lut.clone(),
+        frames: vec![render],
+        animation: Some(crate::image_loader::AnimationInfo {
+            loop_count,
+            truncated: false,
+            incomplete: false,
+            streaming: true,
+            total_frames: None,
+        }),
+        window_start: 0,
+    });
+    log::debug!(
+        "Worker opened animation {:?}: frame 0 ready",
+        path.file_name()
+    );
+    let _ = res_tx.send(LoadResult::Loaded {
+        path: Some(path.to_path_buf()),
+        image,
+        rgba: Some(vec![vec![first_raw]]),
+    });
+    *session = Some(AnimationSession {
+        path: path.to_path_buf(),
+        request_id,
+        generation,
+        stream,
+        uploader,
+        loop_count,
+        icc_lut,
+        width,
+        height,
+        next_index: 1,
+        total: None,
+        truncated: false,
+    });
+    true
+}
+
+/// Whether this extension routes to the animation worker.
+fn animation_path(path: &Path) -> bool {
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    matches!(extension.as_deref(), Some("gif" | "apng" | "webp" | "png"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::{PhotonApp, ZoomReset};
+
+    /// A GPU-less stand-in for a cached still image.
+    fn still_image(w: u32, h: u32) -> Arc<crate::render::RenderImage> {
+        Arc::new(crate::render::RenderImage {
+            width: w,
+            height: h,
+            is_cubemap: false,
+            color_space: crate::image_loader::ColorSpace::Srgb,
+            hdr: false,
+            has_profile: false,
+            icc_lut: None,
+            frames: vec![std::sync::Arc::new(crate::render::RenderFrame {
+                layers: vec![crate::render::Layer { tiles: Vec::new() }],
+                delay: None,
+            })],
+            animation: None,
+            window_start: 0,
+        })
+    }
 
     /// App with every image already in the texture cache, so `request_current`
     /// exercises the cached-load path without a worker or GPU device.
@@ -757,19 +1426,8 @@ mod tests {
         app.settings.zoom_reset = ZoomReset::DimensionChange;
         app.settings.scale_to_fit = false;
         for (name, w, h) in dims {
-            app.texture_cache.put(
-                PathBuf::from(name),
-                std::sync::Arc::new(crate::render::RenderImage {
-                    width: *w,
-                    height: *h,
-                    is_cubemap: false,
-                    color_space: crate::image_loader::ColorSpace::Srgb,
-                    hdr: false,
-                    has_profile: false,
-                    icc_lut: None,
-                    layers: vec![crate::render::Layer { tiles: Vec::new() }],
-                }),
-            );
+            app.texture_cache
+                .put(PathBuf::from(name), still_image(*w, *h));
         }
         app.images = dims.iter().map(|(n, _, _)| PathBuf::from(*n)).collect();
         app
@@ -948,21 +1606,204 @@ mod tests {
         assert!(app.is_loading, "the first image is being fetched");
 
         // Once the first image is in the cache, the cached-load path shows it.
-        app.texture_cache.put(
-            PathBuf::from("z.png"),
-            std::sync::Arc::new(crate::render::RenderImage {
-                width: 10,
-                height: 10,
-                is_cubemap: false,
-                color_space: crate::image_loader::ColorSpace::Srgb,
-                hdr: false,
-                has_profile: false,
-                icc_lut: None,
-                layers: vec![crate::render::Layer { tiles: Vec::new() }],
-            }),
-        );
+        app.texture_cache
+            .put(PathBuf::from("z.png"), still_image(10, 10));
         app.request_current();
         assert!(app.displayed_image.is_some());
         assert!(!app.is_loading);
+    }
+
+    /// A GPU-less stand-in for one decoded animation frame.
+    fn frame_image(index: usize) -> Arc<crate::render::RenderImage> {
+        Arc::new(crate::render::RenderImage {
+            width: 10,
+            height: 10,
+            is_cubemap: false,
+            color_space: crate::image_loader::ColorSpace::Srgb,
+            hdr: false,
+            has_profile: false,
+            icc_lut: None,
+            frames: vec![std::sync::Arc::new(crate::render::RenderFrame {
+                layers: vec![crate::render::Layer { tiles: Vec::new() }],
+                delay: Some(std::time::Duration::from_millis(100)),
+            })],
+            animation: Some(crate::image_loader::AnimationInfo {
+                loop_count: crate::image_loader::LoopCount::Infinite,
+                truncated: false,
+                incomplete: false,
+                streaming: true,
+                total_frames: None,
+            }),
+            window_start: index,
+        })
+    }
+
+    fn animation_app() -> PhotonApp {
+        let mut app = PhotonApp::new();
+        app.images = vec![PathBuf::from("a.gif")];
+        app.target_path = Some(PathBuf::from("a.gif"));
+        app.latest_req_id.store(7, Ordering::SeqCst);
+        app.displayed_image = Some(frame_image(0));
+        app.current_frame = 0;
+        app.animation_playing = true;
+        app.animation_frame_started = Some(std::time::Instant::now());
+        app
+    }
+
+    #[test]
+    fn animation_frame_stashes_the_next_frame() {
+        let mut app = animation_app();
+        app.animation_in_flight
+            .push_back((1, std::time::Instant::now()));
+
+        assert!(app.apply_animation_frame(
+            Path::new("a.gif"),
+            7,
+            1,
+            frame_image(1),
+            Some(vec![vec![vec![9, 9, 9, 9]]]),
+            None,
+        ));
+
+        let ready = app
+            .animation_ready
+            .front()
+            .expect("the successor is buffered");
+        assert_eq!(ready.index, 1);
+        assert_eq!(app.current_frame, 0, "the swap waits for the deadline");
+        assert_eq!(
+            app.displayed_image.as_ref().unwrap().window_start,
+            0,
+            "the current frame keeps displaying"
+        );
+        assert!(app.animation_in_flight.is_empty());
+    }
+
+    #[test]
+    fn stale_animation_frame_is_dropped() {
+        let mut app = animation_app();
+        assert!(!app.apply_animation_frame(
+            Path::new("other.gif"),
+            7,
+            1,
+            frame_image(1),
+            None,
+            None,
+        ));
+        assert!(app.animation_ready.is_empty());
+        assert_eq!(app.displayed_image.as_ref().unwrap().window_start, 0);
+    }
+
+    #[test]
+    fn seeked_animation_frame_jumps_on_arrival() {
+        let mut app = animation_app();
+        app.animation_playing = false;
+        app.animation_pending_seek = Some(7);
+
+        assert!(app.apply_animation_frame(
+            Path::new("a.gif"),
+            7,
+            7,
+            frame_image(7),
+            Some(vec![vec![vec![1, 2, 3, 4]]]),
+            None,
+        ));
+
+        assert_eq!(app.current_frame, 7);
+        assert_eq!(app.active_rgba.as_ref().unwrap().len(), 1);
+        assert!(app.animation_pending_seek.is_none());
+    }
+
+    #[test]
+    fn animation_frames_are_never_cached() {
+        let mut app = animation_app();
+        let (tx, rx) = mpsc::sync_channel(5);
+        app.load_receiver = Some(rx);
+        tx.send(crate::app::LoadResult::AnimationFrame {
+            path: PathBuf::from("a.gif"),
+            request_id: 7,
+            index: 1,
+            image: frame_image(1),
+            rgba: None,
+            total: None,
+        })
+        .expect("send");
+
+        app.check_load_complete(&egui::Context::default());
+
+        assert!(
+            app.texture_cache.is_empty(),
+            "animation frames live only in the display state"
+        );
+        assert_eq!(app.animation_ready.front().map(|f| f.index), Some(1));
+    }
+
+    /// A preloaded animation first frame: the same image with the animation
+    /// marked incomplete (the cache keeps exactly this, nothing more).
+    fn incomplete_frame_image(index: usize) -> Arc<crate::render::RenderImage> {
+        Arc::new(crate::render::RenderImage {
+            width: 10,
+            height: 10,
+            is_cubemap: false,
+            color_space: crate::image_loader::ColorSpace::Srgb,
+            hdr: false,
+            has_profile: false,
+            icc_lut: None,
+            frames: vec![std::sync::Arc::new(crate::render::RenderFrame {
+                layers: vec![crate::render::Layer { tiles: Vec::new() }],
+                delay: Some(std::time::Duration::from_millis(100)),
+            })],
+            animation: Some(crate::image_loader::AnimationInfo {
+                loop_count: crate::image_loader::LoopCount::Infinite,
+                truncated: false,
+                incomplete: true,
+                streaming: false,
+                total_frames: None,
+            }),
+            window_start: index,
+        })
+    }
+
+    #[test]
+    fn cached_first_frames_start_the_animation_on_the_animation_queue() {
+        let mut app = PhotonApp::new();
+        app.settings.scale_to_fit = false;
+        app.texture_cache
+            .put(PathBuf::from("a.gif"), incomplete_frame_image(0));
+        app.images = vec![PathBuf::from("a.gif")];
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.animation_sender = Some(tx);
+
+        app.request_current();
+
+        assert!(
+            app.displayed_image.is_some(),
+            "the cached frame shows first"
+        );
+        assert!(app.animation_upgrade, "the animation itself still loads");
+        match rx.try_recv() {
+            Ok(WorkerMessage::AnimationFetch { target, .. }) => {
+                assert_eq!(target, 0, "the animation worker decodes from frame 0")
+            }
+            _ => panic!("expected the animation queue to be asked for frame 0"),
+        }
+    }
+
+    #[test]
+    fn animation_end_sets_the_total() {
+        let mut app = animation_app();
+        let (tx, rx) = mpsc::sync_channel(5);
+        app.load_receiver = Some(rx);
+        tx.send(crate::app::LoadResult::AnimationEnd {
+            path: PathBuf::from("a.gif"),
+            request_id: 7,
+            total: 480,
+        })
+        .expect("send");
+
+        app.check_load_complete(&egui::Context::default());
+
+        assert_eq!(app.animation_total, Some(480));
+        assert!(app.animation_in_flight.is_empty());
     }
 }

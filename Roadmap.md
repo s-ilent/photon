@@ -84,8 +84,14 @@ Photon already models **layers** (DDS mip/array/cubemap). Add the orthogonal
 whole frame list — duplicate, process, swap in, push one undo entry — so they
 are frame-aware and undoable by construction.
 
-- [ ] Frame/page list per image: frame submenu (play/pause, next/prev, extract
-      current/all) and a page navigator strip.
+- [x] Frame/page list per image: animated GIF/APNG/WebP decode into the frame
+      axis, with play/pause, next/prev and an `N/M` counter in the info bar.
+      Small animations stay fully resident; large ones keep a bounded window
+      and fetch frames on demand (frame 0 displays immediately).
+      *(2026-10-18. Extract current/all, a dedicated page-navigator strip, and
+      multipage TIFF/ICO remain open; see Todo.md.)*
+- [ ] Frame-aware pixel edits: walk the whole frame list. Edits are disabled
+      while an animation is displayed for now.
 - [ ] **Undo/redo stack** for edits as whole-frame-list swaps (needed at minimum
       for crop and rotate). *Command-history dialog is out of scope.*
 - [ ] Pixel-format normalisation step on load so every operation sees a known

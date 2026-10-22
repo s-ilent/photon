@@ -5,8 +5,8 @@ use walkdir::WalkDir;
 /// directory walker (and reusable by the Open dialog). All entries must be
 /// lowercase; `is_supported_image` lowercases the extension before matching.
 pub(crate) const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "bmp", "tiff", "tif", "webp", "dds", "exr", "tga", "pnm", "pbm",
-    "pgm", "ppm", "ico", "cur", "hdr",
+    "png", "apng", "jpg", "jpeg", "gif", "bmp", "tiff", "tif", "webp", "dds", "exr", "tga", "pnm",
+    "pbm", "pgm", "ppm", "ico", "cur", "hdr",
 ];
 
 /// Scans directories for image files and provides fast indexing
@@ -74,6 +74,7 @@ mod tests {
     #[test]
     fn test_is_supported_image() {
         assert!(DirWalker::is_supported_image(Path::new("test.png")));
+        assert!(DirWalker::is_supported_image(Path::new("test.apng")));
         assert!(DirWalker::is_supported_image(Path::new("test.jpg")));
         assert!(DirWalker::is_supported_image(Path::new("test.PNG")));
         assert!(DirWalker::is_supported_image(Path::new("test.dds")));

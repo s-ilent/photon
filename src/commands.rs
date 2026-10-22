@@ -31,6 +31,10 @@ pub(crate) enum Command {
     ToggleSidebar,
     FitImage,
     ZoomActualSize,
+    // Animation playback (Roadmap.md §2).
+    PlayPauseAnimation,
+    PreviousFrame,
+    NextFrame,
     // Interactive edits (Roadmap.md §4).
     RotateLeft,
     RotateRight,
@@ -106,7 +110,10 @@ impl Command {
             | Command::ToggleFullscreen
             | Command::ToggleSidebar
             | Command::FitImage
-            | Command::ZoomActualSize => MenuGroup::View,
+            | Command::ZoomActualSize
+            | Command::PlayPauseAnimation
+            | Command::PreviousFrame
+            | Command::NextFrame => MenuGroup::View,
         }
     }
 
@@ -122,6 +129,7 @@ impl Command {
                 | Command::Grayscale
                 | Command::FitImage
                 | Command::CycleMouseMode
+                | Command::PlayPauseAnimation
         )
     }
 
@@ -187,6 +195,9 @@ impl Command {
             Command::PrevImage,
             Command::FitImage,
             Command::ZoomActualSize,
+            Command::PlayPauseAnimation,
+            Command::PreviousFrame,
+            Command::NextFrame,
             Command::CycleMouseMode,
             Command::ToggleSidebar,
             Command::ToggleFullscreen,
@@ -211,6 +222,9 @@ impl Command {
             Command::ToggleSidebar => "Toggle Sidebar",
             Command::FitImage => "Fit Image",
             Command::ZoomActualSize => "Actual Size",
+            Command::PlayPauseAnimation => "Play/Pause Animation",
+            Command::PreviousFrame => "Previous Frame",
+            Command::NextFrame => "Next Frame",
             Command::RotateLeft => "Rotate Left",
             Command::RotateRight => "Rotate Right",
             Command::Rotate180 => "Rotate 180°",
@@ -244,6 +258,9 @@ impl Command {
             Command::ToggleSidebar => "sidebar",
             Command::FitImage => "fit",
             Command::ZoomActualSize => "actual-size",
+            Command::PlayPauseAnimation => "play-pause",
+            Command::PreviousFrame => "prev-frame",
+            Command::NextFrame => "next-frame",
             Command::RotateLeft => "rotate-left",
             Command::RotateRight => "rotate-right",
             Command::Rotate180 => "rotate-180",
@@ -275,7 +292,7 @@ impl Command {
 pub(crate) fn default_bindings() -> &'static [(Command, Option<egui::KeyboardShortcut>)] {
     use egui::{Key, KeyboardShortcut, Modifiers};
 
-    static BINDINGS: [(Command, Option<KeyboardShortcut>); 28] = [
+    static BINDINGS: [(Command, Option<KeyboardShortcut>); 31] = [
         (
             Command::Open,
             Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::O)),
@@ -344,6 +361,9 @@ pub(crate) fn default_bindings() -> &'static [(Command, Option<egui::KeyboardSho
         (Command::ToggleSidebar, None),
         (Command::FitImage, None),
         (Command::ZoomActualSize, None),
+        (Command::PlayPauseAnimation, None),
+        (Command::PreviousFrame, None),
+        (Command::NextFrame, None),
         (Command::RotateLeft, None),
         (Command::RotateRight, None),
         (Command::Rotate180, None),
@@ -514,6 +534,9 @@ impl PhotonApp {
                 self.zoom = 1.0;
                 self.pan = egui::Vec2::ZERO;
             }
+            Command::PlayPauseAnimation => self.toggle_animation(),
+            Command::PreviousFrame => self.step_frame(-1),
+            Command::NextFrame => self.step_frame(1),
             Command::SaveSelectionAs => self.save_selection_as(),
             Command::RotateLeft => self.apply_edit(&[ImageOp::RotateLeft]),
             Command::RotateRight => self.apply_edit(&[ImageOp::RotateRight]),
@@ -537,23 +560,33 @@ impl PhotonApp {
     /// undo/redo and crop track their own preconditions.
     pub(crate) fn command_enabled(&self, command: Command) -> bool {
         let has_image = self.displayed_image.is_some() && self.error_overlay.is_none();
+        // Pixel edits flatten a frame list, so they are disabled while an
+        // animation is displayed (frame-aware editing is Roadmap §2 work).
+        let has_still = has_image && !self.is_animation();
         match command {
             Command::UndoEdit => self.edit_undo.can_undo(),
             Command::RedoEdit => self.edit_undo.can_redo(),
-            Command::CropToSelection => has_image && self.selection_image_rect.is_some(),
+            Command::CropToSelection => has_still && self.selection_image_rect.is_some(),
             Command::SaveSelectionAs => {
                 self.mode == crate::app::MouseMode::Select && self.selection_image_rect.is_some()
             }
             Command::FitImage | Command::ZoomActualSize => has_image,
             Command::ImageInformation => self.target_path.is_some(),
-            Command::SaveImageAs
-            | Command::RotateLeft
+            Command::PlayPauseAnimation | Command::PreviousFrame | Command::NextFrame => {
+                self.displayed_image.as_ref().is_some_and(|image| {
+                    image.is_animation()
+                        && !image.animation_incomplete()
+                        && self.animation_total.is_none_or(|total| total > 1)
+                })
+            }
+            Command::SaveImageAs => has_image,
+            Command::RotateLeft
             | Command::RotateRight
             | Command::Rotate180
             | Command::FlipHorizontal
             | Command::FlipVertical
             | Command::Grayscale
-            | Command::Negative => has_image,
+            | Command::Negative => has_still,
             _ => true,
         }
     }
@@ -676,10 +709,18 @@ mod tests {
     #[test]
     fn shortcut_hints_follow_the_binding_table() {
         let ctx = egui::Context::default();
-        assert!(Command::Open.shortcut_hint(&ctx, default_bindings()).contains('O'));
-        assert!(!Command::SaveImageAs.shortcut_hint(&ctx, default_bindings()).is_empty());
-        assert!(Command::OpenBatchConvert.shortcut_hint(&ctx, default_bindings()).is_empty());
-        assert!(Command::ToggleSidebar.shortcut_hint(&ctx, default_bindings()).is_empty());
+        assert!(Command::Open
+            .shortcut_hint(&ctx, default_bindings())
+            .contains('O'));
+        assert!(!Command::SaveImageAs
+            .shortcut_hint(&ctx, default_bindings())
+            .is_empty());
+        assert!(Command::OpenBatchConvert
+            .shortcut_hint(&ctx, default_bindings())
+            .is_empty());
+        assert!(Command::ToggleSidebar
+            .shortcut_hint(&ctx, default_bindings())
+            .is_empty());
         assert!(Command::Open
             .shortcut_text(&ctx, default_bindings())
             .is_some_and(|text| text.contains('O')));
@@ -695,11 +736,15 @@ mod tests {
             ("open".into(), Some("Ctrl+Shift+O".into())),
             ("fullscreen".into(), None),
         ]);
-        assert!(Command::Open.shortcut_hint(&ctx, &bindings).contains("Shift"));
+        assert!(Command::Open
+            .shortcut_hint(&ctx, &bindings)
+            .contains("Shift"));
         assert!(Command::Open
             .shortcut_text(&ctx, &bindings)
             .is_some_and(|text| text.contains("Shift")));
-        assert!(Command::ToggleFullscreen.shortcut_hint(&ctx, &bindings).is_empty());
+        assert!(Command::ToggleFullscreen
+            .shortcut_hint(&ctx, &bindings)
+            .is_empty());
         assert!(Command::ToggleFullscreen
             .shortcut_text(&ctx, &bindings)
             .is_none());
@@ -891,11 +936,9 @@ mod tests {
 
         // An explicit unbind clears every key of the command.
         let bindings = effective_bindings(&[("fullscreen".into(), None)]);
-        assert!(
-            bindings
-                .iter()
-                .all(|(c, s)| c != &Command::ToggleFullscreen || s.is_none())
-        );
+        assert!(bindings
+            .iter()
+            .all(|(c, s)| c != &Command::ToggleFullscreen || s.is_none()));
 
         // Unknown names and unparseable text leave the defaults in place.
         let bindings = effective_bindings(&[

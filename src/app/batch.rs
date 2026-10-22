@@ -306,7 +306,14 @@ fn write_converted(job: &ConversionJob, options: &SaveOptions, target: &Path) ->
         Err(e) => return FileStatus::Failed(e.to_string()),
     };
 
-    let Some(layer) = decoded.layers.into_iter().next() else {
+    // Batch conversion is single-image: an animated source flattens to its
+    // first frame, matching the first-frame-only decode options.
+    let Some(layer) = decoded
+        .frames
+        .into_iter()
+        .next()
+        .and_then(|frame| frame.layers.into_iter().next())
+    else {
         return FileStatus::Failed("decoded image has no layers".to_string());
     };
     let (rgba, width, height) =

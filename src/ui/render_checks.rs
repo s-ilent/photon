@@ -158,6 +158,43 @@ fn render_info_bar() {
     render("info_bar.png", [900.0, 40.0], |ui| {
         egui::Panel::bottom("info").show(ui, |ui| app.ui_info_bar(ui));
     });
+
+    // Animated image: the transport replaces the layer selector.
+    let mut anim = PhotonApp::new();
+    anim.images = vec![std::path::PathBuf::from("clips/loading_spinner.gif")];
+    anim.image_dimensions = Some((256, 256));
+    anim.current_color_space = Some(crate::image_loader::ColorSpace::Srgb);
+    anim.displayed_image = Some(std::sync::Arc::new(crate::render::RenderImage {
+        width: 256,
+        height: 256,
+        is_cubemap: false,
+        color_space: crate::image_loader::ColorSpace::Srgb,
+        hdr: false,
+        has_profile: false,
+        icc_lut: None,
+        frames: (0..48)
+            .map(|_| {
+                std::sync::Arc::new(crate::render::RenderFrame {
+                    layers: vec![crate::render::Layer { tiles: Vec::new() }],
+                    delay: Some(std::time::Duration::from_millis(50)),
+                })
+            })
+            .collect(),
+        animation: Some(crate::image_loader::AnimationInfo {
+            loop_count: crate::image_loader::LoopCount::Infinite,
+            truncated: false,
+            incomplete: false,
+            streaming: false,
+            total_frames: Some(48),
+        }),
+        window_start: 0,
+    }));
+    anim.current_frame = 11;
+    anim.animation_total = Some(48);
+    anim.animation_playing = true;
+    render("info_bar_animation.png", [900.0, 40.0], |ui| {
+        egui::Panel::bottom("info").show(ui, |ui| anim.ui_info_bar(ui));
+    });
 }
 
 // --- Main-window chrome -----------------------------------------------------

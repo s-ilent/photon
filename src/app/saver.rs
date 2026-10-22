@@ -134,6 +134,17 @@ impl PhotonApp {
         let source = (!self.is_pasted)
             .then(|| self.images.get(self.current_index).cloned())
             .flatten();
+        // Saving an animation writes the displayed frame only; say so instead
+        // of silently flattening.
+        let frame_note = if self.is_animation() && self.frame_count() > 1 {
+            format!(
+                " (frame {} of {})",
+                self.current_frame + 1,
+                self.frame_count()
+            )
+        } else {
+            String::new()
+        };
 
         let (tx, rx) = channel();
         self.save_status_receiver = Some(rx);
@@ -145,10 +156,13 @@ impl PhotonApp {
                 None
             };
             let result = match encode_to_path(&path, &rgba, width, height, metadata.as_ref()) {
-                Ok(()) => Ok(path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| path.display().to_string())),
+                Ok(()) => Ok(format!(
+                    "{}{}",
+                    path.file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path.display().to_string()),
+                    frame_note
+                )),
                 Err(e) => {
                     log::error!("Failed to save image to {:?}: {}", path, e);
                     Err(e)

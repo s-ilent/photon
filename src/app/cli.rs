@@ -476,12 +476,17 @@ mod tests {
                     hdr: false,
                     has_profile: false,
                     icc_lut: None,
-                    layers: vec![crate::render::Layer { tiles: Vec::new() }],
+                    frames: vec![std::sync::Arc::new(crate::render::RenderFrame {
+                        layers: vec![crate::render::Layer { tiles: Vec::new() }],
+                        delay: None,
+                    })],
+                    animation: None,
+                    window_start: 0,
                 }),
             );
         }
         app.request_current();
-        app.active_rgba = Some(vec![vec![100; 8 * 8 * 4]]);
+        app.active_rgba = Some(vec![vec![vec![100; 8 * 8 * 4]]]);
         app
     }
 

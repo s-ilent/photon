@@ -128,6 +128,7 @@ impl PhotonApp {
             let rect = image_screen_rect.translate(offset);
             let callback = crate::render::DrawImageCallback::new(
                 image.clone(),
+                self.current_frame,
                 self.current_layer,
                 sharp,
                 tint,
@@ -143,8 +144,11 @@ impl PhotonApp {
         // load has no sample — the readout simply stays hidden.
         self.hovered_pixel = response.hover_pos().and_then(|pos| {
             let (px, py) = view::image_pixel_at(pos, image_screen_rect, self.zoom, img_w, img_h)?;
-            let layers = self.active_rgba.as_ref()?;
-            let rgba = layers.get(self.current_layer).or_else(|| layers.last())?;
+            let frames = self.active_rgba.as_ref()?;
+            let window_start = self.displayed_image.as_ref()?.window_start;
+            let local = self.current_frame.checked_sub(window_start)?;
+            let frame = frames.get(local)?;
+            let rgba = frame.get(self.current_layer).or_else(|| frame.last())?;
             let idx = (py as usize * img_w as usize + px as usize) * 4;
             let sample = rgba.get(idx..idx + 4)?;
             Some(HoveredPixel {
@@ -484,7 +488,10 @@ impl PhotonApp {
             };
             Arc::new(crate::render::build_render_image(
                 &ctx,
-                vec![image.pixels.clone()],
+                &[crate::image_loader::Frame {
+                    layers: vec![image.pixels.clone()],
+                    delay: None,
+                }],
                 crate::render::RenderImageSpec {
                     width,
                     height,
@@ -492,13 +499,17 @@ impl PhotonApp {
                     format: crate::image_loader::DecodedFormat::Rgba8,
                     color_space,
                     icc_lut,
+                    animation: None,
                 },
             ))
         };
 
         let dimensions_changed = self.image_dimensions != Some((width, height));
         self.displayed_image = Some(built);
+        self.current_frame = 0;
         self.current_layer = 0;
+        self.animation_playing = false;
+        self.animation_frame_started = None;
         self.layers_are_cubemap = false;
         self.image_dimensions = Some((width, height));
         self.is_loading = false;
@@ -512,7 +523,7 @@ impl PhotonApp {
             self.pasted_rgba = Some(image.pixels);
         } else {
             self.pasted_rgba = None;
-            self.active_rgba = Some(vec![image.pixels]);
+            self.active_rgba = Some(vec![vec![image.pixels]]);
         }
 
         // Re-fit when the edit changed the dimensions (rotate/crop), following

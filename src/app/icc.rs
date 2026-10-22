@@ -192,7 +192,7 @@ mod tests {
         let profile = qcms::Profile::new_sRGB();
         let lut = build_lut_from_profile(&profile).expect("sRGB LUT");
         assert_eq!(lut.len(), (LUT_GRID * LUT_GRID * LUT_GRID * 4) as usize);
-        assert!(lut.chunks_exact(4).all(|px| px[3] == 255));
+        assert!(lut.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
 
         for b in 0..LUT_GRID {
             for g in 0..LUT_GRID {

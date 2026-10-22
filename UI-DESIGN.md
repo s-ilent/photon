@@ -19,7 +19,7 @@ The classic desktop three-region model:
 | Top | `MenuBar` + `TopBottomPanel::top` | Menu bar, toolbar buttons |
 | Left | `SidePanel::left` | File list — navigation only |
 | Centre | `CentralPanel` | The image canvas — the workspace |
-| Bottom | `TopBottomPanel::bottom` | Info bar: index, filename, dimensions, zoom, colour space, pixel readout, status messages |
+| Bottom | `TopBottomPanel::bottom` | Info bar: index, filename, dimensions, zoom, colour space, pixel readout, animation transport, status messages |
 
 Rules:
 
@@ -48,7 +48,7 @@ Placement rule for a new command — ask what it touches:
 | File | Files, or opens a tool window? | Open…, Save As…, Save Selection As…, Convert…, Image Information…, Settings… |
 | Edit | The edit history, or the clipboard? | Undo Edit, Redo Edit, Copy, Paste |
 | Image | The current image's pixels? | Rotate ×3, Flip ×2, Crop to Selection, Grayscale, Negative |
-| View | The viewport or app state? | Next/Previous, Fit Image, Actual Size, Cycle Mouse Mode, Toggle Sidebar, Toggle Fullscreen (+ zoom/window actions) |
+| View | The viewport or app state? | Next/Previous, Fit Image, Actual Size, Play/Pause Animation, Previous/Next Frame, Cycle Mouse Mode, Toggle Sidebar, Toggle Fullscreen (+ zoom/window actions) |
 
 - Sections hold 2–5 related items, separated by the section flag. No more
   separators than content.
@@ -121,6 +121,12 @@ Placement rule for a new command — ask what it touches:
 
 - Bottom-bar status messages are plain text — no colour; colour is reserved
   for extreme errors.
+- Animation playback is readout, not chrome: the frame counter is plain text,
+  and the previous / play-pause / next controls are icon buttons with
+  tooltips. They appear only while an animated image is displayed, pinned to
+  the right edge beside the mouse-mode readout so a long total can never be
+  clipped; the transport is disabled until a preloaded first frame has been
+  upgraded.
 - One status line at a time; a new message replaces the old.
 - Load failures land in the centre overlay, classified unsupported-format vs
   error. No dialog storms.

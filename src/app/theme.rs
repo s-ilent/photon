@@ -597,7 +597,8 @@ mod tests {
             });
             app.sync_system_theme(&ctx);
             let active = palette(&ctx);
-            let _ = ctx.end_pass();
+            let mut output = ctx.end_pass();
+            output.textures_delta.clear();
             active
         };
 

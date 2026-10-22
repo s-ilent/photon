@@ -93,7 +93,8 @@ mod tests {
         };
         ctx.begin_pass(raw);
         let commands = take_commands(&ctx, commands::default_bindings());
-        let _ = ctx.end_pass();
+        let mut output = ctx.end_pass();
+        output.textures_delta.clear();
         commands
     }
 
@@ -138,7 +139,8 @@ mod tests {
             take_commands(&ctx, commands::default_bindings()).is_empty(),
             "an image paste must not dispatch the text Paste command"
         );
-        let _ = ctx.end_pass();
+        let mut output = ctx.end_pass();
+        output.textures_delta.clear();
     }
 
     /// Fallback for backends that deliver the raw key instead of rewriting it.

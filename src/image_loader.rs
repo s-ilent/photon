@@ -1,12 +1,29 @@
 use std::path::Path;
+use std::time::Duration;
 
 use ::image::metadata::Orientation;
-use ::image::ImageDecoder;
+use ::image::{AnimationDecoder, ImageDecoder, ImageFormat};
 
 /// Upper bound on decoded layers per file. Texture arrays can be arbitrarily
 /// deep; decoding/uploading every layer of a huge array would exhaust memory.
 /// Cubemaps (6 faces) are nowhere near this.
 const MAX_DECODED_LAYERS: u32 = 64;
+
+/// One-shot animation decode budget. A 1080p RGBA frame is ~8 MiB, so an
+/// unbounded eager frame list is a memory bomb. The windowed playback session
+/// disables these caps (`set_limited(false)`) because it keeps one window.
+const MAX_ANIMATION_FRAMES: usize = 512;
+const MAX_ANIMATION_BYTES: usize = 256 * 1024 * 1024;
+
+/// How many frames of an animation a decode returns. Every app path takes the
+/// first frame — playback streams frame by frame — but a full-list decode
+/// stays available for tests and batch-style callers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum AnimationMode {
+    AllFrames,
+    FirstFrameOnly,
+}
 
 /// The transfer function of an image's stored bytes.
 ///
@@ -48,6 +65,51 @@ pub enum DecodedFormat {
     Float16,
 }
 
+/// How many times an animation plays. Mirrors `image`'s `LoopCount` without
+/// leaking the codec crate into the render/UI layers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopCount {
+    Infinite,
+    /// Total plays, including the first pass.
+    Finite(u32),
+}
+
+impl From<::image::metadata::LoopCount> for LoopCount {
+    fn from(value: ::image::metadata::LoopCount) -> Self {
+        match value {
+            ::image::metadata::LoopCount::Infinite => LoopCount::Infinite,
+            ::image::metadata::LoopCount::Finite(n) => LoopCount::Finite(n.get()),
+        }
+    }
+}
+
+/// One frame/page of an image. Still images and DDS files have exactly one
+/// frame; animation formats have one layer per frame (the composited canvas).
+#[derive(Debug, Clone)]
+pub struct Frame {
+    /// Layers of this frame: cubemap faces / array entries, or one buffer for
+    /// an animation frame.
+    pub layers: Vec<Vec<u8>>,
+    /// Display duration, `Some` for animation frames only.
+    pub delay: Option<Duration>,
+}
+
+/// Animation state shared by the decoder, render image and playback clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnimationInfo {
+    pub loop_count: LoopCount,
+    /// Decoding stopped at a frame/byte cap; the frame list is a prefix.
+    pub truncated: bool,
+    /// Only the first frame was decoded (preload); an active load completes it.
+    pub incomplete: bool,
+    /// More frames exist beyond the loaded window. Playback holds at the
+    /// window frontier until another window is fetched.
+    pub streaming: bool,
+    /// Total frame count once the decoder has reached the end; `None` while a
+    /// streamed animation has not been decoded that far.
+    pub total_frames: Option<usize>,
+}
+
 /// Decode-time capabilities. `allow_bc` requests keeping BC-compressed DDS
 /// surfaces compressed; `max_dim` is the GPU's per-texture limit, above which a
 /// compressed image falls back to the CPU path so it can be chunked.
@@ -55,35 +117,44 @@ pub enum DecodedFormat {
 pub struct DecodeOptions {
     pub allow_bc: bool,
     pub max_dim: u32,
+    /// Full frame list for the displayed image; first frame for preloads and
+    /// every non-viewer caller (batch, clipboard fallback, save).
+    pub animation: AnimationMode,
 }
 
 impl DecodeOptions {
     /// Always decode to RGBA8 — the batch/clipboard/save callers need pixels.
+    /// Animations yield their first frame so those callers stay single-image.
     pub fn cpu() -> Self {
         Self {
             allow_bc: false,
             max_dim: u32::MAX,
+            animation: AnimationMode::FirstFrameOnly,
         }
     }
 }
 
-/// Decoded pixels of an image file: one buffer per layer (cubemap face or
-/// texture-array entry), all sharing `width`/`height`. Ordinary images have
-/// exactly one layer. The buffer layout is [`DecodedImage::format`] — RGBA8, or
-/// still-block-compressed BC bytes for a DDS loaded with [`DecodeOptions::allow_bc`].
+/// Decoded pixels of an image file. `frames` is the page axis; each frame
+/// carries the layer axis (cubemap face / texture-array entry). Ordinary still
+/// images are one frame with one layer, DDS is one frame with N layers, and an
+/// animation is N frames with one layer each. The buffer layout is
+/// [`DecodedImage::format`] — RGBA8, or still-block-compressed BC bytes for a
+/// DDS loaded with [`DecodeOptions::allow_bc`].
 pub struct DecodedImage {
-    pub layers: Vec<Vec<u8>>,
+    pub frames: Vec<Frame>,
     pub width: u32,
     pub height: u32,
     /// True when the layers are cubemap faces (drives face labels in the UI).
     pub is_cubemap: bool,
-    /// How the bytes in `layers` are stored (RGBA8 or a BC layout).
+    /// How the bytes in `frames` are stored (RGBA8 or a BC layout).
     pub format: DecodedFormat,
     /// The transfer function of the stored bytes; see [`ColorSpace`].
     pub color_space: ColorSpace,
     /// Display LUT built by the loader worker for a profile-carrying 8-bit
     /// sRGB source: RGBA8, alpha 255, 33³ grid. `None` otherwise.
     pub icc_lut: Option<Vec<u8>>,
+    /// Animation metadata; `None` for still images and single-frame files.
+    pub animation: Option<AnimationInfo>,
 }
 
 /// Typed decode failure, replacing the old `Result<_, String>` + string-prefix
@@ -190,6 +261,13 @@ pub fn load_image_opts(path: &Path, opts: DecodeOptions) -> Result<DecodedImage,
         .with_guessed_format()
         .map_err(|e| DecodeError::UnknownFormat(e.to_string()))?;
 
+    // Animated GIF/APNG/WebP take the frame decoder. A failed animation parse
+    // falls back to the still path below, which also keeps 16-bit APNG and
+    // other still-only PNG variants working.
+    if let Some(decoded) = load_animation(path, img_reader.format(), opts) {
+        return Ok(decoded);
+    }
+
     let mut decoder = img_reader
         .into_decoder()
         .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
@@ -210,23 +288,388 @@ pub fn load_image_opts(path: &Path, opts: DecodeOptions) -> Result<DecodedImage,
     // half-float rather than clamping it through 8-bit.
     let (layers, format) = if color_space == ColorSpace::Linear {
         let rgba = img.into_rgba32f();
-        (
-            vec![pack_f16_rgba(rgba.as_raw())],
-            DecodedFormat::Float16,
-        )
+        (vec![pack_f16_rgba(rgba.as_raw())], DecodedFormat::Float16)
     } else {
         (vec![img.to_rgba8().into_raw()], DecodedFormat::Rgba8)
     };
 
     Ok(DecodedImage {
-        layers,
+        frames: vec![Frame {
+            layers,
+            delay: None,
+        }],
         width: w,
         height: h,
         is_cubemap: false,
         format,
         color_space,
         icc_lut: None,
+        animation: None,
     })
+}
+
+/// One decoded animation frame as it leaves the decoder, before it becomes a
+/// [`Frame`].
+pub struct StreamFrame {
+    pub rgba: Vec<u8>,
+    pub delay: Duration,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A pull-based animation decoder. The loader worker holds one to deliver the
+/// first frame and then stream the rest; the non-streaming decoders drain it.
+pub struct AnimationStream {
+    frames: Box<dyn Iterator<Item = ::image::ImageResult<::image::Frame>>>,
+    loop_count: LoopCount,
+    orientation: Orientation,
+    width: u32,
+    height: u32,
+    frames_read: usize,
+    bytes: usize,
+    peeked: Option<::image::Frame>,
+    /// Decode stopped at a cap or a later frame failed; the prefix is usable.
+    pub truncated: bool,
+    /// Apply the frame/byte caps. The windowed worker turns this off because
+    /// it discards frames as it goes; one-shot callers keep it on.
+    limited: bool,
+    done: bool,
+}
+
+impl AnimationStream {
+    pub fn loop_count(&self) -> LoopCount {
+        self.loop_count
+    }
+
+    /// Frames yielded so far.
+    pub fn frames_read(&self) -> usize {
+        self.frames_read
+    }
+
+    /// Disable the one-shot frame/byte caps. Only the windowed playback path
+    /// uses this: it never keeps more than one window, so total frames do not
+    /// translate into memory.
+    pub fn set_limited(&mut self, limited: bool) {
+        self.limited = limited;
+    }
+
+    /// Decode the next frame under the frame/byte budget. `None` means the
+    /// stream ended or a cap was reached (`truncated` says which).
+    pub fn next_frame(&mut self) -> Option<Result<StreamFrame, DecodeError>> {
+        if self.done {
+            return None;
+        }
+        let item = match self.peeked.take() {
+            Some(frame) => Some(Ok(frame)),
+            None => self.frames.next(),
+        };
+        let frame = match item {
+            Some(Ok(frame)) => frame,
+            Some(Err(e)) => {
+                if self.frames_read == 0 {
+                    return Some(Err(DecodeError::UnsupportedFormat(e.to_string())));
+                }
+                log::warn!(
+                    "Animation frame decode failed after {} frame(s): {}",
+                    self.frames_read,
+                    e
+                );
+                self.truncated = true;
+                self.done = true;
+                return None;
+            }
+            None => {
+                self.done = true;
+                return None;
+            }
+        };
+
+        let delay = Duration::from(frame.delay());
+        let (raw, width, height) = orient_rgba(frame.into_buffer(), self.orientation);
+        let len = raw.len();
+
+        // Always keep the first frame; a later frame that would overflow the
+        // budget is dropped and marks the stream truncated.
+        if self.limited
+            && self.frames_read > 0
+            && (self.frames_read >= MAX_ANIMATION_FRAMES
+                || self.bytes.saturating_add(len) > MAX_ANIMATION_BYTES)
+        {
+            self.truncated = true;
+            self.done = true;
+            return None;
+        }
+        if self.frames_read == 0 {
+            self.width = width;
+            self.height = height;
+        } else if (width, height) != (self.width, self.height) {
+            log::warn!(
+                "Animation frame size changed to {}x{}; stopping",
+                width,
+                height
+            );
+            self.truncated = true;
+            self.done = true;
+            return None;
+        }
+
+        self.frames_read += 1;
+        self.bytes = self.bytes.saturating_add(len);
+        Some(Ok(StreamFrame {
+            rgba: raw,
+            delay,
+            width,
+            height,
+        }))
+    }
+
+    /// Decode one frame into the peek slot, so a caller can tell an animation
+    /// from a still without losing that frame. Only valid on a fresh stream.
+    pub fn peek_more(&mut self) -> bool {
+        if self.peeked.is_some() {
+            return true;
+        }
+        if self.done {
+            return false;
+        }
+        match self.frames.next() {
+            Some(Ok(frame)) => {
+                self.peeked = Some(frame);
+                true
+            }
+            Some(Err(e)) => {
+                log::warn!("Animation peek failed: {}", e);
+                self.truncated = true;
+                self.done = true;
+                false
+            }
+            None => {
+                self.done = true;
+                false
+            }
+        }
+    }
+}
+
+/// Open an animation-capable file as a pull-based frame stream. Returns `None`
+/// when the format carries no animation or the header is unreadable; the
+/// caller then falls back to the still decoder.
+pub fn open_animation(path: &Path) -> Option<AnimationStream> {
+    let file = std::fs::File::open(path).ok()?;
+    let reader = std::io::BufReader::new(file);
+    let img_reader = ::image::ImageReader::new(reader)
+        .with_guessed_format()
+        .ok()?;
+    let format = img_reader.format()?;
+    open_animation_format(path, format)
+}
+
+fn open_animation_format(path: &Path, format: ImageFormat) -> Option<AnimationStream> {
+    let file = std::fs::File::open(path).ok()?;
+    let reader = std::io::BufReader::new(file);
+
+    let (frames, loop_count, orientation): (
+        Box<dyn Iterator<Item = ::image::ImageResult<::image::Frame>>>,
+        LoopCount,
+        Orientation,
+    ) = match format {
+        ImageFormat::Gif => {
+            let decoder = ::image::codecs::gif::GifDecoder::new(reader)
+                .map_err(|e| log::debug!("GIF animation parse failed for {:?}: {}", path, e))
+                .ok()?;
+            let loop_count = LoopCount::from(decoder.loop_count());
+            (
+                Box::new(decoder.into_frames()),
+                loop_count,
+                Orientation::NoTransforms,
+            )
+        }
+        ImageFormat::WebP => {
+            let mut decoder = ::image::codecs::webp::WebPDecoder::new(reader)
+                .map_err(|e| log::debug!("WebP animation parse failed for {:?}: {}", path, e))
+                .ok()?;
+            if !decoder.has_animation() {
+                return None;
+            }
+            let loop_count = LoopCount::from(decoder.loop_count());
+            // Animated WebP carries Exif at file level; every frame is rotated
+            // the same way, so the dimensions stay consistent.
+            let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+            (Box::new(decoder.into_frames()), loop_count, orientation)
+        }
+        ImageFormat::Png => {
+            let decoder = ::image::codecs::png::PngDecoder::new(reader)
+                .map_err(|e| log::debug!("PNG animation parse failed for {:?}: {}", path, e))
+                .ok()?;
+            if !decoder.is_apng().unwrap_or(false) {
+                return None;
+            }
+            let decoder = decoder
+                .apng()
+                .map_err(|e| log::debug!("APNG parse failed for {:?}: {}", path, e))
+                .ok()?;
+            let loop_count = LoopCount::from(decoder.loop_count());
+            (
+                Box::new(decoder.into_frames()),
+                loop_count,
+                Orientation::NoTransforms,
+            )
+        }
+        _ => return None,
+    };
+
+    Some(AnimationStream {
+        frames,
+        loop_count,
+        orientation,
+        width: 0,
+        height: 0,
+        frames_read: 0,
+        bytes: 0,
+        peeked: None,
+        truncated: false,
+        limited: true,
+        done: false,
+    })
+}
+
+/// Decode one frame by absolute index without keeping the list. Used by
+/// copy/save when the frame is outside the resident window. GIF/APNG/WebP are
+/// sequential, so reaching frame N decodes the prefix and drops it.
+pub fn load_frame(path: &Path, target: usize) -> Result<(Vec<u8>, u32, u32), DecodeError> {
+    if let Some(mut stream) = open_animation(path) {
+        // Copy decodes one frame at a time; the one-shot total cap would
+        // reject frames deep into a long animation.
+        stream.set_limited(false);
+        let mut index = 0usize;
+        while let Some(item) = stream.next_frame() {
+            let frame = item?;
+            if index == target {
+                return Ok((frame.rgba, frame.width, frame.height));
+            }
+            index += 1;
+        }
+        return Err(DecodeError::InvalidData(format!(
+            "frame {} not found (stream ended after {})",
+            target,
+            stream.frames_read()
+        )));
+    }
+
+    let decoded = load_image_opts(path, DecodeOptions::cpu())?;
+    let frame = decoded
+        .frames
+        .first()
+        .ok_or_else(|| DecodeError::InvalidData("decoded image has no frames".to_string()))?;
+    let layer = frame
+        .layers
+        .first()
+        .ok_or_else(|| DecodeError::InvalidData("decoded image has no layers".to_string()))?;
+    Ok((layer.clone(), decoded.width, decoded.height))
+}
+
+/// Decode a whole animation (or its first frame) into [`DecodedImage`]. The
+/// non-viewer callers use this; the loader worker streams with
+/// [`open_animation`] instead.
+fn load_animation(
+    path: &Path,
+    format: Option<ImageFormat>,
+    opts: DecodeOptions,
+) -> Option<DecodedImage> {
+    let mut stream = open_animation_format(path, format?)?;
+    let first = match stream.next_frame()? {
+        Ok(frame) => frame,
+        Err(e) => {
+            log::debug!("Animation decode failed for {:?}: {}", path, e);
+            return None;
+        }
+    };
+
+    if opts.animation == AnimationMode::FirstFrameOnly {
+        let more = stream.peek_more();
+        let animation = more.then_some(AnimationInfo {
+            loop_count: stream.loop_count(),
+            truncated: false,
+            incomplete: true,
+            streaming: false,
+            total_frames: None,
+        });
+        return Some(DecodedImage {
+            frames: vec![Frame {
+                layers: vec![first.rgba],
+                delay: animation.is_some().then_some(first.delay),
+            }],
+            width: first.width,
+            height: first.height,
+            is_cubemap: false,
+            format: DecodedFormat::Rgba8,
+            color_space: ColorSpace::Srgb,
+            icc_lut: None,
+            animation,
+        });
+    }
+
+    let (width, height) = (first.width, first.height);
+    let mut raw_frames = vec![first];
+    let mut truncated = stream.truncated;
+    while let Some(item) = stream.next_frame() {
+        match item {
+            Ok(frame) => raw_frames.push(frame),
+            Err(e) => {
+                log::warn!(
+                    "Animation frame decode failed after {} frame(s): {}",
+                    raw_frames.len(),
+                    e
+                );
+                truncated = true;
+                break;
+            }
+        }
+    }
+    truncated |= stream.truncated;
+
+    let animation = if raw_frames.len() > 1 || truncated {
+        Some(AnimationInfo {
+            loop_count: stream.loop_count(),
+            truncated,
+            incomplete: false,
+            streaming: false,
+            total_frames: (!truncated).then_some(raw_frames.len()),
+        })
+    } else {
+        None
+    };
+    let frames: Vec<Frame> = raw_frames
+        .into_iter()
+        .map(|frame| Frame {
+            layers: vec![frame.rgba],
+            delay: animation.is_some().then_some(frame.delay),
+        })
+        .collect();
+
+    Some(DecodedImage {
+        frames,
+        width,
+        height,
+        is_cubemap: false,
+        format: DecodedFormat::Rgba8,
+        color_space: ColorSpace::Srgb,
+        icc_lut: None,
+        animation,
+    })
+}
+
+/// Apply an Exif orientation to one animation frame and return the packed
+/// RGBA bytes plus the (possibly swapped) dimensions.
+fn orient_rgba(buffer: ::image::RgbaImage, orientation: Orientation) -> (Vec<u8>, u32, u32) {
+    if orientation == Orientation::NoTransforms {
+        let (w, h) = buffer.dimensions();
+        return (buffer.into_raw(), w, h);
+    }
+    let mut image = ::image::DynamicImage::ImageRgba8(buffer);
+    image.apply_orientation(orientation);
+    let (w, h) = (image.width(), image.height());
+    (image.to_rgba8().into_raw(), w, h)
 }
 
 /// Pack interleaved f32 RGBA into little-endian `f16` bytes — the layout
@@ -281,13 +724,17 @@ fn load_dds(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeErro
                 layers.push(data.to_vec());
             }
             return Ok(DecodedImage {
-                layers,
+                frames: vec![Frame {
+                    layers,
+                    delay: None,
+                }],
                 width: w,
                 height: h,
                 is_cubemap,
                 format: DecodedFormat::Bc(kind),
                 color_space,
                 icc_lut: None,
+                animation: None,
             });
         }
     }
@@ -313,13 +760,17 @@ fn load_dds(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeErro
         }
         let layers = raw.chunks_exact(layer_floats).map(pack_f16_rgba).collect();
         return Ok(DecodedImage {
-            layers,
+            frames: vec![Frame {
+                layers,
+                delay: None,
+            }],
             width: w,
             height: h,
             is_cubemap,
             format: DecodedFormat::Float16,
             color_space,
             icc_lut: None,
+            animation: None,
         });
     }
 
@@ -344,13 +795,17 @@ fn load_dds(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeErro
     let layers = raw.chunks_exact(layer_bytes).map(<[u8]>::to_vec).collect();
 
     Ok(DecodedImage {
-        layers,
+        frames: vec![Frame {
+            layers,
+            delay: None,
+        }],
         width: w,
         height: h,
         is_cubemap,
         format: DecodedFormat::Rgba8,
         color_space,
         icc_lut: None,
+        animation: None,
     })
 }
 
@@ -465,9 +920,9 @@ mod tests {
 
         let decoded = load_image(&path).expect("load_image ok");
         assert_eq!((decoded.width, decoded.height), (w, h));
-        assert_eq!(decoded.layers.len(), 1);
-        assert_eq!(decoded.layers[0], pixels);
-        assert!(!decoded.layers[0].is_empty());
+        assert_eq!(decoded.frames[0].layers.len(), 1);
+        assert_eq!(decoded.frames[0].layers[0], pixels);
+        assert!(!decoded.frames[0].layers[0].is_empty());
     }
 
     /// Build a 6-face cubemap DDS with distinct faces and verify `load_image`
@@ -503,7 +958,7 @@ mod tests {
 
         let decoded = load_image(&path).expect("load_image ok");
         assert_eq!((decoded.width, decoded.height), (w, h));
-        assert_eq!(decoded.layers, faces);
+        assert_eq!(decoded.frames[0].layers, faces);
         assert!(decoded.is_cubemap);
     }
 
@@ -538,7 +993,7 @@ mod tests {
 
         let decoded = load_image(&path).expect("load_image ok");
         assert_eq!((decoded.width, decoded.height), (w, h));
-        assert_eq!(decoded.layers, layers_px);
+        assert_eq!(decoded.frames[0].layers, layers_px);
         assert!(!decoded.is_cubemap);
     }
 
@@ -655,9 +1110,9 @@ mod tests {
 
         let decoded = load_image(&path).expect("load_image ok");
         assert_eq!((decoded.width, decoded.height), (w, h));
-        assert_eq!(decoded.layers.len(), 1);
+        assert_eq!(decoded.frames[0].layers.len(), 1);
         assert_eq!(
-            decoded.layers[0], pixels,
+            decoded.frames[0].layers[0], pixels,
             "no-Exif pixels must be untouched"
         );
         assert!(!decoded.is_cubemap);
@@ -682,7 +1137,7 @@ mod tests {
         assert_eq!((decoded.width, decoded.height), (h, w));
 
         // Every source pixel survives, just relocated.
-        let mut got: Vec<[u8; 4]> = decoded.layers[0]
+        let mut got: Vec<[u8; 4]> = decoded.frames[0].layers[0]
             .chunks(4)
             .map(|p| [p[0], p[1], p[2], p[3]])
             .collect();
@@ -765,7 +1220,11 @@ mod tests {
     }
 
     /// Write an in-memory DDS to `path`, overwriting its `data` with `data`.
-    fn write_dds_with_data(path: &std::path::Path, mut dds: image_dds::ddsfile::Dds, data: Vec<u8>) {
+    fn write_dds_with_data(
+        path: &std::path::Path,
+        mut dds: image_dds::ddsfile::Dds,
+        data: Vec<u8>,
+    ) {
         dds.data = data;
         let mut f = std::fs::File::create(path).expect("create file");
         dds.write(&mut f).expect("write dds");
@@ -809,6 +1268,7 @@ mod tests {
             DecodeOptions {
                 allow_bc: true,
                 max_dim: 16384,
+                animation: AnimationMode::AllFrames,
             },
         )
         .expect("load_image_opts ok");
@@ -820,9 +1280,12 @@ mod tests {
             "BC1_UNorm is non-sRGB"
         );
         assert_eq!((decoded.width, decoded.height), (w, h));
-        assert_eq!(decoded.layers.len(), 1);
-        assert_eq!(decoded.layers[0].len(), 32);
-        assert_eq!(decoded.layers[0], blocks, "raw block bytes must survive");
+        assert_eq!(decoded.frames[0].layers.len(), 1);
+        assert_eq!(decoded.frames[0].layers[0].len(), 32);
+        assert_eq!(
+            decoded.frames[0].layers[0], blocks,
+            "raw block bytes must survive"
+        );
     }
 
     /// The sRGB variant of BC1 keeps the same BC1 layout but reports sRGB bytes.
@@ -841,13 +1304,14 @@ mod tests {
             DecodeOptions {
                 allow_bc: true,
                 max_dim: 16384,
+                animation: AnimationMode::AllFrames,
             },
         )
         .expect("load_image_opts ok");
 
         assert_eq!(decoded.format, DecodedFormat::Bc(BcKind::Bc1));
         assert_eq!(decoded.color_space, ColorSpace::Srgb);
-        assert_eq!(decoded.layers, vec![blocks]);
+        assert_eq!(decoded.frames[0].layers, vec![blocks]);
     }
 
     /// Without `allow_bc` the same BC1 DDS falls back to a CPU RGBA8 decode.
@@ -868,8 +1332,8 @@ mod tests {
             !matches!(decoded.format, DecodedFormat::Bc(_)),
             "CPU path must not return compressed bytes"
         );
-        assert_eq!(decoded.layers.len(), 1);
-        assert_eq!(decoded.layers[0].len() as u32, w * h * 4);
+        assert_eq!(decoded.frames[0].layers.len(), 1);
+        assert_eq!(decoded.frames[0].layers[0].len() as u32, w * h * 4);
     }
 
     /// A BC image larger than `max_dim` cannot be kept compressed (chunking
@@ -889,13 +1353,14 @@ mod tests {
             DecodeOptions {
                 allow_bc: true,
                 max_dim: 4,
+                animation: AnimationMode::AllFrames,
             },
         )
         .expect("load_image_opts ok");
 
         assert!(matches!(decoded.format, DecodedFormat::Rgba8));
-        assert_eq!(decoded.layers.len(), 1);
-        assert_eq!(decoded.layers[0].len() as u32, w * h * 4);
+        assert_eq!(decoded.frames[0].layers.len(), 1);
+        assert_eq!(decoded.frames[0].layers[0].len() as u32, w * h * 4);
     }
 
     /// A legacy DXT1 FourCC DDS maps through `get_dxgi_format` to
@@ -924,6 +1389,7 @@ mod tests {
             DecodeOptions {
                 allow_bc: true,
                 max_dim: 16384,
+                animation: AnimationMode::AllFrames,
             },
         )
         .expect("load_image_opts ok");
@@ -934,7 +1400,7 @@ mod tests {
             ColorSpace::Srgb,
             "ddsfile maps the DXT1 FourCC to BC1_UNorm_sRGB"
         );
-        assert_eq!(decoded.layers, vec![blocks]);
+        assert_eq!(decoded.frames[0].layers, vec![blocks]);
     }
 
     /// BC5_UNorm (ATI2) is a two-channel 16-byte block layout; it maps to
@@ -954,15 +1420,16 @@ mod tests {
             DecodeOptions {
                 allow_bc: true,
                 max_dim: 16384,
+                animation: AnimationMode::AllFrames,
             },
         )
         .expect("load_image_opts ok");
 
         assert_eq!(decoded.format, DecodedFormat::Bc(BcKind::Bc5Unorm));
         assert_eq!(decoded.color_space, ColorSpace::Linear);
-        assert_eq!(decoded.layers.len(), 1);
-        assert_eq!(decoded.layers[0].len(), 16 * 2 * 2);
-        assert_eq!(decoded.layers[0], blocks);
+        assert_eq!(decoded.frames[0].layers.len(), 1);
+        assert_eq!(decoded.frames[0].layers[0].len(), 16 * 2 * 2);
+        assert_eq!(decoded.frames[0].layers[0], blocks);
     }
 
     #[test]
@@ -1029,6 +1496,7 @@ mod tests {
             DecodeOptions {
                 allow_bc: false,
                 max_dim: u32::MAX,
+                animation: AnimationMode::AllFrames,
             },
         )
         .expect("load_image_opts ok");
@@ -1040,14 +1508,14 @@ mod tests {
             "float DDS is linear-light regardless of allow_bc"
         );
         assert_eq!((decoded.width, decoded.height), (w, h));
-        assert_eq!(decoded.layers.len(), 1);
+        assert_eq!(decoded.frames[0].layers.len(), 1);
         assert_eq!(
-            decoded.layers[0].len(),
+            decoded.frames[0].layers[0].len(),
             (w * h * 8) as usize,
             "8 bytes/texel"
         );
 
-        let got: Vec<f32> = decoded.layers[0]
+        let got: Vec<f32> = decoded.frames[0].layers[0]
             .as_chunks::<2>()
             .0
             .iter()
@@ -1074,6 +1542,7 @@ mod tests {
             DecodeOptions {
                 allow_bc: false,
                 max_dim: u32::MAX,
+                animation: AnimationMode::AllFrames,
             },
         )
         .expect("load_image_opts ok");
@@ -1081,8 +1550,8 @@ mod tests {
         assert_eq!(decoded.format, DecodedFormat::Float16);
         assert_eq!(decoded.color_space, ColorSpace::Linear);
         assert_eq!((decoded.width, decoded.height), (w, h));
-        assert_eq!(decoded.layers.len(), 1);
-        assert_eq!(decoded.layers[0].len(), (w * h * 8) as usize);
+        assert_eq!(decoded.frames[0].layers.len(), 1);
+        assert_eq!(decoded.frames[0].layers[0].len(), (w * h * 8) as usize);
     }
 
     /// `max_dim`/`allow_bc` gate only the BC native path; a float DDS still
@@ -1101,13 +1570,207 @@ mod tests {
             DecodeOptions {
                 allow_bc: true,
                 max_dim: 4,
+                animation: AnimationMode::AllFrames,
             },
         )
         .expect("load_image_opts ok");
 
         assert_eq!(decoded.format, DecodedFormat::Float16);
         assert_eq!(decoded.color_space, ColorSpace::Linear);
-        assert_eq!(decoded.layers.len(), 1);
-        assert_eq!(decoded.layers[0].len(), (w * h * 8) as usize);
+        assert_eq!(decoded.frames[0].layers.len(), 1);
+        assert_eq!(decoded.frames[0].layers[0].len(), (w * h * 8) as usize);
+    }
+
+    // --- Animation (Roadmap §2) ---
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/testdata")
+            .join(name)
+    }
+
+    fn all_frames() -> DecodeOptions {
+        DecodeOptions {
+            allow_bc: false,
+            max_dim: u32::MAX,
+            animation: AnimationMode::AllFrames,
+        }
+    }
+
+    fn first_frame_only() -> DecodeOptions {
+        DecodeOptions {
+            animation: AnimationMode::FirstFrameOnly,
+            ..all_frames()
+        }
+    }
+
+    /// Encode an animated GIF in memory from solid-colour frames.
+    fn encode_animated_gif(colors: &[[u8; 4]], w: u32, h: u32, delay_ms: u16) -> Vec<u8> {
+        use ::image::codecs::gif::GifEncoder;
+        use ::image::{Delay, Frame as ImageFrame, RgbaImage};
+
+        let mut out = Vec::new();
+        {
+            let mut encoder = GifEncoder::new(&mut out);
+            let frames = colors.iter().map(|color| {
+                ImageFrame::from_parts(
+                    RgbaImage::from_pixel(w, h, ::image::Rgba(*color)),
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(u32::from(delay_ms), 1),
+                )
+            });
+            encoder.encode_frames(frames).expect("encode gif");
+        }
+        out
+    }
+
+    /// An animated GIF yields every frame with its delay and the loop count.
+    #[test]
+    fn animated_gif_decodes_frames_delays_and_loop() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("anim.gif");
+        let gif = encode_animated_gif(
+            &[[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]],
+            2,
+            2,
+            40,
+        );
+        std::fs::write(&path, gif).expect("write");
+
+        let decoded = load_image_opts(&path, all_frames()).expect("load_image_opts ok");
+        assert_eq!(decoded.frames.len(), 3);
+        assert_eq!((decoded.width, decoded.height), (2, 2));
+        let animation = decoded.animation.expect("animated");
+        assert_eq!(animation.loop_count, LoopCount::Infinite);
+        assert!(!animation.truncated && !animation.incomplete);
+        assert_eq!(decoded.frames[0].delay, Some(Duration::from_millis(40)));
+        assert_eq!(&decoded.frames[0].layers[0][..4], &[255, 0, 0, 255]);
+        assert_eq!(&decoded.frames[1].layers[0][..4], &[0, 255, 0, 255]);
+        assert_eq!(&decoded.frames[2].layers[0][..4], &[0, 0, 255, 255]);
+    }
+
+    /// A preload keeps the first frame but records that the list is partial.
+    #[test]
+    fn first_frame_only_marks_the_animation_incomplete() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("anim.gif");
+        let gif = encode_animated_gif(&[[255, 0, 0, 255], [0, 255, 0, 255]], 2, 2, 40);
+        std::fs::write(&path, gif).expect("write");
+
+        let decoded = load_image_opts(&path, first_frame_only()).expect("load_image_opts ok");
+        assert_eq!(decoded.frames.len(), 1);
+        let animation = decoded.animation.expect("animated");
+        assert!(animation.incomplete);
+        assert!(!animation.truncated);
+    }
+
+    /// A single-frame GIF is a still: no animation metadata, no delays.
+    #[test]
+    fn static_gif_is_not_an_animation() {
+        let decoded = load_image(&fixture("still.gif")).expect("load_image ok");
+        assert_eq!(decoded.frames.len(), 1);
+        assert!(decoded.animation.is_none());
+        assert!(decoded.frames[0].delay.is_none());
+    }
+
+    /// APNG frames carry ratio delays and the loop count.
+    #[test]
+    fn animated_apng_decodes_all_frames() {
+        let decoded =
+            load_image_opts(&fixture("anim_3frame.png"), all_frames()).expect("load_image_opts ok");
+        assert_eq!(decoded.frames.len(), 3);
+        let animation = decoded.animation.expect("animated");
+        assert_eq!(animation.loop_count, LoopCount::Finite(2));
+        assert_eq!(decoded.frames[1].delay, Some(Duration::from_millis(100)));
+        assert_eq!(&decoded.frames[0].layers[0][..4], &[255, 0, 0, 255]);
+        assert_eq!(&decoded.frames[2].layers[0][..4], &[0, 0, 255, 255]);
+    }
+
+    /// Animated WebP (lossless) decodes every frame.
+    #[test]
+    fn animated_webp_decodes_all_frames() {
+        let decoded = load_image_opts(&fixture("anim_3frame.webp"), all_frames())
+            .expect("load_image_opts ok");
+        assert_eq!(decoded.frames.len(), 3);
+        let animation = decoded.animation.expect("animated");
+        assert_eq!(animation.loop_count, LoopCount::Infinite);
+        assert_eq!(decoded.frames[2].delay, Some(Duration::from_millis(150)));
+        // WebP's colour conversion rounds; allow a one-step difference.
+        let green = &decoded.frames[1].layers[0][..4];
+        assert!(
+            green[0] <= 2 && (green[1] as i32 - 255).abs() <= 2 && green[2] <= 2,
+            "frame 1 should be green, got {green:?}"
+        );
+    }
+
+    /// The one-shot caps stop a drain at 512 frames; the windowed session
+    /// lifts them, so a 480-frame GIF is never truncated part-way through.
+    #[test]
+    fn animation_stream_caps_are_liftable() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("long.gif");
+        let colors: Vec<[u8; 4]> = (0..520u32).map(|i| [i as u8, 0, 0, 255]).collect();
+        std::fs::write(&path, encode_animated_gif(&colors, 2, 2, 40)).expect("write");
+
+        let mut stream = open_animation(&path).expect("animation stream");
+        while stream.next_frame().is_some() {}
+        assert!(stream.truncated, "the one-shot cap truncates a long drain");
+        assert_eq!(stream.frames_read(), MAX_ANIMATION_FRAMES);
+
+        let mut stream = open_animation(&path).expect("animation stream");
+        stream.set_limited(false);
+        while let Some(item) = stream.next_frame() {
+            item.expect("frame decodes");
+        }
+        assert_eq!(stream.frames_read(), 520);
+        assert!(!stream.truncated, "the lifted caps decode every frame");
+    }
+
+    /// The pull-based stream yields one frame at a time, then ends without
+    /// marking a complete animation truncated.
+    #[test]
+    fn animation_stream_yields_frames_one_at_a_time() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("anim.gif");
+        let gif = encode_animated_gif(
+            &[[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]],
+            2,
+            2,
+            40,
+        );
+        std::fs::write(&path, gif).expect("write");
+
+        let mut stream = open_animation(&path).expect("animation stream");
+        let first = stream.next_frame().expect("first").expect("decoded");
+        assert_eq!((first.width, first.height), (2, 2));
+        assert_eq!(first.delay, Duration::from_millis(40));
+        assert_eq!(&first.rgba[..4], &[255, 0, 0, 255]);
+        assert!(stream.next_frame().is_some(), "second frame");
+        assert!(stream.next_frame().is_some(), "third frame");
+        assert!(stream.next_frame().is_none(), "end of stream");
+        assert_eq!(stream.frames_read(), 3);
+        assert!(!stream.truncated);
+    }
+
+    /// A peek distinguishes a still GIF from an animation without losing the
+    /// second frame.
+    #[test]
+    fn animation_stream_peek_distinguishes_still_from_animated() {
+        let still = fixture("still.gif");
+        let mut stream = open_animation(&still).expect("still is a GIF stream");
+        assert!(stream.next_frame().is_some());
+        assert!(!stream.peek_more(), "a one-frame GIF has nothing to peek");
+
+        let animated = fixture("anim_3frame.gif");
+        let mut stream = open_animation(&animated).expect("animation stream");
+        assert!(stream.next_frame().is_some());
+        assert!(stream.peek_more(), "the second frame exists");
+        let second = stream.next_frame().expect("peeked frame").expect("decoded");
+        assert_eq!(
+            &second.rgba[..4],
+            &[0, 255, 0, 255],
+            "the peeked frame is consumed in order"
+        );
     }
 }

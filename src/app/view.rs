@@ -1143,10 +1143,7 @@ mod tests {
         let canvas = canvas_for_window(target, chrome);
         assert_eq!(canvas, v(1820.0, 980.0));
         // The vertical ratio limits; reduce-only shows the whole image.
-        assert_eq!(
-            fit_zoom(canvas, image, FitMode::ReduceOnly),
-            980.0 / 3000.0
-        );
+        assert_eq!(fit_zoom(canvas, image, FitMode::ReduceOnly), 980.0 / 3000.0);
         assert!(fit_zoom(canvas, image, FitMode::ReduceOnly) < 1.0);
     }
 

@@ -1,12 +1,13 @@
 use eframe::egui;
 use egui_wgpu::RenderState;
 use lru::LruCache;
+use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use wgpu::Device;
 
 use crate::commands::Command;
@@ -16,6 +17,9 @@ pub(crate) use mouse_map::{MouseAction, MouseGesture, MousePreset, MousePresets}
 pub(crate) use settings::{AppSettings, Appearance, PaletteFamily, Side, SortMode, ZoomReset};
 
 // Submodule Declarations
+// Animation playback clock (Roadmap §2): advances the displayed frame and
+// schedules the next repaint; state lives on PhotonApp.
+mod animation;
 mod canvas;
 pub(crate) mod cli;
 mod clipboard;
@@ -68,6 +72,15 @@ pub struct LoadRequest {
 
 pub enum WorkerMessage {
     Load(LoadRequest),
+    /// Decode animation frame `target` on the dedicated animation worker.
+    /// `generation` increases on every seek, so the worker can skip requests
+    /// that a newer seek made pointless.
+    AnimationFetch {
+        path: PathBuf,
+        request_id: u64,
+        target: usize,
+        generation: u64,
+    },
     Paste {
         rgba: Vec<u8>,
         width: u32,
@@ -84,9 +97,27 @@ pub enum LoadResult {
         /// the device/queue).
         image: Arc<render::RenderImage>,
         /// Set for `Paste` and `Active` loads so copy/save can reuse the
-        /// decoded bytes; `None` for `Preload` so the bounded result channel
-        /// doesn't pin several full-size buffers at once.
-        rgba: Option<Vec<Vec<u8>>>,
+        /// decoded bytes, indexed as frame -> layer -> RGBA; `None` for
+        /// `Preload` so the bounded result channel doesn't pin several
+        /// full-size buffers at once.
+        rgba: Option<Vec<Vec<Vec<u8>>>>,
+    },
+    /// One decoded animation frame, uploaded and ready to display. The
+    /// image is single-frame with `window_start == index`.
+    AnimationFrame {
+        path: PathBuf,
+        request_id: u64,
+        index: usize,
+        image: Arc<render::RenderImage>,
+        rgba: Option<Vec<Vec<Vec<u8>>>>,
+        /// Total frame count when this decode reached the stream's end.
+        total: Option<usize>,
+    },
+    /// The requested frame is past the end: the decode frontier is the total.
+    AnimationEnd {
+        path: PathBuf,
+        request_id: u64,
+        total: usize,
     },
     Failed {
         path: Option<PathBuf>,
@@ -234,6 +265,13 @@ impl Default for BatchState {
     }
 }
 
+/// One decoded animation frame held between its decode and its deadline.
+pub(crate) struct AnimationReadyFrame {
+    pub(crate) index: usize,
+    pub(crate) image: Arc<render::RenderImage>,
+    pub(crate) rgba: Option<Vec<Vec<Vec<u8>>>>,
+}
+
 /// Image pixel under the cursor, sampled each frame for the status-bar
 /// readout (`R,G,B  A  #RRGGBB`, click to copy the hex).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,19 +373,53 @@ pub struct PhotonApp {
     /// Last-seen modification time of the displayed image, used by the
     /// directory watcher to decide whether the file actually changed on disk.
     pub(crate) current_mtime: Option<std::time::SystemTime>,
-    /// Which layer (cubemap face / array entry) of `displayed_image` is shown.
+    /// Which frame/page of `displayed_image` is shown.
+    pub(crate) current_frame: usize,
+    /// Which layer (cubemap face / array entry) of the current frame is shown.
     pub(crate) current_layer: usize,
     /// True when the loaded layers are cubemap faces (drives face labels).
     pub(crate) layers_are_cubemap: bool,
+    /// Animation playback state: whether the clock runs, when the current
+    /// frame started, and how many full passes completed.
+    pub(crate) animation_playing: bool,
+    pub(crate) animation_frame_started: Option<Instant>,
+    pub(crate) animation_loops_done: u32,
+    /// Animation frames requested but not yet answered, with their send
+    /// time (for the decode-latency estimate that sizes the lookahead).
+    pub(crate) animation_in_flight: VecDeque<(usize, Instant)>,
+    /// Highest frame index requested; the next request continues from here.
+    pub(crate) animation_requested_through: usize,
+    /// Decoded-but-not-yet-displayed successors, in index order.
+    pub(crate) animation_ready: VecDeque<AnimationReadyFrame>,
+    /// Smoothed request→arrival latency: how long one frame takes to decode
+    /// and upload under the current load. Sizes the lookahead.
+    pub(crate) animation_decode_ewma: Option<Duration>,
+    /// Lookahead used for the last top-up, for the counter's tooltip.
+    pub(crate) animation_lookahead: usize,
+    /// Bumped on every seek/target change; the worker skips requests from an
+    /// older generation instead of decoding them.
+    pub(crate) animation_generation: u64,
+    /// Frame to show when a requested frame arrives (seek/step target).
+    pub(crate) animation_pending_seek: Option<usize>,
+    /// The requested frame is a loop restart; increment the loop count when
+    /// it arrives.
+    pub(crate) animation_pending_wrap: bool,
+    /// A cached first frame is on screen and the active animation load is
+    /// still in flight.
+    pub(crate) animation_upgrade: bool,
+    /// Total animation frames, once a decode reached the stream's end.
+    pub(crate) animation_total: Option<usize>,
+    /// Sender for the dedicated animation worker (`AnimationFetch`).
+    pub(crate) animation_sender: Option<Sender<WorkerMessage>>,
     pub(crate) is_loading_dir: bool,
     pub(crate) scroll_to_target: bool,
     pub(crate) scroll_accumulator: f32,
     pub(crate) pasted_rgba: Option<Vec<u8>>,
-    /// Decoded RGBA bytes of the image at `target_path`, one buffer per layer,
-    /// set when its `Active` load completes. Lets copy/save work from memory
-    /// instead of re-reading and re-decoding the file; cleared whenever the
-    /// target changes.
-    pub(crate) active_rgba: Option<Vec<Vec<u8>>>,
+    /// Decoded RGBA bytes of the image at `target_path`, indexed frame ->
+    /// layer, set when its `Active` load completes. Lets copy/save work from
+    /// memory instead of re-reading and re-decoding the file; cleared whenever
+    /// the target changes.
+    pub(crate) active_rgba: Option<Vec<Vec<Vec<u8>>>>,
     /// Receiver for the result of the most recent background save encode.
     pub(crate) save_status_receiver: Option<Receiver<Result<String, String>>>,
     /// Last save outcome, shown in the bottom bar until it expires.
@@ -432,8 +504,23 @@ impl PhotonApp {
             dir_watch_receiver: None,
             dir_watch_stop: None,
             current_mtime: None,
+            current_frame: 0,
             current_layer: 0,
             layers_are_cubemap: false,
+            animation_playing: false,
+            animation_frame_started: None,
+            animation_loops_done: 0,
+            animation_in_flight: VecDeque::new(),
+            animation_requested_through: 0,
+            animation_ready: VecDeque::new(),
+            animation_decode_ewma: None,
+            animation_lookahead: 1,
+            animation_generation: 0,
+            animation_pending_seek: None,
+            animation_pending_wrap: false,
+            animation_upgrade: false,
+            animation_total: None,
+            animation_sender: None,
             is_loading_dir: false,
             scroll_to_target: false,
             scroll_accumulator: 0.0,
@@ -475,17 +562,32 @@ impl PhotonApp {
         }
     }
 
-    /// Display layer `index` of the loaded image (cubemap face / array entry).
+    /// Display layer `index` of the current frame (cubemap face / array entry).
     /// All layers share dimensions, so zoom and pan are untouched.
     pub(crate) fn select_layer(&mut self, index: usize) {
         let layers = self
             .displayed_image
             .as_ref()
-            .map_or(0, |image| image.layers.len());
+            .map_or(0, |image| image.layer_count(self.current_frame));
         if index >= layers {
             return;
         }
         self.current_layer = index;
+    }
+
+    /// Number of frames in the displayed image (1 for a still).
+    pub(crate) fn frame_count(&self) -> usize {
+        self.displayed_image
+            .as_ref()
+            .map_or(0, |image| image.frame_count())
+    }
+
+    /// Whether the displayed image is an animation (including a first-frame
+    /// preload that is still being upgraded).
+    pub(crate) fn is_animation(&self) -> bool {
+        self.displayed_image
+            .as_ref()
+            .is_some_and(|image| image.is_animation())
     }
 
     /// Bottom-bar label for layer `index` of the displayed image: cubemap

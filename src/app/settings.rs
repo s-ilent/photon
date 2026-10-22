@@ -159,6 +159,9 @@ pub struct AppSettings {
     /// Convert embedded RGB ICC profiles to sRGB for display (Roadmap §9).
     /// Screen only: copy/save stay in the source colour space. Default on.
     pub apply_icc: bool,
+    /// Auto-play animated GIF/APNG/WebP when displayed (Roadmap §2). Manual
+    /// play/pause still works when off. Default on.
+    pub animate_images: bool,
     /// Carry the source file's Exif/XMP/IPTC/ICC blocks into saved JPEG/PNG
     /// output (Roadmap §9). Default on; off saves pixels only. Other formats
     /// never carry metadata.
@@ -236,6 +239,7 @@ impl Default for AppSettings {
             lock_zoom: false,
             exposure: 0.0,
             apply_icc: true,
+            animate_images: true,
             preserve_metadata: true,
             sort_mode: SortMode::default(),
             sidebar_side: Side::Left,

@@ -196,6 +196,13 @@ pub(crate) struct Layer {
     pub(crate) tiles: Vec<Tile>,
 }
 
+/// One frame/page of an image: its layers plus the display duration for
+/// animation frames. Still images have one frame with one or more layers.
+pub(crate) struct RenderFrame {
+    pub(crate) layers: Vec<Layer>,
+    pub(crate) delay: Option<std::time::Duration>,
+}
+
 /// A fully GPU-resident image, ready to draw. Built by the loader worker.
 pub struct RenderImage {
     pub(crate) width: u32,
@@ -212,12 +219,46 @@ pub struct RenderImage {
     /// Uploaded LUT bytes (RGBA8 33³) when the source carries a profile; a
     /// no-profile image binds the 2³ identity cube and stores `None`.
     pub(crate) icc_lut: Option<Vec<u8>>,
-    pub(crate) layers: Vec<Layer>,
+    /// Frames share their uploaded textures with earlier streaming chunks, so
+    /// appending frames does not re-upload the prefix.
+    pub(crate) frames: Vec<Arc<RenderFrame>>,
+    /// Animation metadata; `None` for still images and single-frame files.
+    pub(crate) animation: Option<crate::image_loader::AnimationInfo>,
+    /// Absolute index of `frames[0]`. An animation frame's window starts at
+    /// its own index; stills and DDS always use 0.
+    pub(crate) window_start: usize,
 }
 
 impl RenderImage {
     pub(crate) fn dims(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    pub(crate) fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub(crate) fn layer_count(&self, frame: usize) -> usize {
+        self.frames.get(frame).map_or(0, |f| f.layers.len())
+    }
+
+    pub(crate) fn is_animation(&self) -> bool {
+        self.animation.is_some()
+    }
+
+    /// Preloaded animation that only has its first frame; an active load
+    /// replaces it with the full list.
+    pub(crate) fn animation_incomplete(&self) -> bool {
+        self.animation
+            .as_ref()
+            .is_some_and(|animation| animation.incomplete)
+    }
+
+    /// Resident index for an absolute frame index, if it is in the window.
+    pub(crate) fn frame_abs_in_window(&self, frame: usize) -> Option<usize> {
+        frame
+            .checked_sub(self.window_start)
+            .filter(|index| *index < self.frames.len())
     }
 }
 
@@ -513,6 +554,7 @@ fn build_bc_layer(
 }
 
 /// The device-side context the loader worker needs to build a RenderImage.
+#[derive(Clone, Copy)]
 pub(crate) struct RenderContext<'a> {
     pub(crate) device: &'a wgpu::Device,
     pub(crate) queue: &'a wgpu::Queue,
@@ -520,8 +562,8 @@ pub(crate) struct RenderContext<'a> {
     pub(crate) max_dim: u32,
 }
 
-/// Metadata for one image upload. The pixel layers travel separately because
-/// they differ per layer while these fields describe the whole image.
+/// Metadata for one image upload. The pixel frames travel separately because
+/// they differ per frame/layer while these fields describe the whole image.
 pub(crate) struct RenderImageSpec {
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -530,13 +572,139 @@ pub(crate) struct RenderImageSpec {
     pub(crate) color_space: crate::image_loader::ColorSpace,
     /// Display LUT for a profile-carrying 8-bit sRGB source.
     pub(crate) icc_lut: Option<Vec<u8>>,
+    /// Animation metadata carried through from the decoder.
+    pub(crate) animation: Option<crate::image_loader::AnimationInfo>,
 }
 
-/// Build the GPU-resident form of a decoded image (all layers, chunked as
-/// needed). Called by the loader worker.
+/// Uploads frames against one LUT texture. The loader worker keeps one alive
+/// for a whole animation session, so every fetched window shares the same LUT;
+/// the non-streaming path uses it once.
+pub(crate) struct FrameUploader {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    tile_layout: wgpu::BindGroupLayout,
+    max_dim: u32,
+    width: u32,
+    height: u32,
+    format: crate::image_loader::DecodedFormat,
+    lut_view: wgpu::TextureView,
+    has_profile: bool,
+}
+
+impl FrameUploader {
+    pub(crate) fn new(
+        ctx: &RenderContext<'_>,
+        width: u32,
+        height: u32,
+        format: crate::image_loader::DecodedFormat,
+        icc_lut: Option<&[u8]>,
+    ) -> Self {
+        // Every tile binds a 3D LUT, so a no-profile image gets the identity cube.
+        let identity = crate::app::icc::identity_lut();
+        let (lut_bytes, lut_grid) = match icc_lut {
+            Some(bytes) => (bytes, crate::app::icc::LUT_GRID),
+            None => (identity.as_slice(), crate::app::icc::IDENTITY_GRID),
+        };
+        let lut_texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("photon_icc_lut"),
+            size: wgpu::Extent3d {
+                width: lut_grid,
+                height: lut_grid,
+                depth_or_array_layers: lut_grid,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        ctx.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &lut_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: Default::default(),
+            },
+            lut_bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(lut_grid * 4),
+                rows_per_image: Some(lut_grid),
+            },
+            wgpu::Extent3d {
+                width: lut_grid,
+                height: lut_grid,
+                depth_or_array_layers: lut_grid,
+            },
+        );
+        let lut_view = lut_texture.create_view(&Default::default());
+        Self {
+            device: ctx.device.clone(),
+            queue: ctx.queue.clone(),
+            tile_layout: ctx.tile_layout.clone(),
+            max_dim: ctx.max_dim,
+            width,
+            height,
+            format,
+            lut_view,
+            has_profile: icc_lut.is_some(),
+        }
+    }
+
+    pub(crate) fn has_profile(&self) -> bool {
+        self.has_profile
+    }
+
+    /// Upload one frame's layers.
+    pub(crate) fn build_frame(&self, frame: &crate::image_loader::Frame) -> Arc<RenderFrame> {
+        let ctx = RenderContext {
+            device: &self.device,
+            queue: &self.queue,
+            tile_layout: &self.tile_layout,
+            max_dim: self.max_dim,
+        };
+        let layers = frame
+            .layers
+            .iter()
+            .map(|bytes| match self.format {
+                crate::image_loader::DecodedFormat::Rgba8 => build_layer(
+                    bytes,
+                    self.width,
+                    self.height,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    4,
+                    &self.lut_view,
+                    &ctx,
+                ),
+                crate::image_loader::DecodedFormat::Float16 => build_layer(
+                    bytes,
+                    self.width,
+                    self.height,
+                    wgpu::TextureFormat::Rgba16Float,
+                    8,
+                    &self.lut_view,
+                    &ctx,
+                ),
+                crate::image_loader::DecodedFormat::Bc(kind) => {
+                    build_bc_layer(bytes, self.width, self.height, kind, &self.lut_view, &ctx)
+                }
+            })
+            .collect();
+        Arc::new(RenderFrame {
+            layers,
+            delay: frame.delay,
+        })
+    }
+}
+
+/// Build the GPU-resident form of a decoded image (all frames and layers,
+/// chunked as needed). Borrows the decoded bytes so the caller can keep them
+/// for copy/save without a full clone. Called by the loader worker for
+/// stills, preloads and pasted images; the active animation path streams.
 pub(crate) fn build_render_image(
     ctx: &RenderContext<'_>,
-    layers: Vec<Vec<u8>>,
+    frames: &[crate::image_loader::Frame],
     spec: RenderImageSpec,
 ) -> RenderImage {
     let RenderImageSpec {
@@ -546,75 +714,13 @@ pub(crate) fn build_render_image(
         format,
         color_space,
         icc_lut,
+        animation,
     } = spec;
     let hdr = matches!(format, crate::image_loader::DecodedFormat::Float16);
-    // Every tile binds a 3D LUT, so a no-profile image gets the identity cube.
-    let has_profile = icc_lut.is_some();
-    let identity = crate::app::icc::identity_lut();
-    let (lut_bytes, lut_grid) = match icc_lut.as_deref() {
-        Some(bytes) => (bytes, crate::app::icc::LUT_GRID),
-        None => (identity.as_slice(), crate::app::icc::IDENTITY_GRID),
-    };
-    let lut_texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("photon_icc_lut"),
-        size: wgpu::Extent3d {
-            width: lut_grid,
-            height: lut_grid,
-            depth_or_array_layers: lut_grid,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D3,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    ctx.queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &lut_texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: Default::default(),
-        },
-        lut_bytes,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(lut_grid * 4),
-            rows_per_image: Some(lut_grid),
-        },
-        wgpu::Extent3d {
-            width: lut_grid,
-            height: lut_grid,
-            depth_or_array_layers: lut_grid,
-        },
-    );
-    let lut_view = lut_texture.create_view(&Default::default());
-
-    let layers = layers
-        .into_iter()
-        .map(|bytes| match format {
-            crate::image_loader::DecodedFormat::Rgba8 => build_layer(
-                &bytes,
-                width,
-                height,
-                wgpu::TextureFormat::Rgba8Unorm,
-                4,
-                &lut_view,
-                ctx,
-            ),
-            crate::image_loader::DecodedFormat::Float16 => build_layer(
-                &bytes,
-                width,
-                height,
-                wgpu::TextureFormat::Rgba16Float,
-                8,
-                &lut_view,
-                ctx,
-            ),
-            crate::image_loader::DecodedFormat::Bc(kind) => {
-                build_bc_layer(&bytes, width, height, kind, &lut_view, ctx)
-            }
-        })
+    let uploader = FrameUploader::new(ctx, width, height, format, icc_lut.as_deref());
+    let frames = frames
+        .iter()
+        .map(|frame| uploader.build_frame(frame))
         .collect();
     RenderImage {
         width,
@@ -622,9 +728,11 @@ pub(crate) fn build_render_image(
         is_cubemap,
         color_space,
         hdr,
-        has_profile,
+        has_profile: uploader.has_profile(),
         icc_lut,
-        layers,
+        frames,
+        animation,
+        window_start: 0,
     }
 }
 
@@ -632,6 +740,7 @@ pub(crate) fn build_render_image(
 /// displayed layer's tiles.
 pub(crate) struct DrawImageCallback {
     pub(crate) image: Arc<RenderImage>,
+    pub(crate) frame: usize,
     pub(crate) layer: usize,
     pub(crate) sharp: bool,
     pub(crate) tint: [f32; 4],
@@ -645,8 +754,10 @@ pub(crate) struct DrawImageCallback {
 }
 
 impl DrawImageCallback {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         image: Arc<RenderImage>,
+        frame: usize,
         layer: usize,
         sharp: bool,
         tint: [f32; 4],
@@ -656,6 +767,7 @@ impl DrawImageCallback {
     ) -> Self {
         Self {
             image,
+            frame,
             layer,
             sharp,
             tint,
@@ -739,7 +851,12 @@ impl egui_wgpu::CallbackTrait for DrawImageCallback {
         else {
             return;
         };
-        let Some(layer) = self.image.layers.get(self.layer) else {
+        let Some(layer) = self
+            .frame
+            .checked_sub(self.image.window_start)
+            .and_then(|local| self.image.frames.get(local))
+            .and_then(|frame| frame.layers.get(self.layer))
+        else {
             return;
         };
 
@@ -825,14 +942,38 @@ mod tests {
     #[test]
     fn bc_texture_format_maps_to_non_srgb_variants() {
         use crate::image_loader::BcKind;
-        assert_eq!(bc_texture_format(BcKind::Bc1), wgpu::TextureFormat::Bc1RgbaUnorm);
-        assert_eq!(bc_texture_format(BcKind::Bc2), wgpu::TextureFormat::Bc2RgbaUnorm);
-        assert_eq!(bc_texture_format(BcKind::Bc3), wgpu::TextureFormat::Bc3RgbaUnorm);
-        assert_eq!(bc_texture_format(BcKind::Bc4Unorm), wgpu::TextureFormat::Bc4RUnorm);
-        assert_eq!(bc_texture_format(BcKind::Bc4Snorm), wgpu::TextureFormat::Bc4RSnorm);
-        assert_eq!(bc_texture_format(BcKind::Bc5Unorm), wgpu::TextureFormat::Bc5RgUnorm);
-        assert_eq!(bc_texture_format(BcKind::Bc5Snorm), wgpu::TextureFormat::Bc5RgSnorm);
-        assert_eq!(bc_texture_format(BcKind::Bc7), wgpu::TextureFormat::Bc7RgbaUnorm);
+        assert_eq!(
+            bc_texture_format(BcKind::Bc1),
+            wgpu::TextureFormat::Bc1RgbaUnorm
+        );
+        assert_eq!(
+            bc_texture_format(BcKind::Bc2),
+            wgpu::TextureFormat::Bc2RgbaUnorm
+        );
+        assert_eq!(
+            bc_texture_format(BcKind::Bc3),
+            wgpu::TextureFormat::Bc3RgbaUnorm
+        );
+        assert_eq!(
+            bc_texture_format(BcKind::Bc4Unorm),
+            wgpu::TextureFormat::Bc4RUnorm
+        );
+        assert_eq!(
+            bc_texture_format(BcKind::Bc4Snorm),
+            wgpu::TextureFormat::Bc4RSnorm
+        );
+        assert_eq!(
+            bc_texture_format(BcKind::Bc5Unorm),
+            wgpu::TextureFormat::Bc5RgUnorm
+        );
+        assert_eq!(
+            bc_texture_format(BcKind::Bc5Snorm),
+            wgpu::TextureFormat::Bc5RgSnorm
+        );
+        assert_eq!(
+            bc_texture_format(BcKind::Bc7),
+            wgpu::TextureFormat::Bc7RgbaUnorm
+        );
     }
 }
 
@@ -890,6 +1031,8 @@ mod gpu_tests {
         tap_k: u32,
         /// User setting: convert through the image's LUT when it has one.
         icc: bool,
+        /// Frame to draw (animation tests); layer 0 of that frame.
+        frame: usize,
     }
 
     impl Default for DrawParams {
@@ -901,7 +1044,16 @@ mod gpu_tests {
                 supersample: true,
                 tap_k: 0,
                 icc: false,
+                frame: 0,
             }
+        }
+    }
+
+    /// One still frame for the upload helper.
+    fn still_frame(layers: Vec<Vec<u8>>) -> crate::image_loader::Frame {
+        crate::image_loader::Frame {
+            layers,
+            delay: None,
         }
     }
 
@@ -942,10 +1094,8 @@ mod gpu_tests {
             tap_k: params.tap_k as f32,
             tint: [1.0; 4],
             sharp: params.sharp as u8 as f32,
-            linear_source: matches!(
-                image.color_space,
-                crate::image_loader::ColorSpace::Linear
-            ) as u8 as f32,
+            linear_source: matches!(image.color_space, crate::image_loader::ColorSpace::Linear)
+                as u8 as f32,
             hdr_source: image.hdr as u8 as f32,
             exposure,
             icc: (params.icc && image.has_profile) as u8 as f32,
@@ -997,7 +1147,8 @@ mod gpu_tests {
             });
             pass.set_pipeline(&state.pipeline);
             pass.set_bind_group(1, &globals_bind, &[]);
-            for tile in &image.layers[0].tiles {
+            let frame = &image.frames[params.frame];
+            for tile in &frame.layers[0].tiles {
                 pass.set_bind_group(0, &tile.bind_group, &[]);
                 pass.set_vertex_buffer(0, tile.vertex_buffer.slice(..));
                 pass.draw(0..6, 0..1);
@@ -1061,6 +1212,79 @@ mod gpu_tests {
             }
         }
         out
+    }
+
+    /// The draw picks the requested frame: frame 1 of a two-frame image draws
+    /// its own pixels, not frame 0.
+    #[test]
+    fn frame_index_selects_the_drawn_frame() {
+        let Some((device, queue)) = headless_device() else {
+            eprintln!("no GPU adapter; skipping frame_index_selects_the_drawn_frame");
+            return;
+        };
+        use crate::image_loader::{AnimationInfo, ColorSpace, DecodedFormat, Frame, LoopCount};
+
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let state = ImageRendererState::new(&device, format);
+        let red: Vec<u8> = std::iter::repeat_n([255u8, 0, 0, 255], 16)
+            .flatten()
+            .collect();
+        let green: Vec<u8> = std::iter::repeat_n([0u8, 255, 0, 255], 16)
+            .flatten()
+            .collect();
+        let frames = vec![
+            Frame {
+                layers: vec![red],
+                delay: Some(Duration::from_millis(100)),
+            },
+            Frame {
+                layers: vec![green],
+                delay: Some(Duration::from_millis(100)),
+            },
+        ];
+        let ctx = RenderContext {
+            device: &device,
+            queue: &queue,
+            tile_layout: &state.tile_layout,
+            max_dim: 64,
+        };
+        let image = build_render_image(
+            &ctx,
+            &frames,
+            RenderImageSpec {
+                width: 4,
+                height: 4,
+                is_cubemap: false,
+                format: DecodedFormat::Rgba8,
+                color_space: ColorSpace::Srgb,
+                icc_lut: None,
+                animation: Some(AnimationInfo {
+                    loop_count: LoopCount::Infinite,
+                    truncated: false,
+                    incomplete: false,
+                    streaming: false,
+                    total_frames: Some(2),
+                }),
+            },
+        );
+        assert_eq!(image.frame_count(), 2);
+        assert!(image.is_animation());
+
+        let pixels = draw_offscreen(
+            &device,
+            &queue,
+            &state,
+            &image,
+            DrawParams {
+                frame: 1,
+                ..Default::default()
+            },
+        );
+        let got = [pixels[0], pixels[1], pixels[2], pixels[3]];
+        assert!(
+            got[1] > 200 && got[0] < 60,
+            "frame 1 should draw green, got {got:?}"
+        );
     }
 
     /// `image.wgsl` compiles and the pipeline builds on a live device.
@@ -1203,11 +1427,12 @@ fn main() {
         };
         let image = build_render_image(
             &ctx,
-            vec![rgba],
+            &[still_frame(vec![rgba])],
             RenderImageSpec {
                 width: 2,
                 height: 2,
                 is_cubemap: false,
+                animation: None,
                 format: crate::image_loader::DecodedFormat::Rgba8,
                 color_space: crate::image_loader::ColorSpace::Srgb,
                 icc_lut: None,
@@ -1261,11 +1486,12 @@ fn main() {
 
         let profiled = build_render_image(
             &ctx,
-            vec![grey],
+            &[still_frame(vec![grey])],
             RenderImageSpec {
                 width: 4,
                 height: 4,
                 is_cubemap: false,
+                animation: None,
                 format: DecodedFormat::Rgba8,
                 color_space: ColorSpace::Srgb,
                 icc_lut: Some(lut),
@@ -1321,13 +1547,17 @@ fn main() {
         // No profile: the identity cube is bound, the flag stays off.
         let plain = build_render_image(
             &ctx,
-            vec![std::iter::repeat_n([128u8, 128, 128, 255], 16)
-                .flatten()
-                .collect()],
+            &[still_frame(vec![std::iter::repeat_n(
+                [128u8, 128, 128, 255],
+                16,
+            )
+            .flatten()
+            .collect()])],
             RenderImageSpec {
                 width: 4,
                 height: 4,
                 is_cubemap: false,
+                animation: None,
                 format: DecodedFormat::Rgba8,
                 color_space: ColorSpace::Srgb,
                 icc_lut: None,
@@ -1401,18 +1631,19 @@ fn main() {
         };
         let image = build_render_image(
             &ctx,
-            vec![rgba],
+            &[still_frame(vec![rgba])],
             RenderImageSpec {
                 width: 4,
                 height: 4,
                 is_cubemap: false,
+                animation: None,
                 format: DecodedFormat::Rgba8,
                 color_space: ColorSpace::Srgb,
                 icc_lut: None,
             },
         );
         assert_eq!(
-            image.layers[0].tiles.len(),
+            image.frames[0].layers[0].tiles.len(),
             4,
             "max_dim 3 must split the 4x4 image into four tiles"
         );
@@ -1470,11 +1701,12 @@ fn main() {
         };
         let image = build_render_image(
             &ctx,
-            vec![block],
+            &[still_frame(vec![block])],
             RenderImageSpec {
                 width: 4,
                 height: 4,
                 is_cubemap: false,
+                animation: None,
                 format: DecodedFormat::Bc(BcKind::Bc1),
                 color_space: ColorSpace::Linear,
                 icc_lut: None,
@@ -1520,11 +1752,12 @@ fn main() {
         };
         let image = build_render_image(
             &ctx,
-            vec![rgba],
+            &[still_frame(vec![rgba])],
             RenderImageSpec {
                 width: 4,
                 height: 4,
                 is_cubemap: false,
+                animation: None,
                 format: DecodedFormat::Float16,
                 color_space: ColorSpace::Linear,
                 icc_lut: None,
@@ -1631,11 +1864,12 @@ fn main() {
         };
         let image = build_render_image(
             &ctx,
-            vec![rgba],
+            &[still_frame(vec![rgba])],
             RenderImageSpec {
                 width: size,
                 height: size,
                 is_cubemap: false,
+                animation: None,
                 format: crate::image_loader::DecodedFormat::Rgba8,
                 color_space: crate::image_loader::ColorSpace::Srgb,
                 icc_lut: None,

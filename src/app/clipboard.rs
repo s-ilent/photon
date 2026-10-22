@@ -41,10 +41,11 @@ pub(crate) fn crop_rgba(
     (cropped, w, h)
 }
 
-/// The displayed layer of a decoded image: `layer` if present, else the last
-/// one (defensive — layers always share dimensions so indices line up).
-fn displayed_layer(layers: &[Vec<u8>], layer: usize) -> Option<&Vec<u8>> {
-    layers.get(layer).or_else(|| layers.last())
+/// The displayed layer of the resident window: `frame`/`layer` if present.
+/// Frames outside the window are handled by re-decoding the target frame.
+fn displayed_layer(frames: &[Vec<Vec<u8>>], frame: usize, layer: usize) -> Option<&Vec<u8>> {
+    let frame = frames.get(frame)?;
+    frame.get(layer).or_else(|| frame.last())
 }
 
 /// Convert an egui [`egui::ColorImage`] to straight (un-premultiplied) RGBA8,
@@ -81,19 +82,24 @@ pub(crate) fn current_rgba(app: &PhotonApp) -> Option<(Vec<u8>, u32, u32)> {
         let path = app.images.get(app.current_index)?;
 
         if app.target_path.as_ref() == Some(path) {
-            if let Some(layers) = &app.active_rgba {
-                if let Some(rgba) = displayed_layer(layers, app.current_layer) {
-                    let (w, h) = app.image_dimensions?;
-                    return Some((rgba.clone(), w, h));
+            if let Some(frames) = &app.active_rgba {
+                let window_start = app
+                    .displayed_image
+                    .as_ref()
+                    .map_or(0, |image| image.window_start);
+                if let Some(local) = app.current_frame.checked_sub(window_start) {
+                    if let Some(rgba) = displayed_layer(frames, local, app.current_layer) {
+                        let (w, h) = app.image_dimensions?;
+                        return Some((rgba.clone(), w, h));
+                    }
                 }
             }
         }
 
-        match image_loader::load_image(path) {
-            Ok(decoded) => {
-                let rgba = displayed_layer(&decoded.layers, app.current_layer)?.clone();
-                Some((rgba, decoded.width, decoded.height))
-            }
+        // The current frame is outside the resident window (or this was a
+        // cache hit): decode just that frame.
+        match image_loader::load_frame(path, app.current_frame) {
+            Ok((rgba, w, h)) => Some((rgba, w, h)),
             Err(e) => {
                 log::warn!("Failed to load image: {}", e);
                 None
@@ -170,6 +176,9 @@ impl PhotonApp {
     /// clipboard read and the `Event::PasteImage` path.
     fn begin_paste(&mut self, rgba: Vec<u8>, width: u32, height: u32, ctx: &egui::Context) {
         if self.request_sender.is_some() {
+            // A paste replaces the displayed target; stop any stream running
+            // for the image it displaces.
+            self.cancel_streams();
             self.is_pasted = true;
             self.is_loading = true;
             self.target_path = None; // Important so check_load_complete knows it's the paste
@@ -228,7 +237,11 @@ mod tests {
         let mut app = PhotonApp::new();
         app.images = vec![PathBuf::from("/cube.dds")];
         app.target_path = Some(PathBuf::from("/cube.dds"));
-        app.active_rgba = Some(vec![vec![1, 1, 1, 1], vec![2, 2, 2, 2], vec![3, 3, 3, 3]]);
+        app.active_rgba = Some(vec![vec![
+            vec![1, 1, 1, 1],
+            vec![2, 2, 2, 2],
+            vec![3, 3, 3, 3],
+        ]]);
         app.image_dimensions = Some((1, 1));
 
         app.current_layer = 1;
@@ -236,6 +249,21 @@ mod tests {
 
         app.current_layer = 2;
         assert_eq!(current_rgba(&app).unwrap().0, vec![3, 3, 3, 3]);
+    }
+
+    #[test]
+    fn current_rgba_follows_the_displayed_frame() {
+        let mut app = PhotonApp::new();
+        app.images = vec![PathBuf::from("/anim.gif")];
+        app.target_path = Some(PathBuf::from("/anim.gif"));
+        app.active_rgba = Some(vec![
+            vec![vec![10, 10, 10, 255]],
+            vec![vec![20, 20, 20, 255]],
+        ]);
+        app.image_dimensions = Some((1, 1));
+
+        app.current_frame = 1;
+        assert_eq!(current_rgba(&app).unwrap().0, vec![20, 20, 20, 255]);
     }
 
     #[test]

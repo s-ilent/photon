@@ -77,6 +77,8 @@ impl eframe::App for app::PhotonApp {
         self.check_load_complete(&ctx);
         self.check_dir_load_complete();
         self.check_dir_watch();
+        // Advance the displayed animation and schedule the next frame deadline.
+        self.tick_animation(&ctx);
         self.check_save_status(&ctx);
         self.check_image_info();
         self.check_cli_launch(&ctx);

@@ -246,17 +246,38 @@ fn exif_row(ui: &mut egui::Ui, row: &crate::app::exif::ExifRow, striped: bool) {
     });
 }
 
-/// How many layers the displayed image has: a flat image, a cubemap, or a
-/// texture array.
+/// How many frames/layers the displayed image has: a flat image, a cubemap, a
+/// texture array, or an animation.
 fn frames_label(app: &PhotonApp) -> String {
     match app.displayed_image.as_ref() {
         None => "-".to_string(),
+        Some(image) if image.is_animation() => {
+            let state = match image.animation.as_ref() {
+                Some(animation) if animation.incomplete => " (loading…)",
+                Some(animation) if animation.truncated => " (truncated)",
+                _ if app.animation_total.is_none() => " (decoding)",
+                _ => "",
+            };
+            match app.animation_total {
+                Some(total) => format!(
+                    "{} frames (animated), {} shown{}",
+                    total,
+                    app.current_frame + 1,
+                    state
+                ),
+                None => format!(
+                    "frame {} (animated), total unknown{}",
+                    app.current_frame + 1,
+                    state
+                ),
+            }
+        }
         Some(image) if image.is_cubemap => {
             format!("6 faces (cubemap), {} shown", app.current_layer + 1)
         }
-        Some(image) if image.layers.len() > 1 => format!(
+        Some(image) if image.layer_count(app.current_frame) > 1 => format!(
             "{} layers, {} shown",
-            image.layers.len(),
+            image.layer_count(app.current_frame),
             app.current_layer + 1
         ),
         Some(_) => "1 (flat image)".to_string(),

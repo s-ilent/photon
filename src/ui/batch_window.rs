@@ -1444,7 +1444,7 @@ mod table_probe {
             ..BatchState::default()
         };
         for frame in 0..2 {
-            let out = ctx.run_ui(egui::RawInput::default(), |ctx| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ctx| {
                 let mut open = true;
                 egui::Window::new("Batch Convert")
                     .open(&mut open)
@@ -1452,6 +1452,7 @@ mod table_probe {
                         file_list_section(ui, &mut batch, &[]);
                     });
             });
+            out.textures_delta.clear();
             let mut texts: Vec<String> = Vec::new();
             for clipped in &out.shapes {
                 if let egui::Shape::Text(text) = &clipped.shape {

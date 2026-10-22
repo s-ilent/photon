@@ -362,6 +362,17 @@ impl app::PhotonApp {
                 });
                 ui.end_row();
 
+                form_label(ui, LABEL_WIDTH, "Animation:");
+                // Auto-play GIF/APNG/WebP (Roadmap §2); the info-bar transport
+                // still steps and plays manually when this is off.
+                form_field(ui, field, |ui| {
+                    ui.checkbox(
+                        &mut self.settings.animate_images,
+                        "Play animated images automatically",
+                    );
+                });
+                ui.end_row();
+
                 form_label(ui, LABEL_WIDTH, "HDR exposure (EV):");
                 // HDR exposure (shader M4): applied to float sources before
                 // the tonemap; ignored for non-HDR images.

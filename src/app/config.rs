@@ -142,6 +142,7 @@ mod tests {
             lock_zoom: true,
             exposure: -1.5,
             apply_icc: false,
+            animate_images: false,
             preserve_metadata: false,
             fit_window: crate::app::view::FitWindow::AlwaysResize,
             sort_mode: SortMode::FileSizeSmallest,
