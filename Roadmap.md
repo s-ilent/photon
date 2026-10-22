@@ -64,18 +64,19 @@ pre-filled) it applies directly. One handler, two modes, no duplicated code.
 This is *the* prerequisite: key-rebinding (§10), the CLI (§10) and batch (§5)
 are all just this registry driven from different sources. Build it first.
 
-- [x] `Command { id, name, cli_name, enable: fn(&AppState) -> bool, run }` + registry table. *(2026-10-11: `Command` + `default_bindings` + `run_command`; 2026-10-12: `MenuGroup`/`command_enabled` driving the menu bar.)*
+- [x] The command registry — a fieldless `enum Command`, the `default_bindings()` key table, `command_enabled()` gating and a single `run_command()` dispatch (`PhotonApp`) — not a struct row with an `id`/`enable` field, and there is no `AppState` type. *(2026-10-11: `Command` + `default_bindings` + `run_command`; 2026-10-12: `MenuGroup`/`command_enabled` driving the menu bar.)*
 - [x] Menu presentation layer: File/Edit/Image/View taxonomy with section
       separators, all registry-driven; `UI-DESIGN.md` is the interface design
       authority (layout, menu placement rules, controls, dialogs,
       immediate-mode discipline). *(2026-10-14: `MenuGroup::Image`, Copy/Paste
       → Edit, `starts_menu_section`, `MenuGroup::ALL`/`title()`.)*
-- [ ] Route menu, shortcuts, CLI and batch through the registry. *(Menu, shortcuts, toolbar and batch are routed; the CLI is not yet.)*
+- [ ] Route menu, shortcuts, CLI and batch through the registry. *(Menu, shortcuts, toolbar and mouse gestures are routed; neither the CLI nor the batch window is.)*
 - [x] Per-command params as a serialisable struct with `to_cli()` / `from_cli()` —
       the one text form shared by config, batch recipes and the CLI. *(2026-10-13:
       `app/image_op.rs` — one `ImageOp` vocabulary replacing the duplicated
-      `batch::Operation`/`edit::EditOp`, with the Appendix-B text form. The CLI
-      and config consumers are §10.)*
+      `batch::Operation`/`edit::EditOp`, with the Appendix-B text form shared by
+      the CLI and the batch recipes. Config stores settings and shortcut
+      overrides only — it does not carry `ImageOp`s.)*
 
 ## 2. Image model: frames over layers, and undo
 
@@ -153,7 +154,8 @@ depth internally. **Filters are compute-shader work** — see §5b.
       saving:
       - [x] format conversion + per-format save options (the core; WebP quality
             and TIFF compression are unavailable in `image` 0.25);
-      - [x] **resize** (pixels / percent) with the resample-filter set (Appendix A);
+      - [x] **resize** (explicit pixels; percent is rejected by the chain
+            parser) with the resample-filter set (Appendix A);
       - [x] **rotate / flip / grayscale / negative**;
       - [x] **convolution filters** — blur, soften, sharpen, Gaussian 3×3/5×5,
             emboss, edge (Appendix A). *(CPU path landed 2026-10-12; the compute
@@ -189,12 +191,13 @@ rotate/flip, grayscale/negative); when a filter step is added before the
 compute path exists, it runs on the retained CPU path. Later, filters gain a
 GPU path sharing kernels with any interactive preview.
 
-**GPU test harness (needed).** Photon has no way to test `wgpu` code today
-(AGENTS.md forbids unit-testing anything that needs a live device). Build a
-headless harness — a `tests/` integration test that acquires an adapter
-(Vulkan is available on this machine) and runs a trivial compute pass, skipping
-cleanly when no adapter exists — as the substrate for the compute-filter work
-and the existing render pass. *(Shipped 2026-10-11.)*
+**GPU test harness — shipped 2026-10-11.** `#[cfg(test)] mod gpu_tests` in
+`src/render.rs` — an in-crate test module, not a `tests/` integration test.
+`headless_device()` acquires a headless adapter (Vulkan is available on this
+machine, `None` when no adapter exists, so the tests skip cleanly), and a
+trivial compute pass anchors the harness as the substrate for the
+compute-filter work and the existing render pass. AGENTS.md's old
+"don't unit-test wgpu" rule was replaced with "use this harness".
 
 **Native-format upload (shader M3) — shipped 2026-10-12.** BC1–BC7 DDS bytes now
 upload straight to VRAM (no CPU decode) where the device supports

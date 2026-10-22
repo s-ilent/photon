@@ -39,7 +39,8 @@ The menu bar is generated from the registry: `MenuGroup` places a command,
 `Command::all()` orders it, `starts_menu_section()` separates it. A new command
 joins a menu by declaring its group — never hand-append a registry-capable
 action to a menu. (The runtime-only View tail — Lock Zoom, Fit Window to Image,
-Centre Window, Zoom to Desktop — is the one fixed exception.)
+Centre Window, Zoom to Desktop — is the one fixed exception; Lock Zoom draws as
+a selectable label showing the locked state, the other three with `add_enabled`.)
 
 Placement rule for a new command — ask what it touches:
 
@@ -70,9 +71,10 @@ Placement rule for a new command — ask what it touches:
 - **Combo box** — mutually exclusive, 6+ options, or tight space.
 - **Button** — triggers an immediate action. Never a state toggle; never
   "… Now" phrasing ("Save", not "Save Now").
-- **Table** — tabular data lists (the batch file list, the operation steps)
+- **Table** — tabular data lists (the batch file list, the operation chain)
   via `egui_extras::TableBuilder`: header row on, columns resizable.
-  `Grid` is the form idiom (§4), not a data table.
+  `Grid` is the form idiom (§4), not a data table — the Add step… dialog is
+  a `Grid`, not a table.
 
 ## 4. Forms and dialogs
 
