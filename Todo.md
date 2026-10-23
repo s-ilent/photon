@@ -41,13 +41,12 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
 
 ## Features & behavior gaps
 
-- [ ] **Texture inspection sidebar** — DEFERRED by the user (2026-10-11):
-      they are designing it; implement only against that design. Covers mip
-      levels, texture-array entries, and cubemap faces in one tree,
-      superseding the bottom-bar face buttons. Needs a mip-decode decision:
-      the pipeline decodes/uploads mip 0 only
-      (`decode_layers_mipmaps_dds(.., 0..1)`), so a mip selector needs either
-      per-mip decode on demand or the full chain at load.
+- [ ] **Texture inspection sidebar** — design agreed 2026-10-24, see
+      `Texture-sidebar-design.md`: toggleable right-side panel (settings-
+      configurable, default opposite the file list), one lazy-loaded card per
+      sub-image (frames, faces/layers, mip levels, ICO pages), click displays
+      the sub-image. ICO page parsing is in scope; mip decode is per-mip on
+      demand (header supplies the count).
 - [x] **Info window layout redesign** — DONE (2026-10-18): the width cap and
       truncated values are gone. Hand-laid rows replace `Grid`, and file name,
       path, and Exif values wrap anywhere (`LayoutJob::break_anywhere`), so a
