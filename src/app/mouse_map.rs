@@ -415,4 +415,64 @@ mod tests {
             assert_eq!(mode.name(), expected);
         }
     }
+
+    #[test]
+    fn mouse_action_config_roundtrip_all_variants() {
+        let actions = [
+            MouseAction::None,
+            MouseAction::Pan,
+            MouseAction::SelectRegion,
+            MouseAction::ZoomIn,
+            MouseAction::ZoomOut,
+            MouseAction::PreviousImage,
+            MouseAction::NextImage,
+            MouseAction::FitImage,
+            MouseAction::ActualSize,
+            MouseAction::ToggleFullscreen,
+        ];
+        for action in actions {
+            let name = action.config_name();
+            let back = MouseAction::from_config_name(name).expect("roundtrip");
+            assert_eq!(back, action);
+        }
+        assert_eq!(MouseAction::from_config_name("typo"), None);
+    }
+
+    #[test]
+    fn mouse_action_config_tokens_unique() {
+        let actions = [
+            MouseAction::None,
+            MouseAction::Pan,
+            MouseAction::SelectRegion,
+            MouseAction::ZoomIn,
+            MouseAction::ZoomOut,
+            MouseAction::PreviousImage,
+            MouseAction::NextImage,
+            MouseAction::FitImage,
+            MouseAction::ActualSize,
+            MouseAction::ToggleFullscreen,
+        ];
+        let mut names = std::collections::HashSet::new();
+        for action in actions {
+            let name = action.config_name();
+            assert!(names.insert(name));
+        }
+        assert_eq!(names.len(), 10);
+    }
+
+    #[test]
+    fn mouse_preset_for_mode_maps_to_constructors() {
+        assert_eq!(MousePreset::for_mode(MouseMode::Browse), MousePreset::browse());
+        assert_eq!(MousePreset::for_mode(MouseMode::Navigate), MousePreset::navigate());
+        assert_eq!(MousePreset::for_mode(MouseMode::Select), MousePreset::select());
+    }
+
+    #[test]
+    fn mouse_presets_for_mode_mut_mutates_right_preset_read_back() {
+        let mut presets = MousePresets::default();
+        presets.for_mode_mut(MouseMode::Navigate).left_drag = MouseAction::SelectRegion;
+        assert_eq!(presets.for_mode(MouseMode::Navigate).left_drag, MouseAction::SelectRegion);
+        assert_eq!(presets.for_mode(MouseMode::Browse).left_drag, MouseAction::Pan);
+        assert_eq!(presets.for_mode(MouseMode::Select).left_drag, MouseAction::SelectRegion);
+    }
 }

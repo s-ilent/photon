@@ -368,4 +368,77 @@ mod tests {
             crate::app::MouseAction::ZoomOut
         );
     }
+
+    #[test]
+    fn sort_mode_all_variants_roundtrip() {
+        for mode in [
+            SortMode::Alphabetical,
+            SortMode::AlphabeticalDesc,
+            SortMode::DateModified,
+            SortMode::DateModifiedOldest,
+            SortMode::FileSize,
+            SortMode::FileSizeSmallest,
+        ] {
+            let settings = AppSettings {
+                sort_mode: mode,
+                ..AppSettings::default()
+            };
+            let parsed = parse_config(&serialize_settings(&settings));
+            assert_eq!(parsed.sort_mode, mode);
+        }
+    }
+
+    #[test]
+    fn zoom_reset_all_variants_roundtrip() {
+        for mode in [ZoomReset::Always, ZoomReset::DimensionChange, ZoomReset::Never] {
+            let settings = AppSettings {
+                zoom_reset: mode,
+                ..AppSettings::default()
+            };
+            let parsed = parse_config(&serialize_settings(&settings));
+            assert_eq!(parsed.zoom_reset, mode);
+        }
+    }
+
+    #[test]
+    fn side_all_variants_roundtrip() {
+        for side in [crate::app::Side::Left, crate::app::Side::Right] {
+            let settings = AppSettings {
+                sidebar_side: side,
+                sidebar_align: side,
+                ..AppSettings::default()
+            };
+            let parsed = parse_config(&serialize_settings(&settings));
+            assert_eq!(parsed.sidebar_side, side);
+            assert_eq!(parsed.sidebar_align, side);
+        }
+    }
+
+    #[test]
+    fn fit_mode_all_variants_roundtrip() {
+        for mode in [FitMode::DontFit, FitMode::ReduceOnly, FitMode::AlwaysFit] {
+            let settings = AppSettings {
+                fit_mode: mode,
+                ..AppSettings::default()
+            };
+            let parsed = parse_config(&serialize_settings(&settings));
+            assert_eq!(parsed.fit_mode, mode);
+        }
+    }
+
+    #[test]
+    fn fit_window_all_variants_roundtrip() {
+        for mode in [
+            crate::app::view::FitWindow::DontFit,
+            crate::app::view::FitWindow::EnlargeIfSmaller,
+            crate::app::view::FitWindow::AlwaysResize,
+        ] {
+            let settings = AppSettings {
+                fit_window: mode,
+                ..AppSettings::default()
+            };
+            let parsed = parse_config(&serialize_settings(&settings));
+            assert_eq!(parsed.fit_window, mode);
+        }
+    }
 }

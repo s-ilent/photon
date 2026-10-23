@@ -286,4 +286,15 @@ mod tests {
         assert_eq!(loaded.height(), 1);
         let _ = std::fs::remove_file(&path);
     }
+
+    #[test]
+    fn test_encode_to_path_jpeg_decoded_is_rgb8() {
+        let rgba: Vec<u8> = vec![10, 20, 30, 64];
+        let dir = std::env::temp_dir();
+        let path = dir.join("photon_saver_test_jpeg_rgb8.jpg");
+        encode_to_path(&path, &rgba, 1, 1, None).expect("jpeg encode should succeed");
+        let loaded = image::open(&path).expect("round-trip load should succeed");
+        assert_eq!(loaded.color(), image::ColorType::Rgb8);
+        let _ = std::fs::remove_file(&path);
+    }
 }

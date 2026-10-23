@@ -450,4 +450,136 @@ mod tests {
         tick(&mut app);
         assert_eq!(app.animation_pending_seek, Some(0), "then the wrap starts");
     }
+
+    fn frame_image_finite(index: usize, total: usize, loops: u32) -> std::sync::Arc<crate::render::RenderImage> {
+        use crate::render::{Layer, RenderFrame};
+        std::sync::Arc::new(crate::render::RenderImage {
+            width: 1,
+            height: 1,
+            is_cubemap: false,
+            color_space: crate::image_loader::ColorSpace::Srgb,
+            hdr: false,
+            has_profile: false,
+            icc_lut: None,
+            frames: vec![std::sync::Arc::new(RenderFrame {
+                layers: vec![Layer { tiles: Vec::new() }],
+                delay: Some(ms(10)),
+            })],
+            animation: Some(crate::image_loader::AnimationInfo {
+                loop_count: LoopCount::Finite(loops),
+                truncated: false,
+                incomplete: false,
+                streaming: false,
+                total_frames: Some(total),
+            }),
+            window_start: index,
+        })
+    }
+
+    fn frame_image_truncated(index: usize, total: usize) -> std::sync::Arc<crate::render::RenderImage> {
+        use crate::render::{Layer, RenderFrame};
+        std::sync::Arc::new(crate::render::RenderImage {
+            width: 1,
+            height: 1,
+            is_cubemap: false,
+            color_space: crate::image_loader::ColorSpace::Srgb,
+            hdr: false,
+            has_profile: false,
+            icc_lut: None,
+            frames: vec![std::sync::Arc::new(RenderFrame {
+                layers: vec![Layer { tiles: Vec::new() }],
+                delay: Some(ms(10)),
+            })],
+            animation: Some(crate::image_loader::AnimationInfo {
+                loop_count: LoopCount::Infinite,
+                truncated: true,
+                incomplete: false,
+                streaming: false,
+                total_frames: Some(total),
+            }),
+            window_start: index,
+        })
+    }
+
+    #[test]
+    fn finite_loop_stops_after_requested_loops() {
+        let mut app = animation_app(Some(2));
+        app.displayed_image = Some(frame_image_finite(1, 2, 2));
+        app.current_frame = 1;
+        app.animation_loops_done = 1;
+        app.animation_playing = true;
+        app.animation_frame_started = Some(Instant::now() - ms(600));
+        // The pipeline is already topped up to the end, so the tick's stop
+        // decision is not preceded by a pipeline request.
+        app.animation_requested_through = 2;
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.animation_sender = Some(tx);
+
+        tick(&mut app);
+
+        assert_eq!(app.current_frame, 1);
+        assert!(!app.animation_playing);
+        assert!(app.animation_frame_started.is_none());
+        let mut sent = Vec::new();
+        while let Ok(WorkerMessage::AnimationFetch { target, .. }) = rx.try_recv() {
+            sent.push(target);
+        }
+        assert!(sent.is_empty());
+    }
+
+    #[test]
+    fn truncated_animation_stops_without_wrapping() {
+        let mut app = animation_app(Some(2));
+        app.displayed_image = Some(frame_image_truncated(1, 2));
+        app.current_frame = 1;
+        app.animation_loops_done = 0;
+        app.animation_playing = true;
+        app.animation_frame_started = Some(Instant::now() - ms(600));
+        // Topped up to the end: no pipeline request can precede the stop.
+        app.animation_requested_through = 2;
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.animation_sender = Some(tx);
+
+        tick(&mut app);
+
+        assert_eq!(app.current_frame, 1);
+        assert!(!app.animation_playing);
+        assert!(app.animation_frame_started.is_none());
+        let mut sent = Vec::new();
+        while let Ok(WorkerMessage::AnimationFetch { target, .. }) = rx.try_recv() {
+            sent.push(target);
+        }
+        assert!(sent.is_empty());
+    }
+
+    #[test]
+    fn stale_ready_frames_at_or_below_playhead_are_purged() {
+        let mut app = animation_app(None);
+        app.animation_ready.push_back(crate::app::AnimationReadyFrame {
+            index: 0,
+            image: frame_image(0, None),
+            rgba: None,
+        });
+        app.animation_ready.push_back(crate::app::AnimationReadyFrame {
+            index: 1,
+            image: frame_image(1, None),
+            rgba: None,
+        });
+        app.animation_ready.push_back(crate::app::AnimationReadyFrame {
+            index: 2,
+            image: frame_image(2, None),
+            rgba: None,
+        });
+        app.current_frame = 1;
+        // The resident window must contain the playhead or tick_animation
+        // early-returns before the purge.
+        app.displayed_image = Some(frame_image(1, None));
+        app.animation_frame_started = Some(Instant::now());
+        app.animation_in_flight.clear();
+
+        tick(&mut app);
+
+        assert_eq!(app.animation_ready.len(), 1);
+        assert_eq!(app.animation_ready.front().unwrap().index, 2);
+    }
 }

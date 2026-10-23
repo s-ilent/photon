@@ -456,6 +456,18 @@ mod tests {
             .is_some_and(|e| e.contains("cannot expand")));
     }
 
+    #[test]
+    fn path_arguments_expand_leading_tilde_using_home() {
+        let old_home = std::env::var_os("HOME");
+        std::env::set_var("HOME", std::env::temp_dir());
+        let l = launch(&["~/a.png"]);
+        assert_eq!(l.paths, vec![std::env::temp_dir().join("a.png")]);
+        match old_home {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+
     /// App with a two-image playlist whose first image is cached and decoded,
     /// so `apply_edit` and `save_to_path` have pixels to work on without a
     /// GPU or disk file (mirrors the loader tests' `cached_app` pattern).

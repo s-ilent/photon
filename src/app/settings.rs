@@ -260,3 +260,46 @@ impl Default for AppSettings {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_mode_label() {
+        assert_eq!(SortMode::Alphabetical.label(), "Name (A-Z)");
+        assert_eq!(SortMode::AlphabeticalDesc.label(), "Name (Z-A)");
+        assert_eq!(SortMode::DateModified.label(), "Date (Newest)");
+        assert_eq!(SortMode::DateModifiedOldest.label(), "Date (Oldest)");
+        assert_eq!(SortMode::FileSize.label(), "Size (Largest)");
+        assert_eq!(SortMode::FileSizeSmallest.label(), "Size (Smallest)");
+    }
+
+    #[test]
+    fn appearance_label() {
+        assert_eq!(Appearance::Dark.label(), "Dark");
+        assert_eq!(Appearance::Light.label(), "Light");
+        assert_eq!(Appearance::System.label(), "Follow system");
+    }
+
+    #[test]
+    fn palette_family_label() {
+        assert_eq!(PaletteFamily::Dracula.label(), "Dracula");
+        assert_eq!(PaletteFamily::Solarized.label(), "Solarized");
+        assert_eq!(PaletteFamily::Nord.label(), "Nord");
+        assert_eq!(PaletteFamily::System.label(), "System");
+    }
+
+    #[test]
+    fn zoom_reset_label() {
+        assert_eq!(ZoomReset::Always.label(), "Always");
+        assert_eq!(ZoomReset::DimensionChange.label(), "When dimensions change");
+        assert_eq!(ZoomReset::Never.label(), "Never");
+    }
+
+    #[test]
+    fn side_label() {
+        assert_eq!(Side::Left.label(), "Left");
+        assert_eq!(Side::Right.label(), "Right");
+    }
+}
