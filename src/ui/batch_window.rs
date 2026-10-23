@@ -1422,6 +1422,176 @@ mod tests {
         }
         assert_eq!(seen.len(), OperationChoice::ALL.len());
     }
+
+    #[test]
+    fn operation_label_covers_every_image_op_variant() {
+        assert_eq!(operation_label(&ImageOp::RotateRight), "Rotate 90");
+        assert_eq!(operation_label(&ImageOp::Rotate180), "Rotate 180");
+        assert_eq!(operation_label(&ImageOp::RotateLeft), "Rotate 270");
+        assert_eq!(operation_label(&ImageOp::FlipHorizontal), "Flip horizontal");
+        assert_eq!(operation_label(&ImageOp::FlipVertical), "Flip vertical");
+        assert_eq!(operation_label(&ImageOp::Grayscale), "Grayscale");
+        assert_eq!(operation_label(&ImageOp::Negative), "Negative");
+        assert_eq!(
+            operation_label(&ImageOp::Filter(FilterKind::Blur)),
+            FilterKind::Blur.label()
+        );
+        assert_eq!(
+            operation_label(&ImageOp::Crop {
+                left: 1,
+                top: 2,
+                right: 3,
+                bottom: 4,
+            }),
+            "Crop 1,2,3,4"
+        );
+        assert_eq!(
+            operation_label(&ImageOp::Resize {
+                width: Some(100),
+                height: None,
+                filter: ResampleFilter::Lanczos3,
+            }),
+            "Resize 100xauto (Lanczos3)"
+        );
+        assert_eq!(
+            operation_label(&ImageOp::Resize {
+                width: None,
+                height: Some(50),
+                filter: ResampleFilter::Nearest,
+            }),
+            "Resize autox50 (Nearest)"
+        );
+        assert_eq!(
+            operation_label(&ImageOp::Resize {
+                width: None,
+                height: None,
+                filter: ResampleFilter::Triangle,
+            }),
+            "Resize autoxauto (Triangle)"
+        );
+    }
+
+    #[test]
+    fn filter_label_covers_all_five_variants_and_is_distinct() {
+        let labels = [
+            filter_label(ResampleFilter::Nearest),
+            filter_label(ResampleFilter::Triangle),
+            filter_label(ResampleFilter::CatmullRom),
+            filter_label(ResampleFilter::Gaussian),
+            filter_label(ResampleFilter::Lanczos3),
+        ];
+        assert_eq!(labels, ["Nearest", "Triangle", "Catmull-Rom", "Gaussian", "Lanczos3"]);
+        let mut seen = std::collections::HashSet::new();
+        for label in labels {
+            assert!(seen.insert(label));
+        }
+        assert_eq!(seen.len(), 5);
+    }
+
+    #[test]
+    fn status_icon_glyph_and_color_for_all_four_states() {
+        let palette = theme::Palette::dracula_dark();
+        let (icon_none, color_none) = status_icon(&palette, &None);
+        assert_eq!(icon_none, icons::CIRCLE_NOTCH);
+        assert_eq!(color_none, palette.subdued);
+
+        let (icon_ok, color_ok) = status_icon(&palette, &Some(FileStatus::Success));
+        assert_eq!(icon_ok, icons::CHECK);
+        assert_eq!(color_ok, palette.fg);
+
+        let (icon_skip, color_skip) =
+            status_icon(&palette, &Some(FileStatus::Skipped("exists".to_string())));
+        assert_eq!(icon_skip, icons::MINUS);
+        assert_eq!(color_skip, palette.subdued);
+
+        let (icon_fail, color_fail) =
+            status_icon(&palette, &Some(FileStatus::Failed("boom".to_string())));
+        assert_eq!(icon_fail, icons::X_CIRCLE);
+        assert_eq!(color_fail, palette.error);
+    }
+
+    #[test]
+    fn probes_settled_mixes_empty_ready_pending_failed() {
+        let mut batch = BatchState::default();
+        assert!(probes_settled(&batch));
+
+        batch.files.push(PathBuf::from("/a.png"));
+        assert!(!probes_settled(&batch));
+
+        batch.rename_probes.insert(
+            PathBuf::from("/a.png"),
+            RenameProbeState::Pending,
+        );
+        assert!(!probes_settled(&batch));
+
+        batch.rename_probes.insert(
+            PathBuf::from("/a.png"),
+            RenameProbeState::Failed("bad".to_string()),
+        );
+        assert!(!probes_settled(&batch));
+
+        batch.rename_probes.insert(
+            PathBuf::from("/a.png"),
+            RenameProbeState::Ready(crate::app::batch::RenameData {
+                stem: "a".to_string(),
+                ext: "png".to_string(),
+                size: 1,
+                modified: None,
+                image: None,
+            }),
+        );
+        assert!(probes_settled(&batch));
+
+        batch.files.push(PathBuf::from("/b.png"));
+        batch.rename_probes.insert(
+            PathBuf::from("/b.png"),
+            RenameProbeState::Ready(crate::app::batch::RenameData {
+                stem: "b".to_string(),
+                ext: "png".to_string(),
+                size: 2,
+                modified: None,
+                image: None,
+            }),
+        );
+        assert!(probes_settled(&batch));
+    }
+
+    #[test]
+    fn probe_failure_first_in_file_order_and_none() {
+        let mut batch = BatchState::default();
+        assert!(probe_failure(&batch).is_none());
+
+        batch.files.push(PathBuf::from("/a.png"));
+        batch.files.push(PathBuf::from("/b.png"));
+        batch.rename_probes.insert(
+            PathBuf::from("/a.png"),
+            RenameProbeState::Ready(crate::app::batch::RenameData {
+                stem: "a".to_string(),
+                ext: "png".to_string(),
+                size: 1,
+                modified: None,
+                image: None,
+            }),
+        );
+        batch.rename_probes.insert(
+            PathBuf::from("/b.png"),
+            RenameProbeState::Failed("probe failed".to_string()),
+        );
+        let failure = probe_failure(&batch).expect("failure");
+        assert_eq!(failure, format!("{}: probe failed", PathBuf::from("/b.png").display()));
+
+        batch.rename_probes.clear();
+        batch.rename_probes.insert(
+            PathBuf::from("/a.png"),
+            RenameProbeState::Failed("first".to_string()),
+        );
+        batch.rename_probes.insert(
+            PathBuf::from("/b.png"),
+            RenameProbeState::Failed("second".to_string()),
+        );
+        let failure = probe_failure(&batch).expect("failure");
+        assert_eq!(failure, format!("{}: first", PathBuf::from("/a.png").display()));
+    }
 }
 
 #[cfg(test)]

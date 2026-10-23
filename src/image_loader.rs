@@ -1768,4 +1768,63 @@ mod tests {
             "the peeked frame is consumed in order"
         );
     }
+
+    #[test]
+    fn decode_error_display_messages() {
+        assert_eq!(
+            DecodeError::UnsupportedFormat("bad".into()).to_string(),
+            "Failed to decode image: bad"
+        );
+        assert_eq!(
+            DecodeError::UnknownFormat("x".into()).to_string(),
+            "Failed to guess format: x"
+        );
+        assert_eq!(
+            DecodeError::OutOfMemory.to_string(),
+            "Out of memory while decoding image"
+        );
+        assert_eq!(
+            DecodeError::ColorNotSupported.to_string(),
+            "Image colour type is not supported"
+        );
+        assert_eq!(DecodeError::ReadError.to_string(), "Failed to read image data");
+        assert_eq!(DecodeError::WriteError.to_string(), "Failed to write image data");
+        assert_eq!(
+            DecodeError::InvalidData("bad header".into()).to_string(),
+            "Failed to decode image: bad header"
+        );
+        assert_eq!(
+            DecodeError::FileNotFound("missing.png".into()).to_string(),
+            "Failed to open file: missing.png"
+        );
+        assert_eq!(DecodeError::Aborted.to_string(), "Image decoding was aborted");
+        assert_eq!(
+            DecodeError::GrayscaleOnly.to_string(),
+            "Only grayscale images are supported"
+        );
+        assert_eq!(
+            DecodeError::OtherComponentsRequired.to_string(),
+            "Image requires other colour components"
+        );
+        assert_eq!(
+            DecodeError::SizeNotSupported.to_string(),
+            "Image dimensions are not supported"
+        );
+        assert_eq!(
+            DecodeError::CantGetInformation.to_string(),
+            "Could not read image information"
+        );
+    }
+
+    #[test]
+    fn load_frame_animation_frame0_and_out_of_range() {
+        let path = fixture("anim_3frame.gif");
+        let (rgba, w, h) = load_frame(&path, 0).expect("frame 0");
+        assert!(w > 0 && h > 0);
+        assert_eq!(&rgba[..4], &[255, 0, 0, 255]);
+        let err = load_frame(&path, 99).expect_err("out of range");
+        assert!(matches!(err, DecodeError::InvalidData(_)));
+        let msg = err.to_string();
+        assert!(msg.contains("frame 99 not found"));
+    }
 }
