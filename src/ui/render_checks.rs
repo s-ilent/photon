@@ -195,6 +195,14 @@ fn render_info_bar() {
     render("info_bar_animation.png", [900.0, 40.0], |ui| {
         egui::Panel::bottom("info").show(ui, |ui| anim.ui_info_bar(ui));
     });
+
+    // No image loaded: the zoom readout (which implies adjustability) and
+    // its leading separator stay hidden with the other readouts.
+    let mut empty = PhotonApp::new();
+    empty.mode = crate::app::MouseMode::Browse;
+    render("info_bar_empty.png", [900.0, 40.0], |ui| {
+        egui::Panel::bottom("info").show(ui, |ui| empty.ui_info_bar(ui));
+    });
 }
 
 // --- Main-window chrome -----------------------------------------------------

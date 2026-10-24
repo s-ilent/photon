@@ -119,7 +119,11 @@ impl app::PhotonApp {
                     }
                 }
 
-                ui.separator();
+                // The separator and the zoom readout belong to an image: no
+                // "Zoom: 100%" while nothing is loaded.
+                if self.image_dimensions.is_some() {
+                    ui.separator();
+                }
                 if let Some((w, h)) = self.image_dimensions {
                     ui.label(format!("{}x{}", w, h));
                     ui.separator();
@@ -139,10 +143,12 @@ impl app::PhotonApp {
                         .on_hover_text("Float source, tonemapped to display range");
                     ui.separator();
                 }
-                ui.label(format!(
-                    "Zoom: {}",
-                    app::view::zoom_percent_label(self.zoom)
-                ));
+                if self.image_dimensions.is_some() {
+                    ui.label(format!(
+                        "Zoom: {}",
+                        app::view::zoom_percent_label(self.zoom)
+                    ));
+                }
 
                 if let Some(status) = &self.save_status {
                     if std::time::Instant::now() < status.expires {
