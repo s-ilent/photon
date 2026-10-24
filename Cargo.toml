@@ -30,6 +30,7 @@ directories = "6.0.0"
 log = "0.4"
 env_logger = "0.11"
 egui-phosphor = "0.14"
+fluent-egui = { version = "0.1.1", default-features = false }
 egui_extras = { version = "0.37", default-features = false }
 notify-debouncer-full = "0.7"
 rayon = "1.12.0"
@@ -45,9 +46,11 @@ pollster = "0.4"
 tempfile = "3"
 
 # egui-phosphor 0.14 requires egui 0.36; the vendored copy raises that to
-# 0.37 (the source needs no other change). See VENDOR_NOTES.md.
+# 0.37 (the source needs no other change). fluent-egui is vendored trimmed
+# to its winui widget library (no eframe shell); see VENDOR_NOTES.md.
 [patch.crates-io]
 egui-phosphor = { path = "vendor/egui-phosphor" }
+fluent-egui = { path = "vendor/fluent-egui" }
 
 [profile.release]
 opt-level = 3
