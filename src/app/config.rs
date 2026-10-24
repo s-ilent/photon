@@ -84,6 +84,7 @@ impl PhotonApp {
     /// back before comparing.
     fn apply_persisted_layout(&mut self) {
         self.sidebar_open = self.settings.sidebar_open;
+        self.texture_sidebar_open = self.settings.texture_sidebar_open;
         self.settings_open = self.settings.preferences_open;
         self.info_open = self.settings.info_open;
         self.batch.open = self.settings.convert_open;
@@ -94,6 +95,7 @@ impl PhotonApp {
     /// through a temp file so a crash can't truncate the config.
     pub(crate) fn save_config_if_changed(&mut self) {
         self.settings.sidebar_open = self.sidebar_open;
+        self.settings.texture_sidebar_open = self.texture_sidebar_open;
         self.settings.preferences_open = self.settings_open;
         self.settings.info_open = self.info_open;
         self.settings.convert_open = self.batch.open;
@@ -164,6 +166,9 @@ mod tests {
             sidebar_align: crate::app::Side::Right,
             sidebar_width: 384.0,
             sidebar_open: true,
+            texture_sidebar_side: crate::app::Side::Left,
+            texture_sidebar_width: 320.0,
+            texture_sidebar_open: true,
             preferences_open: true,
             info_open: true,
             convert_open: true,
@@ -208,10 +213,27 @@ mod tests {
         let parsed = parse_config("(\n    dark_mode: false,\n)");
         assert_eq!(parsed.sidebar_width, 200.0);
         assert!(!parsed.sidebar_open);
+        assert_eq!(parsed.texture_sidebar_side, crate::app::Side::Right);
+        assert_eq!(parsed.texture_sidebar_width, 260.0);
+        assert!(!parsed.texture_sidebar_open);
         assert!(!parsed.preferences_open);
         assert!(!parsed.info_open);
         assert!(!parsed.convert_open);
         assert!(parsed.apply_icc);
+    }
+
+    #[test]
+    fn texture_sidebar_layout_roundtrips() {
+        let settings = AppSettings {
+            texture_sidebar_side: crate::app::Side::Left,
+            texture_sidebar_width: 310.5,
+            texture_sidebar_open: true,
+            ..AppSettings::default()
+        };
+        let parsed = parse_config(&serialize_settings(&settings));
+        assert_eq!(parsed.texture_sidebar_side, crate::app::Side::Left);
+        assert_eq!(parsed.texture_sidebar_width, 310.5);
+        assert!(parsed.texture_sidebar_open);
     }
 
     #[test]

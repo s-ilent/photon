@@ -851,8 +851,7 @@ fn load_dds(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeErro
 /// The colour space of a DDS's stored bytes: an `*_sRGB` DXGI format (which the
 /// legacy DXT FourCCs map to) is display-encoded; everything else — non-sRGB BC,
 /// uncompressed UNORM, float — is treated as linear-light.
-fn dds_color_space(dds: &image_dds::ddsfile::Dds) -> ColorSpace {
-    match dds.get_dxgi_format() {
+fn dds_color_space(dds: &image_dds::ddsfile::Dds) -> ColorSpace {    match dds.get_dxgi_format() {
         Some(f) if is_srgb_dxgi(f) => ColorSpace::Srgb,
         _ => ColorSpace::Linear,
     }
@@ -928,6 +927,124 @@ fn dds_layer_count(dds: &image_dds::ddsfile::Dds) -> u32 {
     } else {
         count
     }
+}
+
+/// Dimensions of `size` at mipmap `level` (the GPU rule: halve and clamp at 1).
+pub(crate) fn mip_dimension(size: u32, level: usize) -> u32 {
+    size.checked_shr(level as u32).unwrap_or(0).max(1)
+}
+
+/// Mipmap levels declared by a DDS header, read without decoding any pixels.
+/// `None` when the file is missing, unreadable or not a DDS.
+pub(crate) fn dds_mip_count(path: &Path) -> Option<usize> {
+    let file = std::fs::File::open(path).ok()?;
+    let dds = image_dds::ddsfile::Dds::read(file).ok()?;
+    Some(dds.get_num_mipmap_levels() as usize)
+}
+
+/// Decode every array layer of a DDS at one mipmap level to a single-frame
+/// [`DecodedImage`] (RGBA8, or half-float for float/BC6H sources). Used by the
+/// texture sidebar to display and thumbnail non-zero mips; the native BC
+/// upload stays a mip-0-only path.
+pub fn load_dds_mip(path: &Path, mip: usize) -> Result<DecodedImage, DecodeError> {
+    let file = std::fs::File::open(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
+    let dds = image_dds::ddsfile::Dds::read(file)
+        .map_err(|e| DecodeError::InvalidData(format!("Failed to read DDS header: {}", e)))?;
+
+    let mips = dds.get_num_mipmap_levels() as usize;
+    if mip >= mips {
+        return Err(DecodeError::InvalidData(format!(
+            "mip level {} not found (header declares {})",
+            mip, mips
+        )));
+    }
+    let layer_count = dds_layer_count(&dds).min(MAX_DECODED_LAYERS);
+    let (w, h) = (dds.get_width(), dds.get_height());
+    let (mw, mh) = (mip_dimension(w, mip), mip_dimension(h, mip));
+    if mw == 0 || mh == 0 {
+        return Err(DecodeError::InvalidData("DDS has zero extent".to_string()));
+    }
+    let is_cubemap = dds_is_cubemap(&dds);
+    let color_space = dds_color_space(&dds);
+
+    if dds.get_dxgi_format().is_some_and(dxgi_is_float) {
+        let img = image_dds::SurfaceRgba32Float::decode_layers_mipmaps_dds(
+            &dds,
+            0..layer_count,
+            mip as u32..mip as u32 + 1,
+        )
+        .map_err(|e| DecodeError::InvalidData(format!("DDS mip decode failed: {}", e)))?
+        .into_image()
+        .map_err(|e| DecodeError::InvalidData(format!("DDS mip decode failed: {}", e)))?;
+        let layers = split_mip_layers_f32(img.into_raw(), mw, mh)?;
+        Ok(DecodedImage {
+            frames: vec![Frame {
+                layers,
+                delay: None,
+            }],
+            width: mw,
+            height: mh,
+            is_cubemap,
+            format: DecodedFormat::Float16,
+            color_space,
+            icc_lut: None,
+            animation: None,
+        })
+    } else {
+        let img = image_dds::SurfaceRgba8::decode_layers_mipmaps_dds(
+            &dds,
+            0..layer_count,
+            mip as u32..mip as u32 + 1,
+        )
+        .map_err(|e| DecodeError::InvalidData(format!("DDS mip decode failed: {}", e)))?
+        .into_image()
+        .map_err(|e| DecodeError::InvalidData(format!("DDS mip decode failed: {}", e)))?;
+        let layers = split_mip_layers_rgba8(img.into_raw(), mw, mh)?;
+        Ok(DecodedImage {
+            frames: vec![Frame {
+                layers,
+                delay: None,
+            }],
+            width: mw,
+            height: mh,
+            is_cubemap,
+            format: DecodedFormat::Rgba8,
+            color_space,
+            icc_lut: None,
+            animation: None,
+        })
+    }
+}
+
+/// Split a mip-level decode (all layers stacked) into per-layer buffers. The
+/// float form packs each RGBA32F layer to half-float.
+fn split_mip_layers_rgba8(raw: Vec<u8>, w: u32, h: u32) -> Result<Vec<Vec<u8>>, DecodeError> {
+    let layer_bytes = w as usize * h as usize * 4;
+    if layer_bytes == 0 || !raw.len().is_multiple_of(layer_bytes) {
+        return Err(DecodeError::InvalidData(format!(
+            "DDS mip decode produced {} bytes, not a multiple of {}x{}x4",
+            raw.len(),
+            w,
+            h
+        )));
+    }
+    Ok(raw.chunks_exact(layer_bytes).map(<[u8]>::to_vec).collect())
+}
+
+fn split_mip_layers_f32(raw: Vec<f32>, w: u32, h: u32) -> Result<Vec<Vec<u8>>, DecodeError> {
+    let layer_floats = w as usize * h as usize * 4;
+    if layer_floats == 0 || !raw.len().is_multiple_of(layer_floats) {
+        return Err(DecodeError::InvalidData(format!(
+            "DDS mip decode produced {} components, not a multiple of {}x{}x4",
+            raw.len(),
+            w,
+            h
+        )));
+    }
+    Ok(raw
+        .chunks_exact(layer_floats)
+        .map(pack_f16_rgba)
+        .collect())
 }
 
 #[cfg(test)]
@@ -1858,6 +1975,158 @@ mod tests {
             DecodeError::CantGetInformation.to_string(),
             "Could not read image information"
         );
+    }
+
+    // --- Mipmap levels (texture sidebar) ---
+
+    #[test]
+    fn mip_dimension_halves_and_clamps_at_one() {
+        assert_eq!(mip_dimension(8, 0), 8);
+        assert_eq!(mip_dimension(8, 1), 4);
+        assert_eq!(mip_dimension(8, 3), 1);
+        assert_eq!(mip_dimension(8, 4), 1, "clamped at 1 past the last level");
+        assert_eq!(mip_dimension(1, 0), 1);
+        assert_eq!(mip_dimension(5, 1), 2);
+    }
+
+    /// Build an RGBA8 DXGI DDS with a full 3-level mip chain (8x8, 4x4, 2x2)
+    /// whose mip `level` is filled with `fill`.
+    fn write_mip_chain_dds(path: &std::path::Path, fills: [u8; 3]) {
+        let data: Vec<u8> = [0u32, 1, 2]
+            .iter()
+            .flat_map(|&level| {
+                let dim = mip_dimension(8, level as usize) as usize;
+                vec![fills[level as usize]; dim * dim * 4]
+            })
+            .collect();
+        let dds = image_dds::ddsfile::Dds::new_dxgi(image_dds::ddsfile::NewDxgiParams {
+            height: 8,
+            width: 8,
+            depth: None,
+            format: image_dds::ddsfile::DxgiFormat::R8G8B8A8_UNorm,
+            mipmap_levels: Some(3),
+            array_layers: Some(1),
+            caps2: None,
+            is_cubemap: false,
+            resource_dimension: image_dds::ddsfile::D3D10ResourceDimension::Texture2D,
+            alpha_mode: image_dds::ddsfile::AlphaMode::Unknown,
+        })
+        .expect("build dds");
+        write_dds_with_data(path, dds, data);
+    }
+
+    #[test]
+    fn dds_mip_count_reads_the_header_without_decoding() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("mips.dds");
+        write_mip_chain_dds(&path, [10, 20, 30]);
+        assert_eq!(dds_mip_count(&path), Some(3));
+        assert_eq!(dds_mip_count(&dir.path().join("missing.dds")), None);
+        assert_eq!(dds_mip_count(dir.path().join("nope.png").as_path()), None);
+    }
+
+    #[test]
+    fn load_dds_mip_decodes_the_requested_level() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("mips.dds");
+        write_mip_chain_dds(&path, [10, 20, 30]);
+
+        for (mip, (dim, fill)) in [(0usize, (8u32, 10u8)), (1, (4, 20)), (2, (2, 30))] {
+            let decoded = load_dds_mip(&path, mip).expect("load mip");
+            assert_eq!((decoded.width, decoded.height), (dim, dim), "mip {mip}");
+            assert_eq!(decoded.frames.len(), 1);
+            assert_eq!(decoded.frames[0].layers.len(), 1);
+            assert_eq!(
+                decoded.frames[0].layers[0],
+                vec![fill; (dim * dim * 4) as usize]
+            );
+            assert_eq!(decoded.format, DecodedFormat::Rgba8);
+        }
+
+        let err = match load_dds_mip(&path, 3) {
+            Ok(_) => panic!("mip past the last level must fail"),
+            Err(e) => e,
+        };
+        assert!(matches!(err, DecodeError::InvalidData(_)));
+        assert!(err.is_unsupported_format());
+    }
+
+    /// A 2-layer texture array with a mip chain: a mip decode returns both
+    /// layers at that level, in file order.
+    #[test]
+    fn load_dds_mip_returns_all_array_layers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("array_mips.dds");
+        // layer byte fills differ per (layer, mip).
+        let mut data = Vec::new();
+        for layer in 0u8..2 {
+            for level in 0u32..2 {
+                let dim = mip_dimension(4, level as usize) as usize;
+                data.extend(std::iter::repeat(layer * 10 + level as u8 * 1 + 1).take(dim * dim * 4));
+            }
+        }
+        let dds = image_dds::ddsfile::Dds::new_dxgi(image_dds::ddsfile::NewDxgiParams {
+            height: 4,
+            width: 4,
+            depth: None,
+            format: image_dds::ddsfile::DxgiFormat::R8G8B8A8_UNorm,
+            mipmap_levels: Some(2),
+            array_layers: Some(2),
+            caps2: None,
+            is_cubemap: false,
+            resource_dimension: image_dds::ddsfile::D3D10ResourceDimension::Texture2D,
+            alpha_mode: image_dds::ddsfile::AlphaMode::Unknown,
+        })
+        .expect("build dds");
+        write_dds_with_data(&path, dds, data);
+
+        let decoded = load_dds_mip(&path, 1).expect("load mip 1");
+        assert_eq!((decoded.width, decoded.height), (2, 2));
+        assert_eq!(decoded.frames[0].layers.len(), 2);
+        assert_eq!(decoded.frames[0].layers[0], vec![2u8; 2 * 2 * 4]);
+        assert_eq!(decoded.frames[0].layers[1], vec![12u8; 2 * 2 * 4]);
+    }
+
+    /// A float DDS keeps the HDR path at non-zero mips: half-float layers with
+    /// the values preserved through the f32 -> f16 round-trip.
+    #[test]
+    fn load_dds_mip_float_stays_float16() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("hdr_mips.dds");
+        // mip 0: 8x8, mip 1: 4x4; pattern value 2.0 everywhere.
+        let mut data = Vec::new();
+        for level in 0u32..2 {
+            let dim = mip_dimension(8, level as usize);
+            for _ in 0..dim * dim * 4 {
+                data.extend_from_slice(&2.0f32.to_le_bytes());
+            }
+        }
+        let dds = image_dds::ddsfile::Dds::new_dxgi(image_dds::ddsfile::NewDxgiParams {
+            height: 8,
+            width: 8,
+            depth: None,
+            format: image_dds::ddsfile::DxgiFormat::R32G32B32A32_Float,
+            mipmap_levels: Some(2),
+            array_layers: Some(1),
+            caps2: None,
+            is_cubemap: false,
+            resource_dimension: image_dds::ddsfile::D3D10ResourceDimension::Texture2D,
+            alpha_mode: image_dds::ddsfile::AlphaMode::Unknown,
+        })
+        .expect("build dds");
+        write_dds_with_data(&path, dds, data);
+
+        let decoded = load_dds_mip(&path, 1).expect("load mip 1");
+        assert_eq!(decoded.format, DecodedFormat::Float16);
+        assert_eq!(decoded.color_space, ColorSpace::Linear);
+        assert_eq!((decoded.width, decoded.height), (4, 4));
+        let got: Vec<f32> = decoded.frames[0].layers[0]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| half::f16::from_le_bytes(*b).to_f32())
+            .collect();
+        assert_eq!(got, vec![2.0f32; 4 * 4 * 4]);
     }
 
     #[test]

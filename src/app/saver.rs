@@ -134,13 +134,24 @@ impl PhotonApp {
             .then(|| self.images.get(self.current_index).cloned())
             .flatten();
         // Saving an animation writes the displayed frame only; say so instead
-        // of silently flattening.
+        // of silently flattening. A mip level or ICO page picked in the
+        // texture sidebar is saved as shown too, with the same caveat.
         let frame_note = if self.is_animation() && self.frame_count() > 1 {
             format!(
                 " (frame {} of {})",
                 self.current_frame + 1,
                 self.frame_count()
             )
+        } else if self.current_mip > 0 {
+            let total = self
+                .subimage_info
+                .as_ref()
+                .filter(|(path, _)| self.target_path.as_ref() == Some(path))
+                .and_then(|(_, info)| info.mips)
+                .unwrap_or(self.current_mip + 1);
+            format!(" (mipmap level {} of {})", self.current_mip, total)
+        } else if let Some(page) = self.current_page {
+            format!(" (page {})", page + 1)
         } else {
             String::new()
         };

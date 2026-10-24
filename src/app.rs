@@ -1,7 +1,7 @@
 use eframe::egui;
 use egui_wgpu::RenderState;
 use lru::LruCache;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
@@ -51,6 +51,9 @@ pub(crate) mod icc;
 // the encoded JPEG/PNG bytes (Roadmap §9).
 pub(crate) mod metadata;
 pub(crate) mod settings;
+// Texture inspection sidebar (cards for frames/faces/layers/mips/pages) —
+// state, header probe and the thumbnail/display worker.
+pub(crate) mod texture_sidebar;
 // Named palette tokens + theme setup. UI modules read the active palette
 // through `theme::palette(ctx)`.
 pub(crate) mod theme;
@@ -299,7 +302,7 @@ pub struct HoveredPixel {
 }
 
 /// Labels for cubemap faces in DirectX file order (+X, -X, +Y, -Y, +Z, -Z).
-const CUBEMAP_FACE_LABELS: [&str; 6] = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"];
+pub(crate) const CUBEMAP_FACE_LABELS: [&str; 6] = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"];
 
 /// Mouse modes that change how input is interpreted
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -475,6 +478,27 @@ pub struct PhotonApp {
     /// `--save` target from the command line, written once `cli_ops` have
     /// applied.
     pub(crate) cli_save_to: Option<PathBuf>,
+    /// Whether the texture inspection sidebar is shown (toggled by command).
+    pub(crate) texture_sidebar_open: bool,
+    /// Requests to the sidebar worker (thumbnails + mip/page display decodes).
+    pub(crate) thumb_sender: Option<Sender<texture_sidebar::SidebarRequest>>,
+    /// Results from the sidebar worker.
+    pub(crate) thumb_receiver: Option<Receiver<texture_sidebar::SidebarResult>>,
+    /// Thumbnail buffer, keyed per sub-image; never the canvas texture cache.
+    pub(crate) thumb_cache: LruCache<texture_sidebar::ThumbKey, texture_sidebar::ThumbState>,
+    /// Thumbnails the worker is currently decoding.
+    pub(crate) thumb_in_flight: HashSet<texture_sidebar::ThumbKey>,
+    /// Unanswered mip/page display decode, as `(kind, index)`.
+    pub(crate) display_request: Option<(texture_sidebar::SubImageKind, usize)>,
+    /// Mipmap level shown in the canvas (0 = the native display).
+    pub(crate) current_mip: usize,
+    /// ICO/cursor page shown in the canvas; `None` = the decoder's default
+    /// (best) entry, `Some(i)` = the explicitly selected page.
+    pub(crate) current_page: Option<usize>,
+    /// Probed sub-image structure (DDS mips, ICO pages) of the current target.
+    pub(crate) subimage_info: Option<(PathBuf, texture_sidebar::SubimageInfo)>,
+    /// The header probe still in flight for the current target.
+    pub(crate) subimage_probe: Option<(PathBuf, Receiver<texture_sidebar::SubimageInfo>)>,
 }
 
 impl PhotonApp {
@@ -553,6 +577,18 @@ impl PhotonApp {
             binding_capture: None,
             cli_ops: None,
             cli_save_to: None,
+            texture_sidebar_open: false,
+            thumb_sender: None,
+            thumb_receiver: None,
+            thumb_cache: LruCache::new(
+                NonZeroUsize::new(texture_sidebar::THUMB_CACHE_CAP).unwrap(),
+            ),
+            thumb_in_flight: HashSet::new(),
+            display_request: None,
+            current_mip: 0,
+            current_page: None,
+            subimage_info: None,
+            subimage_probe: None,
         }
     }
 

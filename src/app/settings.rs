@@ -182,6 +182,14 @@ pub struct AppSettings {
     pub sidebar_width: f32,
     /// Whether the file-list sidebar is shown.
     pub sidebar_open: bool,
+    /// Which edge the texture inspection sidebar docks to (default: opposite
+    /// the file list).
+    pub texture_sidebar_side: Side,
+    /// Persisted layout: texture sidebar width in points, clamped like the
+    /// file sidebar's.
+    pub texture_sidebar_width: f32,
+    /// Whether the texture inspection sidebar is shown.
+    pub texture_sidebar_open: bool,
     /// Open state of the Preferences window.
     pub preferences_open: bool,
     /// Open state of the Image Information window.
@@ -252,6 +260,9 @@ impl Default for AppSettings {
             sidebar_align: Side::Left,
             sidebar_width: 200.0,
             sidebar_open: false,
+            texture_sidebar_side: Side::Right,
+            texture_sidebar_width: 260.0,
+            texture_sidebar_open: false,
             preferences_open: false,
             info_open: false,
             convert_open: false,
@@ -301,5 +312,13 @@ mod tests {
     fn side_label() {
         assert_eq!(Side::Left.label(), "Left");
         assert_eq!(Side::Right.label(), "Right");
+    }
+
+    #[test]
+    fn texture_sidebar_defaults_opposite_the_file_list() {
+        let settings = AppSettings::default();
+        assert_eq!(settings.texture_sidebar_side, Side::Right);
+        assert_eq!(settings.texture_sidebar_width, 260.0);
+        assert!(!settings.texture_sidebar_open);
     }
 }

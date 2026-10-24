@@ -86,6 +86,24 @@ pub(crate) fn current_rgba(app: &PhotonApp) -> Option<(Vec<u8>, u32, u32)> {
     } else {
         let path = app.images.get(app.current_index)?;
 
+        // A mip level or ICO page displayed from the texture sidebar:
+        // copy/save write those pixels, re-decoded from disk (the sub-image
+        // bytes never live in `active_rgba`).
+        if app.current_mip > 0 {
+            let decoded = image_loader::load_dds_mip(path, app.current_mip).ok()?;
+            let frame = decoded.frames.first()?;
+            let layer = frame
+                .layers
+                .get(app.current_layer)
+                .or_else(|| frame.layers.last())?;
+            return Some((layer.clone(), decoded.width, decoded.height));
+        }
+        if let Some(page) = app.current_page {
+            let bytes = std::fs::read(path).ok()?;
+            let (rgba, width, height) = crate::ico::decode_page(&bytes, page).ok()?;
+            return Some((rgba, width, height));
+        }
+
         if app.target_path.as_ref() == Some(path) {
             if let Some(frames) = &app.active_rgba {
                 let window_start = app
@@ -197,6 +215,7 @@ impl PhotonApp {
             // A paste replaces the displayed target; stop any stream running
             // for the image it displaces.
             self.cancel_streams();
+            self.reset_texture_sidebar();
             self.is_pasted = true;
             self.is_loading = true;
             self.target_path = None; // Important so check_load_complete knows it's the paste
@@ -352,6 +371,109 @@ mod tests {
         // Same for a buffer longer than the dimensions describe.
         let (out, w, h) = crop_rgba(&vec![0u8; 25], 2, 2, rect);
         assert_eq!((out, w, h), (vec![0u8; 25], 2, 2));
+    }
+
+    /// Build an RGBA8 DDS with a 3-level mip chain whose mip `level` is
+    /// filled with `fills[level]`.
+    fn write_mip_chain_dds(path: &std::path::Path, fills: [u8; 3]) {
+        let data: Vec<u8> = [0u32, 1, 2]
+            .iter()
+            .flat_map(|&level| {
+                let dim = crate::image_loader::mip_dimension(8, level as usize) as usize;
+                vec![fills[level as usize]; dim * dim * 4]
+            })
+            .collect();
+        let mut dds = image_dds::ddsfile::Dds::new_dxgi(image_dds::ddsfile::NewDxgiParams {
+            height: 8,
+            width: 8,
+            depth: None,
+            format: image_dds::ddsfile::DxgiFormat::R8G8B8A8_UNorm,
+            mipmap_levels: Some(3),
+            array_layers: Some(1),
+            caps2: None,
+            is_cubemap: false,
+            resource_dimension: image_dds::ddsfile::D3D10ResourceDimension::Texture2D,
+            alpha_mode: image_dds::ddsfile::AlphaMode::Unknown,
+        })
+        .expect("build dds");
+        dds.data = data;
+        let mut f = std::fs::File::create(path).expect("create file");
+        dds.write(&mut f).expect("write dds");
+    }
+
+    #[test]
+    fn current_rgba_falls_back_to_the_displayed_mip() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("mips.dds");
+        write_mip_chain_dds(&path, [10, 20, 30]);
+
+        let mut app = PhotonApp::new();
+        app.images = vec![path.clone()];
+        app.target_path = Some(path);
+        app.current_mip = 1;
+        // active_rgba must be ignored: it holds no sub-image bytes.
+        app.active_rgba = Some(vec![vec![vec![9, 9, 9, 9]]]);
+
+        let (rgba, w, h) = current_rgba(&app).expect("mip pixels");
+        assert_eq!((w, h), (4, 4));
+        assert_eq!(rgba, vec![20; 4 * 4 * 4]);
+    }
+
+    /// A two-page ICO whose pages are real PNG payloads.
+    fn write_two_page_ico(path: &std::path::Path) {
+        let pages: Vec<Vec<u8>> = [[255u8, 0, 0, 255], [0, 255, 0, 255]]
+            .iter()
+            .map(|color| {
+                use image::ImageEncoder as _;
+                let pixels: Vec<u8> = std::iter::repeat(*color).take(4).flatten().collect();
+                let mut png = Vec::new();
+                image::codecs::png::PngEncoder::new(&mut png)
+                    .write_image(&pixels, 2, 2, image::ExtendedColorType::Rgba8)
+                    .expect("encode page");
+                png
+            })
+            .collect();
+        let mut out = Vec::new();
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&(pages.len() as u16).to_le_bytes());
+        let mut offset = 6 + pages.len() * 16;
+        for (page, dim) in pages.iter().zip([2u8, 2]) {
+            out.push(dim);
+            out.push(dim);
+            out.push(0);
+            out.push(0);
+            out.extend_from_slice(&1u16.to_le_bytes());
+            out.extend_from_slice(&32u16.to_le_bytes());
+            out.extend_from_slice(&(page.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(offset as u32).to_le_bytes());
+            offset += page.len();
+        }
+        for page in &pages {
+            out.extend_from_slice(page);
+        }
+        std::fs::write(path, out).expect("write ico");
+    }
+
+    #[test]
+    fn current_rgba_falls_back_to_the_displayed_ico_page() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("icon.ico");
+        write_two_page_ico(&path);
+
+        let mut app = PhotonApp::new();
+        app.images = vec![path.clone()];
+        app.target_path = Some(path);
+
+        // Equal scores: the decoder's best entry is the last one (green).
+        let (rgba, w, h) = current_rgba(&app).expect("default page");
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(&rgba[..4], &[0, 255, 0, 255], "the decoder's best entry");
+
+        app.current_page = Some(0);
+        let (rgba, w, h) = current_rgba(&app).expect("page 0");
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(&rgba[..4], &[255, 0, 0, 255]);
     }
 
     #[test]

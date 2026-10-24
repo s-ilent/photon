@@ -217,6 +217,23 @@ impl app::PhotonApp {
                 });
                 ui.end_row();
 
+                form_label(ui, LABEL_WIDTH, "Texture sidebar:");
+                form_field(ui, field, |ui| {
+                    egui::ComboBox::from_id_salt("texture_sidebar_side")
+                        .wrap_mode(egui::TextWrapMode::Truncate)
+                        .selected_text(self.settings.texture_sidebar_side.label())
+                        .show_ui(ui, |ui| {
+                            for side in [Side::Left, Side::Right] {
+                                ui.selectable_value(
+                                    &mut self.settings.texture_sidebar_side,
+                                    side,
+                                    side.label(),
+                                );
+                            }
+                        });
+                });
+                ui.end_row();
+
                 form_label(ui, LABEL_WIDTH, "Metadata:");
                 form_field(ui, field, |ui| {
                     ui.checkbox(
