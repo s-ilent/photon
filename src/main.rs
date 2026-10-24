@@ -144,7 +144,7 @@ impl eframe::App for app::PhotonApp {
             }
         }
 
-        egui::CentralPanel::default().show(ui, |ui| {
+        let central = egui::CentralPanel::default().show(ui, |ui| {
             if self.is_loading_dir {
                 self.ui_status_overlay(
                     &ctx,
@@ -154,6 +154,19 @@ impl eframe::App for app::PhotonApp {
                 self.draw_image_workspace(ui);
             }
         });
+
+        // Non-canvas chrome (menu bar, toolbar, info bar, sidebars) in points:
+        // viewport minus the canvas rect. The canvas fills the central panel's
+        // content area, so its frame margin counts as chrome. Measured here —
+        // not in the canvas path — so it is fresh in every state, image or
+        // overlay. Feeds `update_min_window` (toolbar width + chrome height).
+        let central_margin = egui::Frame::central_panel(ui.style()).inner_margin.sum();
+        let viewport = ctx.viewport_rect().size();
+        self.chrome = egui::vec2(
+            (viewport.x - (central.response.rect.width() - central_margin.x)).max(0.0),
+            (viewport.y - (central.response.rect.height() - central_margin.y)).max(0.0),
+        );
+        self.update_min_window(&ctx);
 
         // Tool windows are native OS child windows (viewports), rendered
         // after the panels so their state edits land as complete passes.
@@ -196,7 +209,10 @@ fn main() -> eframe::Result<()> {
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_inner_size([1024.0, 768.0])
-                .with_min_inner_size([640.0, 480.0])
+                // Placeholder until the first frame measures the real minimum
+                // (collapsed toolbar width x chrome height) and pushes it via
+                // ViewportCommand::MinInnerSize.
+                .with_min_inner_size([240.0, 120.0])
                 .with_resizable(true)
                 .with_decorations(true),
             wgpu_options: WgpuConfiguration {

@@ -356,10 +356,27 @@ pub struct PhotonApp {
     pub(crate) zoom: f32,
     pub(crate) pan: egui::Vec2,
     /// Non-canvas chrome (menu bar, toolbar, info bar, sidebar) in points, as
-    /// measured by the last canvas frame: viewport size minus canvas rect.
-    /// Zero before the first canvas frame; window fit then sizes to the raw
-    /// image.
+    /// measured each frame in `main.rs`: viewport size minus the central
+    /// panel's canvas rect. Zero before the first frame; window fit then
+    /// sizes to the raw image.
     pub(crate) chrome: egui::Vec2,
+    /// Derived minimum inner window size (Roadmap §3): the collapsed toolbar's
+    /// measured width and the chrome height. Recomputed each frame by
+    /// `update_min_window`, which pushes it to the OS when it changes and
+    /// feeds the `AlwaysResize` fit floor.
+    pub(crate) min_window: egui::Vec2,
+    /// Last minimum sent to the OS as `MinInnerSize`, so the command is only
+    /// sent when the derived minimum actually changes.
+    pub(crate) pushed_min_window: egui::Vec2,
+    /// Toolbar buttons hidden by overflow, counted in `HIDE_ORDER` order
+    /// (`ui/toolbar.rs`). Not persisted; recomputed from the laid-out width.
+    pub(crate) toolbar_hidden: usize,
+    /// Last drawn width of each `HIDE_ORDER` button, for the reveal check on
+    /// currently hidden buttons.
+    pub(crate) toolbar_hidden_widths: Vec<f32>,
+    /// Measured minimum toolbar width: the fully collapsed row plus panel
+    /// margins. Zero before the first toolbar frame.
+    pub(crate) toolbar_min_width: f32,
     pub(crate) selection_image_rect: Option<egui::Rect>,
     pub(crate) selection_start: Option<egui::Pos2>,
     pub(crate) mode: MouseMode,
@@ -522,6 +539,11 @@ impl PhotonApp {
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             chrome: egui::Vec2::ZERO,
+            min_window: egui::Vec2::ZERO,
+            pushed_min_window: egui::Vec2::ZERO,
+            toolbar_hidden: 0,
+            toolbar_hidden_widths: vec![0.0; crate::ui::toolbar::HIDE_ORDER.len()],
+            toolbar_min_width: 0.0,
             selection_image_rect: None,
             selection_start: None,
             mode: MouseMode::Browse,

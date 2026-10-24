@@ -27,6 +27,15 @@ Rules:
 - The canvas stays uncluttered; overlays carry transient state only (loading,
   error), one at a time.
 - Panels are toggled, not rebuilt; toggling preserves their state.
+- The toolbar hides overflow buttons instead of forcing a wide window: when
+  the row exceeds the available width, buttons disappear in a fixed priority
+  order (`HIDE_ORDER` in `ui/toolbar.rs`, least-essential first; Open, Save,
+  previous/next and the mouse-mode button are never hidden) and orphaned
+  separators collapse with their group. Every command stays reachable through
+  the menus. The window's minimum size is derived, not constant: the fully
+  collapsed toolbar row horizontally and the measured chrome height
+  vertically (the canvas may collapse to zero, the bars may not), pushed to
+  the OS when it changes and used as the fit-window floor.
 - Layout state persists across restarts so the app looks like the last
   session: the sidebar width and open/closed state, and whether Preferences,
   Image Information and Convert are open. Stored in `config.ron`; the sidebar

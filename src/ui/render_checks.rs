@@ -248,6 +248,35 @@ fn render_main_window() {
     }
 }
 
+/// Like [`render`], with enough steps for the toolbar's one-button-per-frame
+/// overflow collapse to settle at the target width.
+fn render_collapsed(path: &str, size: [f32; 2], mut body: impl FnMut(&mut egui::Ui)) {
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut harness = harness(size, body);
+    harness.run_steps(32);
+    save(harness, path);
+}
+
+/// The shrunken window: the toolbar hides its overflow buttons down to the
+/// collapsed essential row, and at the vertical minimum only the menu bar,
+/// toolbar and info bar remain (canvas height collapses to zero).
+#[test]
+fn render_main_window_collapsed() {
+    // Mid-collapse, sidebar closed so the toolbar owns the width.
+    let mut app = main_window_app();
+    app.sidebar_open = false;
+    render_collapsed("main_window_medium_narrow.png", [420.0, 360.0], |ui| {
+        main_window_body(&mut app, ui)
+    });
+    // At the derived minimum width (252 pt in this build: the fully
+    // collapsed row plus margins) and the chrome-only height.
+    let mut app = main_window_app();
+    app.sidebar_open = false;
+    render_collapsed("main_window_min.png", [252.0, 110.0], |ui| {
+        main_window_body(&mut app, ui)
+    });
+}
+
 /// The empty state: no folder opened, so the overlay owns the canvas.
 #[test]
 fn render_main_window_empty() {

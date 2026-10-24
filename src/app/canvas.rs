@@ -40,16 +40,6 @@ impl PhotonApp {
         let (response, painter) =
             ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
 
-        // Non-canvas chrome (menu bar, toolbar, info bar, sidebar) in points:
-        // the canvas is the viewport minus every panel. The fit-window path
-        // adds this to the image size so the canvas, not the window, matches
-        // the image. Clamped at zero for fractional layout rounding.
-        let viewport = ui.ctx().viewport_rect().size();
-        self.chrome = egui::vec2(
-            (viewport.x - response.rect.width()).max(0.0),
-            (viewport.y - response.rect.height()).max(0.0),
-        );
-
         let texture_size = egui::vec2(img_w as f32, img_h as f32);
 
         // A freshly displayed image resizes the OS window to it per the
@@ -540,6 +530,23 @@ impl PhotonApp {
 
 /// Fit-window / zoom-to-desktop actions (Roadmap §3).
 impl PhotonApp {
+    /// Push the derived minimum window size to the OS when it changes: the
+    /// collapsed toolbar's measured width horizontally, the measured chrome
+    /// height vertically (the window may shrink until the canvas collapses to
+    /// zero, but no further). Also the `AlwaysResize` fit floor. Called once
+    /// per frame after the panels are measured; a 1 px threshold keeps the OS
+    /// setter from being spammed by sub-pixel layout rounding.
+    pub(crate) fn update_min_window(&mut self, ctx: &egui::Context) {
+        let min = egui::vec2(self.toolbar_min_width, self.chrome.y);
+        self.min_window = min;
+        let changed = (min.x - self.pushed_min_window.x).abs() > 1.0
+            || (min.y - self.pushed_min_window.y).abs() > 1.0;
+        if changed {
+            self.pushed_min_window = min;
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(min));
+        }
+    }
+
     /// Resize the OS window so the canvas can show the displayed image at
     /// 100%, then recentre it. No-op when the mode is `DontFit` or nothing is
     /// loaded.
@@ -569,6 +576,7 @@ impl PhotonApp {
             window,
             self.chrome,
             monitor,
+            self.min_window,
             self.settings.fit_window,
         );
         let Some(target) = target else {
