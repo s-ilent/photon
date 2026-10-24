@@ -405,6 +405,44 @@ the escalation path if a picked crate needs a fix upstream lacks.
 
 ## Done
 
+### 2026-10-24 (live click-through fixes: sidebar cards, toolbar, theme, info bar)
+- **Card resolution**: every texture-sidebar card draws its sub-image's pixel
+  dimensions bottom-left (`SubImageCard.size`: mip levels and ICO pages carry
+  per-entry sizes, frames/layers the image size), same small/subdued
+  treatment as the top-right caption.
+- **Seek no longer truncates frame cards**: the card list follows
+  `animation_frame_frontier` (monotonic per target, reset with
+  `cancel_streams`), not the rewindable `animation_requested_through`, so
+  seeking into a still-streaming GIF keeps the cards the frontier already
+  reached.
+- **Startup empty state**: the Open folder… button moved to a new
+  `StatusOverlay::FolderEmpty` (the emptied-folder state only); the startup
+  no-folder state is a plain readout. Watcher Done-log claim corrected above.
+- **Toolbar**: Save sits beside Open; the fully collapsed row's width is
+  derived from the slot table (no hardcoded separator count), and
+  consecutive surviving separators now collapse to exactly one.
+- **Follow system on Linux**: winit 0.30 reports no OS theme on Linux (X11
+  `None`, Wayland only an app-set CSD theme), so `Appearance::System` never
+  reacted. A zbus watcher thread (new linux-only `zbus` dependency, already
+  in the tree via accesskit) reads the XDG settings portal's
+  `org.freedesktop.appearance`/`color-scheme` once and forwards every
+  `SettingChanged`; the main thread drains it per frame and the portal value
+  fills the report wherever winit leaves it unset. Actual system colours
+  beyond dark/light remain unreachable — the System palette keeps its fixed
+  Breeze presets.
+- **Texture sidebar toggle**: the registry command gained its toolbar button
+  (STACK icon, beside the file-list toggle, in the hide order) and gating in
+  `command_enabled` — disabled, not hidden, while the displayed image has no
+  sub-images. The panel itself is data-driven now
+  (`texture_sidebar_visible`): no space reserved without a multi-sub-image
+  family; the open flag brings it back when one loads.
+- **Info bar**: no Zoom readout (or leading separator) without an image.
+- Tests: seek-then-card-list, card sizes, sidebar-data gating (incl.
+  `command_enabled`), toolbar order/collapse vectors, portal colour-scheme
+  mapping, portal-driven follow-system. Render checks: card resolutions,
+  startup-empty-without-button, toggle enabled/disabled, hidden panel,
+  empty info bar. Build and clippy warning-free; PNGs read.
+
 ### 2026-10-24 (fit-window grows to the monitor; derived minimum window size)
 - **Oversize images resize the window again**: `view::fit_window_target` no
   longer refuses when image + chrome exceeds the monitor on an axis — the
