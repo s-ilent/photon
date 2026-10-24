@@ -41,12 +41,10 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
 
 ## Features & behavior gaps
 
-- [ ] **Texture inspection sidebar** — design agreed 2026-10-24, see
-      `Texture-sidebar-design.md`: toggleable right-side panel (settings-
-      configurable, default opposite the file list), one lazy-loaded card per
-      sub-image (frames, faces/layers, mip levels, ICO pages), click displays
-      the sub-image. ICO page parsing is in scope; mip decode is per-mip on
-      demand (header supplies the count).
+- [x] **Texture inspection sidebar** — DONE (2026-10-24, see
+      `Texture-sidebar-design.md`): toggleable panel (T, registry command),
+      cards for frames/faces/layers/mip levels/ICO pages with lazy worker
+      thumbnails, click displays the sub-image; copy/save follow the selection.
 - [x] **Info window layout redesign** — DONE (2026-10-18): the width cap and
       truncated values are gone. Hand-laid rows replace `Grid`, and file name,
       path, and Exif values wrap anywhere (`LayoutJob::break_anywhere`), so a
@@ -249,7 +247,8 @@ HDR, normal-map preview, cubemap 3D view, compressed-VRAM DDS.
       encoder limits above.
 - [ ] **Multipage TIFF / ICO pages** — `image` 0.25.10 exposes no page
       iteration (`ImageDecoder` has no `next_image`); needs the `tiff` crate
-      or ICO directory parsing.
+      or ICO directory parsing. (The ICO half shipped 2026-10-24 with the
+      texture sidebar's `src/ico.rs`; multipage TIFF remains deferred.)
 - [ ] **Animation metadata in Image Information** — frame count, loop count and
       delay range from the probe; a GIF count needs a header walk (the decoded
       `RenderImage` already carries the loaded metadata).
@@ -371,6 +370,30 @@ the escalation path if a picked crate needs a fix upstream lacks.
 ---
 
 ## Done
+
+### 2026-10-24 (texture inspection sidebar, `Texture-sidebar-design.md`)
+- **Panel**: toggleable via the registry command Toggle Texture Sidebar (`T`),
+  View menu; docks right by default (Preferences → General), width persisted
+  on drag end like the file sidebar's, open state persisted.
+- **Cards**: one per sub-image — animation frames (cards grow with the decode
+  frontier until the total is known), cubemap faces / array layers, DDS mip
+  levels (header-only probe supplies the count), ICO/cursor pages. Caption
+  top-right (`[frame] 0001`, `[cubemap orientation] -X`, `[mipmap level] 0`,
+  `[array layer] 01`, `[page] 01`); card max-height = sidebar width / 2;
+  sub-image centred.
+- **Loading**: dedicated sidebar worker; full decode then downscale into a
+  bounded LRU thumbnail buffer (never the canvas texture cache); visible
+  cards request lazily, bounded in-flight, failures cached.
+- **Interaction**: clicking a card seeks the frame / switches the layer /
+  decodes that mip level (all layers, tile pipeline) or ICO page onto the
+  canvas; the canvas's default ICO page (the decoder's best entry) stays
+  highlighted until a card is clicked. Copy/save write the displayed mip or
+  page with a status note (`(mipmap level N of M)` / `(page N)`).
+- **ICO**: own bounds-checked directory parser + per-page decode
+  (`src/ico.rs`) since `image` exposes no page iteration.
+- **Tests**: ICO parser, mip decode/probe, card-list building, captions,
+  downscale math, config round-trip, interaction wiring, `current_rgba`
+  mip/page fallbacks; render checks for frames/faces+mips/pages/empty.
 
 ### 2026-10-19 (adaptive animation lookahead, folder-level preload policy)
 - **Clarified policy**: "no ahead-of-time caching" means folder-level — only
