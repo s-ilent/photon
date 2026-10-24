@@ -45,12 +45,11 @@ impl FitMode {
 ///
 /// The resize targets the image plus the non-canvas chrome (menu bar, toolbar,
 /// info bar, sidebar), so the resulting canvas shows the image at 100% (one
-/// image pixel per point). A window is resized only when that target fits the
-/// monitor on both axes ([`fit_window_target`]); an image taller or wider than
-/// the screen cannot be shown at 100%, so the window keeps its size and
-/// `FitMode` fits the image into the existing canvas (the default reduce-only
-/// shows the whole image). An `AlwaysResize` target is floored at
-/// [`MIN_WINDOW_WIDTH`] × [`MIN_WINDOW_HEIGHT`] and clamped to the monitor.
+/// image pixel per point). When that target exceeds the monitor on an axis the
+/// window still resizes, clamped to the monitor: it grows as far as the screen
+/// allows and [`FitMode`] fits the image to the clamped canvas (the default
+/// reduce-only shows the whole image). An `AlwaysResize` target is floored at
+/// the caller's minimum window size and clamped to the monitor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum FitWindow {
@@ -110,9 +109,8 @@ pub(crate) const MIN_WINDOW_HEIGHT: f32 = 240.0;
 
 /// New window size when fitting it to `image`, per axis and independently.
 ///
-/// This is the sizing half of [`fit_window_target`]; callers that resize the OS
-/// window should use that gate instead, so an image too large for the monitor
-/// never triggers a resize.
+/// This is the sizing half of [`fit_window_target`]; callers that resize the
+/// OS window go through that function, which shares this one's clamping.
 ///
 /// `chrome` is the non-canvas area (viewport minus canvas) in points. The
 /// target is the image plus the chrome, so the canvas, not the window, ends
@@ -173,17 +171,13 @@ pub(crate) fn fit_window_size(
 /// Target window size for showing `image` at 100%, or `None` when the window
 /// must not be resized.
 ///
-/// Returns `None` for [`FitWindow::DontFit`], and when the image plus `chrome`
-/// exceeds `monitor` on either axis: the image then cannot be shown at 100%
-/// anywhere on the screen, so a resize would not reach 100%. The caller fits
-/// the image to the canvas it already has (per [`FitMode`]) instead of
-/// stretching the window. A degenerate monitor or a non-finite image also
-/// yields `None`; a non-finite chrome counts as zero.
-///
-/// A `Some` target follows [`fit_window_size`]: `AlwaysResize` takes image plus
-/// chrome (floored at the minimum window size), `EnlargeIfSmaller` grows only
-/// the axes whose canvas is smaller than the image, and every target is
-/// clamped to the monitor.
+/// Returns `None` for [`FitWindow::DontFit`], a non-finite image, and a
+/// degenerate monitor. Otherwise the target is [`fit_window_size`]'s output:
+/// image plus chrome per the mode, floored at the minimum window size, and
+/// clamped to the monitor. An image larger than the monitor therefore still
+/// resizes the window — as far as the screen allows on the overflowing axis —
+/// and the caller fits the image to the clamped canvas per [`FitMode`] (the
+/// default reduce-only shows the whole image).
 pub(crate) fn fit_window_target(
     image: egui::Vec2,
     current_window: egui::Vec2,
@@ -201,10 +195,6 @@ pub(crate) fn fit_window_target(
         return None;
     }
     let chrome = egui::vec2(sanitize_extent(chrome.x), sanitize_extent(chrome.y));
-    let needed = image + chrome;
-    if needed.x > monitor.x || needed.y > monitor.y {
-        return None;
-    }
     Some(fit_window_size(
         image,
         current_window,
@@ -929,9 +919,10 @@ mod tests {
     }
 
     #[test]
-    fn fit_window_target_refuses_an_image_too_tall_for_the_monitor() {
-        // 1000x1200 plus chrome exceeds 1080 vertically but fits 1920
-        // horizontally.
+    fn fit_window_target_clamps_a_too_tall_image_to_the_monitor() {
+        // 1000x1200 plus chrome is 1100x1250: over 1080 vertically, under 1920
+        // horizontally. The window grows to the monitor height and keeps the
+        // fitting width.
         assert_eq!(
             fit_window_target(
                 v(1000.0, 1200.0),
@@ -940,13 +931,13 @@ mod tests {
                 v(1920.0, 1080.0),
                 FitWindow::AlwaysResize
             ),
-            None
+            Some(v(1100.0, 1080.0))
         );
     }
 
     #[test]
-    fn fit_window_target_refuses_an_image_too_wide_for_the_monitor() {
-        // 2000x600 plus chrome is over 1920 horizontally but under 1080
+    fn fit_window_target_clamps_a_too_wide_image_to_the_monitor() {
+        // 2000x600 plus chrome is 2100x650: over 1920 horizontally, under 1080
         // vertically.
         assert_eq!(
             fit_window_target(
@@ -956,7 +947,7 @@ mod tests {
                 v(1920.0, 1080.0),
                 FitWindow::AlwaysResize
             ),
-            None
+            Some(v(1920.0, 650.0))
         );
     }
 
@@ -1094,19 +1085,19 @@ mod tests {
     }
 
     #[test]
-    fn oversize_image_fits_the_current_canvas_without_a_resize() {
+    fn oversize_image_grows_to_the_monitor_and_shows_the_whole_image() {
         let image = v(800.0, 2400.0);
         let window = v(1200.0, 800.0);
         let chrome = v(200.0, 60.0);
         let monitor = v(1920.0, 1080.0);
-        assert_eq!(
-            fit_window_target(image, window, chrome, monitor, FitWindow::AlwaysResize),
-            None
-        );
-        // The no-resize path fits to the current canvas, not the monitor.
-        let canvas = canvas_for_window(window, chrome);
-        assert_eq!(canvas, v(1000.0, 740.0));
-        assert_eq!(fit_zoom(canvas, image, FitMode::ReduceOnly), 740.0 / 2400.0);
+        // The target is image + chrome (1000x2460), clamped to the monitor.
+        let target = fit_window_target(image, window, chrome, monitor, FitWindow::AlwaysResize);
+        assert_eq!(target, Some(v(1000.0, 1080.0)));
+        // The post-resize zoom is derived from the clamped canvas, so the
+        // reduce-only fit still shows the whole image.
+        let canvas = canvas_for_window(target.unwrap(), chrome);
+        assert_eq!(canvas, v(800.0, 1020.0));
+        assert_eq!(fit_zoom(canvas, image, FitMode::ReduceOnly), 1020.0 / 2400.0);
     }
 
     #[test]

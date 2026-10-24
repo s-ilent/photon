@@ -544,19 +544,16 @@ impl PhotonApp {
     /// 100%, then recentre it. No-op when the mode is `DontFit` or nothing is
     /// loaded.
     ///
-    /// The resize happens only when the image plus the measured chrome fits
-    /// the monitor on both axes. An image taller or wider than the screen
-    /// cannot be shown at 100%, so the window keeps its size and the image is
-    /// fitted to the existing canvas with `settings.fit_mode` (the default
-    /// reduce-only shows the whole image). A too-large image therefore no
-    /// longer stretches the window to full-screen.
+    /// The target is the image plus the measured chrome, clamped to the
+    /// monitor (`AlwaysResize` also floors it at the minimum window size): an
+    /// image larger than the screen grows the window as far as the monitor
+    /// allows, and the zoom below fits the image to that clamped canvas with
+    /// `settings.fit_mode` (the default reduce-only shows the whole image).
     ///
-    /// On a resize the target is the image plus chrome, clamped to the monitor
-    /// (`AlwaysResize` also floors it at the minimum window size), and the
-    /// resulting zoom is computed for the TARGET canvas — the OS applies the
-    /// resize a frame later, so `response.rect` still holds the old canvas. A
-    /// locked zoom still wins, and `needs_fit` is consumed so the same-frame
-    /// stale-rect fit cannot overwrite the zoom.
+    /// The resulting zoom is computed for the TARGET canvas — the OS applies
+    /// the resize a frame later, so `response.rect` still holds the old
+    /// canvas. A locked zoom still wins, and `needs_fit` is consumed so the
+    /// same-frame stale-rect fit cannot overwrite the zoom.
     pub(crate) fn fit_window_to_image(&mut self, ctx: &egui::Context) {
         if self.settings.fit_window == view::FitWindow::DontFit {
             return;
@@ -575,8 +572,8 @@ impl PhotonApp {
             self.settings.fit_window,
         );
         let Some(target) = target else {
-            // The image cannot be shown at 100% inside the screen: send no
-            // resize and no reposition, and fit it to the current canvas.
+            // Only reachable for a degenerate monitor report (no usable screen
+            // size): send no resize and fit to the current canvas.
             let canvas = view::canvas_for_window(window, self.chrome);
             let fit = view::fit_zoom(canvas, image, self.settings.fit_mode);
             self.zoom = self.zoom_lock.apply(fit);
