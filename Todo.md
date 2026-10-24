@@ -89,10 +89,11 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
       2026-10-18: embedded RGB profiles render through a shader 3D LUT (see the
       Done log). Still open: untagged-input profile, output profile, rendering
       intent, 16-bit LUTs, non-RGB profiles.
-- [ ] **Watcher niceties** (post-MVP folder watching, shipped 2026-10-11) —
-      handle the watched directory itself being deleted/renamed (currently
-      the watcher just stops producing useful listings); consider a
-      directory-picker affordance for when the open folder empties.
+- [x] **Watcher niceties** (post-MVP folder watching, shipped 2026-10-11) —
+      DONE 2026-10-24: a deleted/renamed watched directory stops the watcher
+      cleanly and shows a "Folder no longer available" overlay; an emptied
+      folder drops to the empty state, which now offers Open folder…. See the
+      Done log.
 - [ ] **Drag-and-drop on Wayland** — works on X11/Windows/macOS but winit
       0.30's Wayland backend has no file-drop support (verified in winit
       source: `DroppedFile` is emitted from the X11 event processor only).
@@ -372,6 +373,31 @@ the escalation path if a picked crate needs a fix upstream lacks.
 ---
 
 ## Done
+
+### 2026-10-24 (watcher niceties)
+- **Vanished watched directory**: the watcher thread stats the watched path
+  every pass (≤ 250 ms) — the debounced re-walk cannot distinguish a deleted
+  folder from an emptied one. Once gone it sends `DirWatchMessage::Gone(dir)`
+  and exits; the main thread drops the watcher channels (stop sender
+  included) and shows `StatusOverlay::DirectoryGone(name)` — a warning
+  centre overlay naming the folder. Semantics: it follows the error-overlay
+  rules (navigation, paste and a folder load clear it; copy/save are gated
+  by it), and a folder recreated at the same path stays gone-state because
+  the watch is dead — the user opens a folder again.
+- **Emptied folder**: a refresh yielding zero supported files drops the
+  displayed state and the now-stale cache (the watcher stays live, so
+  re-added files arrive as a normal refresh); the empty-state overlay shows
+  instead of the ghost of the deleted image. That overlay gains an
+  **Open folder…** button running the existing rfd directory picker
+  (`open_folder` → `open_path`), present at the startup empty state too.
+- Tests: the gone transition (overlay + dropped watcher, verified through a
+  disconnected stop receiver), listing refreshes still applying, the gone
+  overlay clearing on a folder load, and the empty refresh clearing the
+  display. Render checks: `overlay_directory_gone.png`,
+  `overlay_empty_open_folder.png`, `main_window_empty.png` (read: icon +
+  warning text centred, button hit-testable, empty chrome unchanged).
+- Tests 362 → 367 (four loader state-machine tests + the empty-state render
+  check, with the overlays loop's new case). Build and clippy warning-free.
 
 ### 2026-10-19 (adaptive animation lookahead, folder-level preload policy)
 - **Clarified policy**: "no ahead-of-time caching" means folder-level — only
