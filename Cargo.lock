@@ -1161,13 +1161,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "egui-phosphor"
-version = "0.14.0"
-dependencies = [
- "egui",
-]
-
-[[package]]
 name = "egui-wgpu"
 version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3387,7 +3380,6 @@ dependencies = [
  "directories",
  "eframe",
  "egui",
- "egui-phosphor",
  "egui-wgpu",
  "egui_extras",
  "egui_kittest",

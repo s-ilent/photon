@@ -431,10 +431,6 @@ impl crate::app::PhotonApp {
     pub(crate) fn load_fonts(ctx: &egui::Context) {
         let mut fonts = egui::FontDefinitions::default();
 
-        // Phosphor lands at family slot 1 (icon glyphs); the system UI font
-        // takes slot 0 below, UI text fonts after that.
-        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-
         if let Some(face) = system_ui_face() {
             fonts.font_data.insert(
                 "system_ui".to_owned(),

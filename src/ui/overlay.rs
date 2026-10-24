@@ -1,6 +1,6 @@
 use crate::app::{PhotonApp, StatusOverlay, theme};
 use eframe::egui;
-use egui_phosphor::regular as icons;
+use fluent_egui::winui::FluentIcon as icon;
 
 impl PhotonApp {
     pub(crate) fn ui_status_overlay(&self, ctx: &egui::Context, state: StatusOverlay) {
@@ -21,12 +21,20 @@ impl PhotonApp {
                         ui.add(overlay_label(&msg, palette.fg));
                     }
                     StatusOverlay::Error(err) => {
-                        ui.label(egui::RichText::new(icons::X_CIRCLE).size(32.0));
+                        ui.label(
+                            egui::RichText::new(icon::ErrorBadge.glyph())
+                                .size(32.0)
+                                .color(palette.error),
+                        );
                         ui.add_space(8.0);
                         ui.add(overlay_label(&format!("Error: {}", err), palette.error));
                     }
                     StatusOverlay::UnsupportedFormat(filename) => {
-                        ui.label(egui::RichText::new(icons::QUESTION).size(32.0));
+                        ui.label(
+                            egui::RichText::new(icon::Warning.glyph())
+                                .size(32.0)
+                                .color(palette.warning),
+                        );
                         ui.add_space(8.0);
                         ui.add(overlay_label(
                             &format!("Unsupported format: {}", filename),

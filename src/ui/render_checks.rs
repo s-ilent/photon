@@ -470,7 +470,8 @@ fn drag_batch_file_column_divider() {
         after >= before + 20.0,
         "divider drag widened the Filename column: New name x {before} -> {after}"
     );
-    for node in harness.get_all_by_label("\u{e4f6}") {
+    let close = fluent_egui::winui::FluentIcon::Close.glyph().to_string();
+    for node in harness.get_all_by_label(&close) {
         assert!(
             node.rect().right() <= 420.0,
             "rightmost column stayed inside the window: {}",

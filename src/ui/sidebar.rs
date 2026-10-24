@@ -1,6 +1,6 @@
 use crate::app;
 use eframe::egui;
-use egui_phosphor::regular as icons;
+use fluent_egui::winui::FluentIcon as icon;
 
 /// Panel id shared by the panel and its resize interaction. The resize
 /// response lives at `<panel id>__resize` — an egui convention, not a public
@@ -127,7 +127,7 @@ fn sidebar_row(
     };
     let font = egui::TextStyle::Body.resolve(ui.style());
     let max_width = (response.rect.width() - 16.0).max(0.0);
-    let prefix = format!("{}  ", file_type_icon(path));
+    let prefix = format!("{}  ", file_type_icon(path).glyph());
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let text = middle_elide(&name, max_width, &prefix, |candidate| {
         ui.painter()
@@ -190,21 +190,21 @@ fn middle_elide(
     best
 }
 
-/// Phosphor's filetype glyphs where they exist, a generic file otherwise.
+/// Fluent filetype glyphs where they exist, a generic document otherwise.
 /// Compressed GPU textures and HDR sources get their own category glyphs so a
 /// mixed folder reads at a glance.
-fn file_type_icon(path: &std::path::Path) -> &'static str {
+fn file_type_icon(path: &std::path::Path) -> fluent_egui::winui::FluentIcon {
     match path
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
         .as_deref()
     {
-        Some("png") => icons::FILE_PNG,
-        Some("jpg") | Some("jpeg") => icons::FILE_JPG,
-        Some("dds") => icons::CUBE,
-        Some("hdr") | Some("exr") => icons::SUN_HORIZON,
-        _ => icons::FILE,
+        Some("png") => icon::Picture,
+        Some("jpg") | Some("jpeg") => icon::Photo,
+        Some("dds") => icon::Library,
+        Some("hdr") | Some("exr") => icon::Sun,
+        _ => icon::Document,
     }
 }
 

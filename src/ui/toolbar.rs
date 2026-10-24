@@ -1,13 +1,13 @@
 use crate::app;
 use crate::commands::{Command, MenuGroup};
 use eframe::egui;
-use egui_phosphor::regular as icons;
+use fluent_egui::winui::FluentIcon;
 
 /// One registry-backed toolbar button: icon only, purpose on hover; the
 /// tooltip gets its shortcut hint from the binding table.
 struct ToolButton {
     command: Command,
-    icon: &'static str,
+    icon: FluentIcon,
     tooltip: &'static str,
 }
 
@@ -21,12 +21,12 @@ enum ToolSlot {
 const TOOLS_RIGHT: [ToolButton; 2] = [
     ToolButton {
         command: Command::ToggleSettings,
-        icon: icons::GEAR,
+        icon: FluentIcon::Settings,
         tooltip: "Preferences",
     },
     ToolButton {
         command: Command::ImageInformation,
-        icon: icons::INFO,
+        icon: FluentIcon::Info,
         tooltip: "Image Information",
     },
 ];
@@ -35,61 +35,61 @@ const TOOLS_RIGHT: [ToolButton; 2] = [
 const TOOLS_LEFT: [ToolSlot; 15] = [
     ToolSlot::Button(ToolButton {
         command: Command::Open,
-        icon: icons::FOLDER_OPEN,
+        icon: FluentIcon::OpenFile,
         tooltip: "Open a file or folder",
     }),
     ToolSlot::Separator,
     ToolSlot::Button(ToolButton {
         command: Command::Copy,
-        icon: icons::COPY,
+        icon: FluentIcon::Copy,
         tooltip: "Copy the image to the clipboard",
     }),
     ToolSlot::Button(ToolButton {
         command: Command::Paste,
-        icon: icons::CLIPBOARD,
+        icon: FluentIcon::Paste,
         tooltip: "Paste an image from the clipboard",
     }),
     ToolSlot::Button(ToolButton {
         command: Command::SaveImageAs,
-        icon: icons::FLOPPY_DISK,
+        icon: FluentIcon::Save,
         tooltip: "Save the image as a new file",
     }),
     ToolSlot::Button(ToolButton {
         command: Command::OpenBatchConvert,
-        icon: icons::ARROWS_CLOCKWISE,
+        icon: FluentIcon::Refresh,
         tooltip: "Batch convert files",
     }),
     ToolSlot::Button(ToolButton {
         command: Command::SaveSelectionAs,
-        icon: icons::SCISSORS,
+        icon: FluentIcon::Crop,
         tooltip: "Save the selected region as a file",
     }),
     ToolSlot::Separator,
     ToolSlot::Button(ToolButton {
         command: Command::ToggleSidebar,
-        icon: icons::SIDEBAR_SIMPLE,
+        icon: FluentIcon::OpenPane,
         tooltip: "Toggle the file list",
     }),
     ToolSlot::Separator,
     ToolSlot::Button(ToolButton {
         command: Command::PrevImage,
-        icon: icons::CARET_LEFT,
+        icon: FluentIcon::ChevronLeft,
         tooltip: "Previous image",
     }),
     ToolSlot::Button(ToolButton {
         command: Command::NextImage,
-        icon: icons::CARET_RIGHT,
+        icon: FluentIcon::ChevronRight,
         tooltip: "Next image",
     }),
     ToolSlot::Separator,
     ToolSlot::Button(ToolButton {
         command: Command::FitImage,
-        icon: icons::ARROWS_OUT_SIMPLE,
+        icon: FluentIcon::FitPage,
         tooltip: "Fit to window",
     }),
     ToolSlot::Button(ToolButton {
         command: Command::ZoomActualSize,
-        icon: icons::FRAME_CORNERS,
+        icon: FluentIcon::Zoom,
         tooltip: "Actual size",
     }),
 ];
@@ -106,7 +106,7 @@ impl app::PhotonApp {
         if ui
             .add_enabled(
                 self.command_enabled(button.command),
-                egui::Button::new(button.icon),
+                egui::Button::new(button.icon.text()),
             )
             .on_hover_text(tooltip)
             .clicked()
@@ -213,7 +213,7 @@ impl app::PhotonApp {
             // The mouse-mode button is icon-only; the live mode name lives in
             // the tooltip, so it stays outside the static table.
             if ui
-                .button(icons::MOUSE_SIMPLE)
+                .button(FluentIcon::Mouse.text())
                 .on_hover_text(format!(
                     "Mouse mode: {}{}",
                     self.mode.name(),
@@ -257,6 +257,39 @@ fn switch_open_menu_on_hover(ctx: &egui::Context, titles: &[(egui::Id, egui::Rec
     {
         // One popup is open at a time, so opening the hovered menu closes the open one.
         egui::Popup::open_id(ctx, *hovered);
+    }
+}
+
+/// The Photon-added enum variants carry codes taken from IconsData.json,
+/// which is generated from the shipped font. Guard hand-edits: an added or
+/// edited variant whose glyph left the catalog is a typo away from tofu.
+/// (The upstream 55 variants were verified against the font's cmap directly
+/// — 2026-10-25, fontTools over the decompressed TTF — not all of them are
+/// catalog entries, so they are not asserted here.)
+#[test]
+fn added_icon_variants_stay_catalog_coded() {
+    use fluent_egui::winui::{FluentIcon, fluent_icon_catalog};
+    let used = [
+        FluentIcon::Crop,
+        FluentIcon::OpenPane,
+        FluentIcon::FitPage,
+        FluentIcon::Mouse,
+        FluentIcon::Subtract,
+        FluentIcon::ErrorBadge,
+        FluentIcon::Picture,
+        FluentIcon::Photo,
+        FluentIcon::Library,
+        FluentIcon::Document,
+    ];
+    let catalog = fluent_icon_catalog();
+    for icon in used {
+        let g = icon.glyph();
+        assert!(
+            catalog.iter().any(|e| e.glyph == g),
+            "{:?} glyph U+{:04X} is not in the icon font catalog",
+            icon,
+            g as u32
+        );
     }
 }
 

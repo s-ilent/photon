@@ -500,6 +500,20 @@ pub enum FluentIcon {
     Person,
     /// The `Warning` option for alerts and warnings.
     Warning,
+    // Photon additions below: names and codes from IconsData.json; the
+    // codepoints exist in the shipped CrossPlatform font's cmap in both
+    // arms (the F-code set covers them too, but one code that the font
+    // ships everywhere is simpler than per-OS variants).
+    Crop,
+    FitPage,
+    Mouse,
+    OpenPane,
+    Document,
+    Picture,
+    Photo,
+    ErrorBadge,
+    Subtract,
+    Library,
 }
 
 impl FluentIcon {
@@ -568,6 +582,16 @@ impl FluentIcon {
             Self::Sort => "Sort",
             Self::Person => "Person",
             Self::Warning => "Warning",
+            Self::Crop => "Crop",
+            Self::FitPage => "Fit page",
+            Self::Mouse => "Mouse",
+            Self::OpenPane => "Open pane",
+            Self::Document => "Document",
+            Self::Picture => "Picture",
+            Self::Photo => "Photo",
+            Self::ErrorBadge => "Error badge",
+            Self::Subtract => "Subtract",
+            Self::Library => "Library",
         }
     }
 
@@ -579,6 +603,12 @@ impl FluentIcon {
     /// let theme = fluent_egui::winui::FluentTheme::Light;
     /// assert!(matches!(theme, fluent_egui::winui::FluentTheme::Light));
     /// ```
+    /// The glyph as an owned string, for widget text APIs that take
+    /// `Into<WidgetText>` (egui has no `From<char>`).
+    pub fn text(self) -> String {
+        self.glyph().to_string()
+    }
+
     pub const fn glyph(self) -> char {
         #[cfg(windows)]
         {
@@ -638,6 +668,16 @@ impl FluentIcon {
                 Self::Sort => '\u{E8CB}',
                 Self::Person => '\u{E77B}',
                 Self::Warning => '\u{E7BA}',
+                Self::Crop => '\u{E7A8}',
+                Self::FitPage => '\u{E9A6}',
+                Self::Mouse => '\u{E962}',
+                Self::OpenPane => '\u{E8A0}',
+                Self::Document => '\u{E8A5}',
+                Self::Picture => '\u{E8B9}',
+                Self::Photo => '\u{E91B}',
+                Self::ErrorBadge => '\u{EA39}',
+                Self::Subtract => '\u{F8AB}',
+                Self::Library => '\u{E8F1}',
             }
         }
         #[cfg(not(windows))]
@@ -697,6 +737,16 @@ impl FluentIcon {
                 Self::Sort => '\u{F18A}',
                 Self::Person => '\u{F5BD}',
                 Self::Warning => '\u{F86A}',
+                Self::Crop => '\u{E7A8}',
+                Self::FitPage => '\u{E9A6}',
+                Self::Mouse => '\u{E962}',
+                Self::OpenPane => '\u{E8A0}',
+                Self::Document => '\u{E8A5}',
+                Self::Picture => '\u{E8B9}',
+                Self::Photo => '\u{E91B}',
+                Self::ErrorBadge => '\u{EA39}',
+                Self::Subtract => '\u{F8AB}',
+                Self::Library => '\u{E8F1}',
             }
         }
     }

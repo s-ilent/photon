@@ -1,6 +1,6 @@
 use crate::app;
 use eframe::egui;
-use egui_phosphor::regular as icons;
+use fluent_egui::winui::FluentIcon as icon;
 
 impl app::PhotonApp {
     pub(crate) fn ui_info_bar(&mut self, ui: &mut egui::Ui) {
@@ -79,16 +79,19 @@ impl app::PhotonApp {
                     ui.label("loading…");
                 }
                 if ui
-                    .add_enabled(playable, egui::Button::new(icons::CARET_RIGHT).small())
+                    .add_enabled(
+                        playable,
+                        egui::Button::new(icon::ChevronRight.text()).small(),
+                    )
                     .on_hover_text("Next frame")
                     .clicked()
                 {
                     self.step_frame(1);
                 }
                 let (icon, tooltip) = if self.animation_playing {
-                    (icons::PAUSE, "Pause animation")
+                    (icon::Pause.text(), "Pause animation")
                 } else {
-                    (icons::PLAY, "Play animation")
+                    (icon::Play.text(), "Play animation")
                 };
                 if ui
                     .add_enabled(playable, egui::Button::new(icon).small())
@@ -98,7 +101,10 @@ impl app::PhotonApp {
                     self.toggle_animation();
                 }
                 if ui
-                    .add_enabled(playable, egui::Button::new(icons::CARET_LEFT).small())
+                    .add_enabled(
+                        playable,
+                        egui::Button::new(icon::ChevronLeft.text()).small(),
+                    )
                     .on_hover_text("Previous frame")
                     .clicked()
                 {
