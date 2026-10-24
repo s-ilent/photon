@@ -27,6 +27,7 @@ impl PhotonApp {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.animation_in_flight.clear();
         self.animation_requested_through = 0;
+        self.animation_frame_frontier = 0;
         self.animation_ready.clear();
         self.animation_generation = self.animation_generation.wrapping_add(1);
         self.animation_pending_seek = None;
@@ -60,6 +61,10 @@ impl PhotonApp {
         });
         self.animation_in_flight.push_back((target, Instant::now()));
         self.animation_requested_through = self.animation_requested_through.max(target);
+        // Monotonic per target (reset in cancel_streams, not on a seek or
+        // loop restart): the sidebar's card list grows with it and never
+        // shrinks when a seek drops cached frames.
+        self.animation_frame_frontier = self.animation_frame_frontier.max(target);
     }
 
     /// Keep up to `lookahead` frames requested ahead of the playhead, so the

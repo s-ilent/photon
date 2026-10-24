@@ -422,6 +422,11 @@ pub struct PhotonApp {
     pub(crate) animation_in_flight: VecDeque<(usize, Instant)>,
     /// Highest frame index requested; the next request continues from here.
     pub(crate) animation_requested_through: usize,
+    /// Highest frame index ever requested for the current target; a seek
+    /// rewinds `animation_requested_through` (the lookahead restarts behind
+    /// the frontier) but never this, so the texture sidebar's frame cards do
+    /// not vanish when a seek drops cached frames.
+    pub(crate) animation_frame_frontier: usize,
     /// Decoded-but-not-yet-displayed successors, in index order.
     pub(crate) animation_ready: VecDeque<AnimationReadyFrame>,
     /// Smoothed request→arrival latency: how long one frame takes to decode
@@ -571,6 +576,7 @@ impl PhotonApp {
             animation_loops_done: 0,
             animation_in_flight: VecDeque::new(),
             animation_requested_through: 0,
+            animation_frame_frontier: 0,
             animation_ready: VecDeque::new(),
             animation_decode_ewma: None,
             animation_lookahead: 1,

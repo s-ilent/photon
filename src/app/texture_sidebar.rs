@@ -221,14 +221,7 @@ impl PhotonApp {
         let Some(image) = self.displayed_image.as_ref() else {
             return Vec::new();
         };
-        let frames = self
-            .animation_total
-            .or_else(|| image.animation.and_then(|a| a.total_frames))
-            // Still streaming: cards exist for every frame the decode
-            // frontier has reached, and the list grows with playback.
-            .unwrap_or_else(|| {
-                (self.animation_requested_through + 1).max(image.frame_count())
-            });
+        let frames = self.subimage_frame_count(image);
         let layers = image.layer_count(
             self.current_frame
                 .min(image.frame_count().saturating_sub(1)),
@@ -242,6 +235,21 @@ impl PhotonApp {
             info.and_then(|(m, _)| m),
             info.map(|(_, p)| p).unwrap_or(0),
         )
+    }
+
+    /// How many frame cards the animation shows: the known total once a
+    /// decode reached the stream's end, otherwise the request frontier. The
+    /// frontier is monotonic per target (see `cancel_streams`), so a seek
+    /// that rewinds the lookahead and drops cached frames never shrinks the
+    /// list.
+    pub(crate) fn subimage_frame_count(&self, image: &crate::render::RenderImage) -> usize {
+        self.animation_total
+            .or_else(|| image.animation.and_then(|a| a.total_frames))
+            // Still streaming: cards exist for every frame the decode
+            // frontier has reached, and the list grows with playback.
+            .unwrap_or_else(|| {
+                (self.animation_frame_frontier + 1).max(image.frame_count())
+            })
     }
 
     /// `(mip count, page count)` for the current target, `None` while the
@@ -919,6 +927,7 @@ mod tests {
         let mut app = animation_app();
         // animation_total unknown; the decode frontier has reached frame 3.
         app.animation_requested_through = 3;
+        app.animation_frame_frontier = 3;
         let cards = app.subimage_cards();
         assert_eq!(cards.len(), 4, "frames 0..=3 have cards");
         assert_eq!(cards[3].kind, SubImageKind::Frame);
@@ -926,6 +935,33 @@ mod tests {
         // Once the end is known, the list is the true total.
         app.animation_total = Some(9);
         assert_eq!(app.subimage_cards().len(), 9);
+    }
+
+    /// A seek rewinds the lookahead (and drops cached frames behind it); the
+    /// card list must follow the monotonic frontier, never the rewind.
+    #[test]
+    fn seeking_does_not_truncate_the_frame_card_list() {
+        let mut app = animation_app();
+        let (tx, _rx) = std::sync::mpsc::channel::<crate::app::WorkerMessage>();
+        app.animation_sender = Some(tx);
+        app.animation_frame_frontier = 5;
+        app.animation_requested_through = 5;
+        assert_eq!(app.subimage_cards().len(), 6);
+
+        // Seek to frame 2: the sequential decoder restarts behind the old
+        // frontier and `animation_requested_through` follows it.
+        app.request_animation_frame(2, false, true);
+        assert_eq!(app.animation_requested_through, 2);
+        assert_eq!(
+            app.subimage_cards().len(),
+            6,
+            "a seek must not shrink the card list"
+        );
+
+        // Later requests grow the frontier (and the list) again.
+        app.request_animation_frame(9, false, false);
+        assert_eq!(app.animation_frame_frontier, 9);
+        assert_eq!(app.subimage_cards().len(), 10);
     }
 
     #[test]
