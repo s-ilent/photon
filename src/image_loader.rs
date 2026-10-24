@@ -2342,4 +2342,62 @@ mod tests {
         std::fs::write(&path, b"not an image").expect("write");
         assert_eq!(detect_format(&path), Some(ImageFormat::Png));
     }
+
+    #[test]
+    fn load_frame_falls_back_to_the_still_decoder() {
+        // A plain PNG never opens an animation stream; frame indices other
+        // than 0 hit the "not found" arm, not the animation path.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("plain.png");
+        std::fs::write(&path, encode_rgba_png(&[1, 2, 3, 255, 4, 5, 6, 255], 2, 1, None))
+            .expect("write fixture");
+        let (rgba, w, h) = load_frame(&path, 0).expect("still frame");
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(rgba, vec![1, 2, 3, 255, 4, 5, 6, 255]);
+        // A still has one frame; the still decoder returns it for any index.
+        // The only caller passes current_frame, which is 0 for stills.
+        assert_eq!(load_frame(&path, 1).expect("still frame"), (rgba, 2, 1));
+        // A missing file surfaces as FileNotFound, not InvalidData.
+        assert!(matches!(
+            load_frame(&dir.path().join("gone.png"), 0),
+            Err(DecodeError::FileNotFound(_))
+        ));
+    }
+
+    #[test]
+    fn decode_error_display_covers_every_arm() {
+        let cases: &[(DecodeError, &str)] = &[
+            (
+                DecodeError::UnsupportedFormat("no".into()),
+                "Failed to decode image: no",
+            ),
+            (
+                DecodeError::UnknownFormat("huh".into()),
+                "Failed to guess format: huh",
+            ),
+            (DecodeError::OutOfMemory, "Out of memory while decoding image"),
+            (DecodeError::ColorNotSupported, "Image colour type is not supported"),
+            (DecodeError::ReadError, "Failed to read image data"),
+            (DecodeError::WriteError, "Failed to write image data"),
+            (
+                DecodeError::InvalidData("bad".into()),
+                "Failed to decode image: bad",
+            ),
+            (
+                DecodeError::FileNotFound("gone".into()),
+                "Failed to open file: gone",
+            ),
+            (DecodeError::Aborted, "Image decoding was aborted"),
+            (DecodeError::GrayscaleOnly, "Only grayscale images are supported"),
+            (
+                DecodeError::OtherComponentsRequired,
+                "Image requires other colour components",
+            ),
+            (DecodeError::SizeNotSupported, "Image dimensions are not supported"),
+            (DecodeError::CantGetInformation, "Could not read image information"),
+        ];
+        for (err, expected) in cases {
+            assert_eq!(&err.to_string(), expected, "{err:?}");
+        }
+    }
 }

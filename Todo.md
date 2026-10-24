@@ -154,6 +154,37 @@ kept 291 coverage gaps and left 10 uncertain; the full list with verifier
 notes lives in `Test-gaps.md`. Line references there are verdict-time
 locations. Priorities when a test-writing workstream picks this up:
 
+**Status (2026-10-24): the three priority tiers are closed.** The sweep's
+top items were backfilled by c35c70d (main) and the `ws/test-gaps` branch
+(cb76cd5, f4858d9, +wire-names, 5dd64b3). What closed:
+
+- **claimed-missing** — all landed upstream of this pass: the cli `~`
+  expansion test (`path_arguments_expand_leading_tilde_using_home`), the
+  tick_animation finite-loop / truncated-stop / stale-purge tests, and the
+  JPEG alpha-drop color-type test; the saver JPEG test now also asserts the
+  decoded pixels (lossy ±2 tolerance). No AGENTS §5 claims needed trimming —
+  every stated claim is now true in the tests.
+- **load-bearing fns** — `load_frame` (incl. the still-decoder fallback: it
+  returns frame 0 for any index, which is fine because the only caller passes
+  `current_frame` = 0 for stills), `IccCache::lut_for_file` (format/colour
+  gates, unusable profiles, per-hash caching, full-map clear at capacity),
+  `crop_op_from_selection` (conversion, guards, clamping), the batch window's
+  `operation_label`/`filter_label`/`status_icon`/`probes_settled`,
+  `file_type_icon`, and the mouse_map token round-trip (all 10 tokens +
+  uniqueness — the "3 of 10" note was stale).
+- **clusters** — settings `*::label()` strings, config enum wire names (every
+  variant of Appearance/PaletteFamily/SortMode/ZoomReset/Side/FitMode/
+  FitWindow pinned as literal snake_case tokens, parse-back checked),
+  `DecodeError`'s Display arms (all 13), and the metadata boundary matrix
+  incl. the non-TIFF Exif passthrough and PNG's no-signature / no-IDAT guards.
+- **Remaining (low priority, from the 291-list)** — the long tail of
+  `untested`/`edge` entries in `Test-gaps.md` not named above, and the 10
+  uncertain canvas/render/clipboard integration shapes (no pure part worth
+  extracting was found; still skipped by design). Consult `Test-gaps.md`
+  directly when picking up more.
+
+The original priority list, for reference:
+
 - **claimed-missing** — AGENTS §5's stated coverage is not in the tests: the
   cli expansion tests never take a leading `~`, the saver's JPEG test asserts
   size only (not the alpha drop it claims), and `tick_animation` never

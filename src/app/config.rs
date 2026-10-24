@@ -463,4 +463,53 @@ mod tests {
             assert_eq!(parsed.fit_window, mode);
         }
     }
+
+    #[test]
+    fn enum_wire_names_pin_the_snake_case_tokens() {
+        use crate::app::view::{FitMode, FitWindow};
+
+        // Serialization must emit exactly this token for this variant and
+        // parsing the token back must select it. A rename silently falls
+        // back to defaults for existing config.ron files, so the literals
+        // are load-bearing. Default variants are included.
+        let d = AppSettings::default();
+        let cases: Vec<(&str, &str, AppSettings)> = vec![
+            ("appearance", "dark", AppSettings { appearance: Appearance::Dark, ..d.clone() }),
+            ("appearance", "light", AppSettings { appearance: Appearance::Light, ..d.clone() }),
+            ("appearance", "system", AppSettings { appearance: Appearance::System, ..d.clone() }),
+            ("palette", "dracula", AppSettings { palette: PaletteFamily::Dracula, ..d.clone() }),
+            ("palette", "solarized", AppSettings { palette: PaletteFamily::Solarized, ..d.clone() }),
+            ("palette", "nord", AppSettings { palette: PaletteFamily::Nord, ..d.clone() }),
+            ("palette", "system", AppSettings { palette: PaletteFamily::System, ..d.clone() }),
+            ("sort_mode", "alphabetical", AppSettings { sort_mode: SortMode::Alphabetical, ..d.clone() }),
+            ("sort_mode", "alphabetical_desc", AppSettings { sort_mode: SortMode::AlphabeticalDesc, ..d.clone() }),
+            ("sort_mode", "date_modified", AppSettings { sort_mode: SortMode::DateModified, ..d.clone() }),
+            ("sort_mode", "date_modified_oldest", AppSettings { sort_mode: SortMode::DateModifiedOldest, ..d.clone() }),
+            ("sort_mode", "file_size", AppSettings { sort_mode: SortMode::FileSize, ..d.clone() }),
+            ("sort_mode", "file_size_smallest", AppSettings { sort_mode: SortMode::FileSizeSmallest, ..d.clone() }),
+            ("zoom_reset", "always", AppSettings { zoom_reset: ZoomReset::Always, ..d.clone() }),
+            ("zoom_reset", "dimension_change", AppSettings { zoom_reset: ZoomReset::DimensionChange, ..d.clone() }),
+            ("zoom_reset", "never", AppSettings { zoom_reset: ZoomReset::Never, ..d.clone() }),
+            ("sidebar_side", "left", AppSettings { sidebar_side: crate::app::Side::Left, ..d.clone() }),
+            ("sidebar_side", "right", AppSettings { sidebar_side: crate::app::Side::Right, ..d.clone() }),
+            ("sidebar_align", "left", AppSettings { sidebar_align: crate::app::Side::Left, ..d.clone() }),
+            ("sidebar_align", "right", AppSettings { sidebar_align: crate::app::Side::Right, ..d.clone() }),
+            ("fit_mode", "dont_fit", AppSettings { fit_mode: FitMode::DontFit, ..d.clone() }),
+            ("fit_mode", "reduce_only", AppSettings { fit_mode: FitMode::ReduceOnly, ..d.clone() }),
+            ("fit_mode", "always_fit", AppSettings { fit_mode: FitMode::AlwaysFit, ..d.clone() }),
+            ("fit_window", "dont_fit", AppSettings { fit_window: FitWindow::DontFit, ..d.clone() }),
+            ("fit_window", "enlarge_if_smaller", AppSettings { fit_window: FitWindow::EnlargeIfSmaller, ..d.clone() }),
+            ("fit_window", "always_resize", AppSettings { fit_window: FitWindow::AlwaysResize, ..d }),
+        ];
+        for (field, token, settings) in cases {
+            let text = serialize_settings(&settings);
+            let line = format!("{field}: {token},");
+            assert!(
+                text.lines().any(|l| l.trim() == line),
+                "{field} should serialize as `{token}`, got:\n{text}"
+            );
+            let parsed = parse_config(&text);
+            assert_eq!(parsed, settings, "{field}: {token} must parse back");
+        }
+    }
 }

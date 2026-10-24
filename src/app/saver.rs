@@ -287,7 +287,8 @@ mod tests {
 
     #[test]
     fn test_encode_to_path_jpeg_drops_alpha() {
-        // 1x1 RGBA with alpha 128; jpeg should still encode (alpha discarded)
+        // 1x1 RGBA with alpha 128; jpeg encodes and decodes back as opaque RGB
+        // with the pixel value preserved.
         let rgba: Vec<u8> = vec![255, 0, 0, 128];
         let dir = std::env::temp_dir();
         let path = dir.join("photon_saver_test_jpeg.jpg");
@@ -295,6 +296,13 @@ mod tests {
         let loaded = image::open(&path).expect("round-trip load should succeed");
         assert_eq!(loaded.width(), 1);
         assert_eq!(loaded.height(), 1);
+        let pixel = loaded.to_rgb8().into_raw();
+        // JPEG is lossy; the red survives within a small tolerance.
+        assert!(
+            pixel.iter().zip([255, 0, 0]).all(|(got, want)| {
+                (i32::from(*got) - i32::from(want)).abs() <= 2
+            })
+        );
         let _ = std::fs::remove_file(&path);
     }
 

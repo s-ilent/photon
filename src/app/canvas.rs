@@ -639,3 +639,80 @@ impl PhotonApp {
 fn monitor_size(ctx: &egui::Context, fallback: egui::Vec2) -> egui::Vec2 {
     ctx.input(|i| i.viewport().monitor_size).unwrap_or(fallback)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app_with_image(w: u32, h: u32) -> PhotonApp {
+        let mut app = PhotonApp::new();
+        app.image_dimensions = Some((w, h));
+        app
+    }
+
+    fn rect(min: (f32, f32), max: (f32, f32)) -> egui::Rect {
+        egui::Rect::from_min_max(min.into(), max.into())
+    }
+
+    #[test]
+    fn crop_op_from_selection_converts_the_rect_to_margins() {
+        let mut app = app_with_image(100, 80);
+        app.selection_image_rect = Some(rect((10.4, 5.6), (30.6, 25.2)));
+        assert_eq!(
+            app.crop_op_from_selection(),
+            Some(ImageOp::Crop {
+                left: 10,
+                top: 6,
+                right: 69,
+                bottom: 55,
+            })
+        );
+    }
+
+    #[test]
+    fn crop_op_from_selection_requires_selection_and_dimensions() {
+        let mut app = app_with_image(100, 80);
+        assert_eq!(app.crop_op_from_selection(), None);
+        app.selection_image_rect = Some(rect((5.0, 5.0), (20.0, 20.0)));
+        app.image_dimensions = None;
+        assert_eq!(app.crop_op_from_selection(), None);
+    }
+
+    #[test]
+    fn crop_op_from_selection_clamps_to_the_image() {
+        let mut app = app_with_image(10, 10);
+        // A selection hanging off the top-left corner clamps to (0, 0).
+        app.selection_image_rect = Some(rect((-5.0, -5.0), (4.0, 4.0)));
+        assert_eq!(
+            app.crop_op_from_selection(),
+            Some(ImageOp::Crop {
+                left: 0,
+                top: 0,
+                right: 6,
+                bottom: 6,
+            })
+        );
+        // A selection running past the bottom-right clamps to the image size.
+        app.selection_image_rect = Some(rect((8.0, 8.0), (50.0, 50.0)));
+        assert_eq!(
+            app.crop_op_from_selection(),
+            Some(ImageOp::Crop {
+                left: 8,
+                top: 8,
+                right: 0,
+                bottom: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn crop_op_from_selection_rejects_a_zero_extent_rect() {
+        let mut app = app_with_image(10, 10);
+        // Entirely outside the image: both edges clamp to 0.
+        app.selection_image_rect = Some(rect((-4.0, -4.0), (-1.0, -1.0)));
+        assert_eq!(app.crop_op_from_selection(), None);
+        // A one-pixel-wide line is not a crop.
+        app.selection_image_rect = Some(rect((3.0, 3.0), (3.4, 8.0)));
+        assert_eq!(app.crop_op_from_selection(), None);
+    }
+}
