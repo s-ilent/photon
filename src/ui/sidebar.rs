@@ -29,10 +29,9 @@ impl app::PhotonApp {
     pub(crate) fn ui_sidebar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label("Sort:");
-            egui::ComboBox::from_id_salt("sort_mode")
-                .selected_text(self.settings.sort_mode.label())
+            fluent_egui::winui::fluent_combo_box("sort_mode", self.settings.sort_mode.label())
                 .show_ui(ui, |ui| {
-                    let mut changed = false;
+                    let before = self.settings.sort_mode;
                     for mode in [
                         app::SortMode::Alphabetical,
                         app::SortMode::AlphabeticalDesc,
@@ -41,14 +40,14 @@ impl app::PhotonApp {
                         app::SortMode::FileSize,
                         app::SortMode::FileSizeSmallest,
                     ] {
-                        if ui
-                            .selectable_value(&mut self.settings.sort_mode, mode, mode.label())
-                            .clicked()
-                        {
-                            changed = true;
-                        }
+                        crate::ui::widgets::combo_row(
+                            ui,
+                            &mut self.settings.sort_mode,
+                            mode,
+                            mode.label(),
+                        );
                     }
-                    if changed {
+                    if self.settings.sort_mode != before {
                         self.sort_images(self.settings.sort_mode);
                     }
                 });

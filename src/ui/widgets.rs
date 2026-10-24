@@ -180,3 +180,78 @@ mod tests {
         assert!(shortcut_parts("").next().is_none());
     }
 }
+
+/// A checkbox in the Fluent visual language: 20 px rounded box, accent fill
+/// with the Fluent checkmark glyph, caption at the live body font and
+/// wrapping at the available width (the vendored FluentCheckBox hardcodes a
+/// 14 pt no-wrap label and fixed row height, which Photon's forms and
+/// font-size setting cannot use). Draws only palette tokens.
+pub(crate) fn checkbox(ui: &mut egui::Ui, checked: &mut bool, caption: &str) -> egui::Response {
+    let palette = theme::palette(ui.ctx());
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let color = ui.visuals().widgets.inactive.fg_stroke.color;
+    let galley = ui.painter().layout_job(egui::text::LayoutJob::simple(
+        caption.to_owned(),
+        font,
+        color,
+        ui.available_width(),
+    ));
+    let box_side = 20.0;
+    let height = galley
+        .size()
+        .y
+        .max(box_side)
+        .max(ui.spacing().interact_size.y);
+    let (rect, mut response) = ui.allocate_exact_size(
+        egui::vec2(28.0 + galley.size().x + 4.0, height),
+        egui::Sense::click(),
+    );
+    if response.clicked() {
+        *checked = !*checked;
+        response.mark_changed();
+    }
+    let selected = *checked;
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), selected, caption)
+    });
+    let box_center = egui::pos2(rect.left() + 10.0, rect.center().y);
+    let box_rect = egui::Rect::from_center_size(box_center, egui::vec2(box_side, box_side));
+    let (fill, stroke) = if selected {
+        (palette.accent, palette.accent)
+    } else {
+        (palette.surface, palette.stroke)
+    };
+    ui.painter().rect(
+        box_rect,
+        3.0,
+        fill,
+        egui::Stroke::new(1.0, stroke),
+        egui::StrokeKind::Inside,
+    );
+    if selected {
+        ui.painter().text(
+            box_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            fluent_egui::winui::FluentIcon::Check.glyph(),
+            egui::FontId::proportional(14.0),
+            palette.on_accent,
+        );
+    }
+    let text_pos = egui::pos2(rect.left() + 28.0, rect.center().y);
+    ui.painter().galley(text_pos, galley, color);
+    response
+}
+
+/// One Fluent combo popup row: the accent selection bar over the item, click
+/// selects (and closes the popup). For `T: Copy` enum options.
+pub(crate) fn combo_row<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    current: &mut T,
+    value: T,
+    label: impl Into<String>,
+) {
+    if fluent_egui::winui::combo_option(ui, label, *current == value).clicked() {
+        *current = value;
+        ui.close();
+    }
+}

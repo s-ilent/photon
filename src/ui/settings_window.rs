@@ -7,6 +7,7 @@ use crate::app::settings::Side;
 use crate::commands::{self, Command};
 use crate::ui::{FORM_SPACING, form_cell, form_label};
 use eframe::egui;
+use fluent_egui::winui::{FluentButton, fluent_combo_box};
 
 const PAGES: [&str; 4] = ["General", "View", "Mouse", "Shortcuts"];
 
@@ -133,18 +134,19 @@ impl app::PhotonApp {
                 form_label(ui, LABEL_WIDTH, "Appearance:");
                 form_field(ui, field, |ui| {
                     let before = self.settings.appearance;
-                    egui::ComboBox::from_id_salt("appearance")
-                        .wrap_mode(egui::TextWrapMode::Truncate)
-                        .selected_text(self.settings.appearance.label())
-                        .show_ui(ui, |ui| {
+                    fluent_combo_box("appearance", self.settings.appearance.label()).show_ui(
+                        ui,
+                        |ui| {
                             for appearance in app::Appearance::ALL {
-                                ui.selectable_value(
+                                crate::ui::widgets::combo_row(
+                                    ui,
                                     &mut self.settings.appearance,
                                     appearance,
                                     appearance.label(),
                                 );
                             }
-                        });
+                        },
+                    );
                     if self.settings.appearance != before {
                         self.apply_current_theme(ctx);
                     }
@@ -154,18 +156,16 @@ impl app::PhotonApp {
                 form_label(ui, LABEL_WIDTH, "Palette:");
                 form_field(ui, field, |ui| {
                     let before = self.settings.palette;
-                    egui::ComboBox::from_id_salt("palette")
-                        .wrap_mode(egui::TextWrapMode::Truncate)
-                        .selected_text(self.settings.palette.label())
-                        .show_ui(ui, |ui| {
-                            for palette in app::PaletteFamily::ALL {
-                                ui.selectable_value(
-                                    &mut self.settings.palette,
-                                    palette,
-                                    palette.label(),
-                                );
-                            }
-                        });
+                    fluent_combo_box("palette", self.settings.palette.label()).show_ui(ui, |ui| {
+                        for palette in app::PaletteFamily::ALL {
+                            crate::ui::widgets::combo_row(
+                                ui,
+                                &mut self.settings.palette,
+                                palette,
+                                palette.label(),
+                            );
+                        }
+                    });
                     if self.settings.palette != before {
                         self.apply_current_theme(ctx);
                     }
@@ -185,41 +185,44 @@ impl app::PhotonApp {
 
                 form_label(ui, LABEL_WIDTH, "Sidebar:");
                 form_field(ui, field, |ui| {
-                    egui::ComboBox::from_id_salt("sidebar_side")
-                        .wrap_mode(egui::TextWrapMode::Truncate)
-                        .selected_text(self.settings.sidebar_side.label())
-                        .show_ui(ui, |ui| {
+                    fluent_combo_box("sidebar_side", self.settings.sidebar_side.label()).show_ui(
+                        ui,
+                        |ui| {
                             for side in [Side::Left, Side::Right] {
-                                ui.selectable_value(
+                                crate::ui::widgets::combo_row(
+                                    ui,
                                     &mut self.settings.sidebar_side,
                                     side,
                                     side.label(),
                                 );
                             }
-                        });
+                        },
+                    );
                 });
                 ui.end_row();
 
                 form_label(ui, LABEL_WIDTH, "Text alignment:");
                 form_field(ui, field, |ui| {
-                    egui::ComboBox::from_id_salt("sidebar_align")
-                        .wrap_mode(egui::TextWrapMode::Truncate)
-                        .selected_text(self.settings.sidebar_align.label())
-                        .show_ui(ui, |ui| {
+                    fluent_combo_box("sidebar_align", self.settings.sidebar_align.label()).show_ui(
+                        ui,
+                        |ui| {
                             for side in [Side::Left, Side::Right] {
-                                ui.selectable_value(
+                                crate::ui::widgets::combo_row(
+                                    ui,
                                     &mut self.settings.sidebar_align,
                                     side,
                                     side.label(),
                                 );
                             }
-                        });
+                        },
+                    );
                 });
                 ui.end_row();
 
                 form_label(ui, LABEL_WIDTH, "Metadata:");
                 form_field(ui, field, |ui| {
-                    ui.checkbox(
+                    crate::ui::widgets::checkbox(
+                        ui,
                         &mut self.settings.preserve_metadata,
                         "Preserve metadata when saving",
                     );
@@ -236,7 +239,8 @@ impl app::PhotonApp {
             .show(ui, |ui| {
                 form_label(ui, LABEL_WIDTH, "On open:");
                 form_field(ui, field, |ui| {
-                    ui.checkbox(
+                    crate::ui::widgets::checkbox(
+                        ui,
                         &mut self.settings.scale_to_fit,
                         "Scale to fit when switching images",
                     );
@@ -245,64 +249,67 @@ impl app::PhotonApp {
 
                 form_label(ui, LABEL_WIDTH, "Fit mode:");
                 form_field(ui, field, |ui| {
-                    egui::ComboBox::from_id_salt("fit_mode")
-                        .wrap_mode(egui::TextWrapMode::Truncate)
-                        .selected_text(self.settings.fit_mode.label())
-                        .show_ui(ui, |ui| {
+                    fluent_combo_box("fit_mode", self.settings.fit_mode.label()).show_ui(
+                        ui,
+                        |ui| {
                             for mode in [
                                 app::view::FitMode::DontFit,
                                 app::view::FitMode::ReduceOnly,
                                 app::view::FitMode::AlwaysFit,
                             ] {
-                                ui.selectable_value(
+                                crate::ui::widgets::combo_row(
+                                    ui,
                                     &mut self.settings.fit_mode,
                                     mode,
                                     mode.label(),
                                 );
                             }
-                        });
+                        },
+                    );
                 });
                 ui.end_row();
 
                 form_label(ui, LABEL_WIDTH, "Resize window to image:");
                 form_field(ui, field, |ui| {
-                    egui::ComboBox::from_id_salt("fit_window")
-                        .wrap_mode(egui::TextWrapMode::Truncate)
-                        .selected_text(self.settings.fit_window.label())
-                        .show_ui(ui, |ui| {
+                    fluent_combo_box("fit_window", self.settings.fit_window.label()).show_ui(
+                        ui,
+                        |ui| {
                             for mode in [
                                 app::view::FitWindow::DontFit,
                                 app::view::FitWindow::EnlargeIfSmaller,
                                 app::view::FitWindow::AlwaysResize,
                             ] {
-                                ui.selectable_value(
+                                crate::ui::widgets::combo_row(
+                                    ui,
                                     &mut self.settings.fit_window,
                                     mode,
                                     mode.label(),
                                 );
                             }
-                        });
+                        },
+                    );
                 });
                 ui.end_row();
 
                 form_label(ui, LABEL_WIDTH, "Reset zoom:");
                 form_field(ui, field, |ui| {
-                    egui::ComboBox::from_id_salt("zoom_reset")
-                        .wrap_mode(egui::TextWrapMode::Truncate)
-                        .selected_text(self.settings.zoom_reset.label())
-                        .show_ui(ui, |ui| {
+                    fluent_combo_box("zoom_reset", self.settings.zoom_reset.label()).show_ui(
+                        ui,
+                        |ui| {
                             for mode in [
                                 app::ZoomReset::Always,
                                 app::ZoomReset::DimensionChange,
                                 app::ZoomReset::Never,
                             ] {
-                                ui.selectable_value(
+                                crate::ui::widgets::combo_row(
+                                    ui,
                                     &mut self.settings.zoom_reset,
                                     mode,
                                     mode.label(),
                                 );
                             }
-                        });
+                        },
+                    );
                 });
                 ui.end_row();
 
@@ -326,7 +333,8 @@ impl app::PhotonApp {
 
                 form_label(ui, LABEL_WIDTH, "Scaling:");
                 form_field(ui, field, |ui| {
-                    ui.checkbox(
+                    crate::ui::widgets::checkbox(
+                        ui,
                         &mut self.settings.use_sharp_scaling,
                         "Sharp (pixel) scaling when magnified",
                     );
@@ -335,7 +343,8 @@ impl app::PhotonApp {
 
                 form_label(ui, LABEL_WIDTH, "Background:");
                 form_field(ui, field, |ui| {
-                    ui.checkbox(
+                    crate::ui::widgets::checkbox(
+                        ui,
                         &mut self.settings.checkerboard_bg,
                         "Checkerboard behind transparent images",
                     );
@@ -344,7 +353,8 @@ impl app::PhotonApp {
 
                 form_label(ui, LABEL_WIDTH, "Repeat:");
                 form_field(ui, field, |ui| {
-                    ui.checkbox(
+                    crate::ui::widgets::checkbox(
+                        ui,
                         &mut self.settings.tile_repeat,
                         "Tile-repeat (seamless) view",
                     );
@@ -355,7 +365,11 @@ impl app::PhotonApp {
                 // Display-side ICC (Roadmap §9): the shader flag updates live;
                 // the loader already built the LUT when the file carries one.
                 form_field(ui, field, |ui| {
-                    ui.checkbox(&mut self.settings.apply_icc, "Apply embedded ICC profiles");
+                    crate::ui::widgets::checkbox(
+                        ui,
+                        &mut self.settings.apply_icc,
+                        "Apply embedded ICC profiles",
+                    );
                 });
                 ui.end_row();
 
@@ -363,7 +377,8 @@ impl app::PhotonApp {
                 // Auto-play GIF/APNG/WebP (Roadmap §2); the info-bar transport
                 // still steps and plays manually when this is off.
                 form_field(ui, field, |ui| {
-                    ui.checkbox(
+                    crate::ui::widgets::checkbox(
+                        ui,
                         &mut self.settings.animate_images,
                         "Play animated images automatically",
                     );
@@ -402,16 +417,18 @@ impl app::PhotonApp {
                 .show(ui, |ui| {
                     form_label(ui, LABEL_WIDTH, "Preset:");
                     form_field(ui, field, |ui| {
-                        egui::ComboBox::from_id_salt("mouse_preset")
-                            .wrap_mode(egui::TextWrapMode::Truncate)
-                            .selected_text(chosen.name())
-                            .show_ui(ui, |ui| {
-                                for candidate in
-                                    [MouseMode::Browse, MouseMode::Navigate, MouseMode::Select]
-                                {
-                                    ui.selectable_value(&mut chosen, candidate, candidate.name());
-                                }
-                            });
+                        fluent_combo_box("mouse_preset", chosen.name()).show_ui(ui, |ui| {
+                            for candidate in
+                                [MouseMode::Browse, MouseMode::Navigate, MouseMode::Select]
+                            {
+                                crate::ui::widgets::combo_row(
+                                    ui,
+                                    &mut chosen,
+                                    candidate,
+                                    candidate.name(),
+                                );
+                            }
+                        });
                     });
                     ui.end_row();
 
@@ -419,18 +436,19 @@ impl app::PhotonApp {
                         form_label(ui, LABEL_WIDTH, gesture.label());
                         form_field(ui, field, |ui| {
                             let mut action = preset.action(gesture);
-                            egui::ComboBox::from_id_salt(("mouse_action", gesture))
-                                .wrap_mode(egui::TextWrapMode::Truncate)
-                                .selected_text(action.label())
-                                .show_ui(ui, |ui| {
+                            fluent_combo_box(("mouse_action", gesture), action.label()).show_ui(
+                                ui,
+                                |ui| {
                                     for &candidate in gesture.allowed_actions() {
-                                        ui.selectable_value(
+                                        crate::ui::widgets::combo_row(
+                                            ui,
                                             &mut action,
                                             candidate,
                                             candidate.label(),
                                         );
                                     }
-                                });
+                                },
+                            );
                             preset.set_action(gesture, action);
                         });
                         ui.end_row();
@@ -438,7 +456,7 @@ impl app::PhotonApp {
 
                     form_label(ui, LABEL_WIDTH, "");
                     form_field(ui, field, |ui| {
-                        if ui.button("Reset Preset").clicked() {
+                        if ui.add(FluentButton::new("Reset Preset")).clicked() {
                             *preset = MousePreset::for_mode(mode);
                         }
                     });
@@ -548,10 +566,10 @@ impl app::PhotonApp {
                             ui.label("unbound");
                         }
                     }
-                    if ui.small_button("Change").clicked() {
+                    if ui.add(FluentButton::subtle("Change")).clicked() {
                         self.binding_capture = Some(command);
                     }
-                    if ui.small_button("Clear").clicked() {
+                    if ui.add(FluentButton::subtle("Clear")).clicked() {
                         commands::apply_binding_change(&mut self.bindings, command, None);
                         self.settings.shortcut_overrides =
                             commands::binding_overrides(&self.bindings);
@@ -560,7 +578,7 @@ impl app::PhotonApp {
                 ui.end_row();
             }
         });
-        if ui.button("Reset All").clicked() {
+        if ui.add(FluentButton::new("Reset All")).clicked() {
             self.bindings = commands::effective_bindings(&[]);
             self.settings.shortcut_overrides = Vec::new();
         }

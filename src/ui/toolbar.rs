@@ -106,7 +106,7 @@ impl app::PhotonApp {
         if ui
             .add_enabled(
                 self.command_enabled(button.command),
-                egui::Button::new(button.icon.text()),
+                fluent_egui::winui::IconButton::new(button.icon).icon_size(16.0),
             )
             .on_hover_text(tooltip)
             .clicked()
@@ -213,7 +213,7 @@ impl app::PhotonApp {
             // The mouse-mode button is icon-only; the live mode name lives in
             // the tooltip, so it stays outside the static table.
             if ui
-                .button(FluentIcon::Mouse.text())
+                .add(fluent_egui::winui::IconButton::new(FluentIcon::Mouse).icon_size(16.0))
                 .on_hover_text(format!(
                     "Mouse mode: {}{}",
                     self.mode.name(),

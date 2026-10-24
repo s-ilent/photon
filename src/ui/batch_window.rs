@@ -14,7 +14,7 @@ use crate::app::{BatchMessage, BatchState, PendingConflict, PhotonApp};
 use crate::ui::{FORM_SPACING, form_field, form_label};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
-use fluent_egui::winui::FluentIcon as icon;
+use fluent_egui::winui::{FluentButton, FluentIcon as icon};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
@@ -603,7 +603,7 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
     }
 
     ui.horizontal(|ui| {
-        if ui.button("Add files\u{2026}").clicked() {
+        if ui.add(FluentButton::new("Add files\u{2026}")).clicked() {
             let picked = rfd::FileDialog::new()
                 .add_filter("Images", crate::dir_walker::SUPPORTED_EXTENSIONS)
                 .pick_files();
@@ -611,10 +611,10 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
                 add_files(batch, paths);
             }
         }
-        if ui.button("Add current folder").clicked() {
+        if ui.add(FluentButton::new("Add current folder")).clicked() {
             add_files(batch, images.to_vec());
         }
-        if ui.button("Clear").clicked() {
+        if ui.add(FluentButton::subtle("Clear")).clicked() {
             batch.files.clear();
             batch.statuses.clear();
             batch.rename_status.clear();
@@ -715,28 +715,30 @@ fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
 
             form_label(ui, LABEL_WIDTH, "If target exists:");
             form_field(ui, |ui| {
-                egui::ComboBox::from_id_salt("batch_overwrite")
-                    .selected_text(match batch.overwrite {
-                        OverwritePolicy::Overwrite => "Overwrite",
-                        OverwritePolicy::Skip => "Skip",
-                        OverwritePolicy::Ask => "Ask",
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut batch.overwrite,
-                            OverwritePolicy::Overwrite,
-                            "Overwrite",
-                        );
-                        ui.selectable_value(&mut batch.overwrite, OverwritePolicy::Skip, "Skip");
-                        // Each conflict prompts; the run is serial while asking.
-                        ui.selectable_value(&mut batch.overwrite, OverwritePolicy::Ask, "Ask");
-                    });
+                let selected = match batch.overwrite {
+                    OverwritePolicy::Overwrite => "Overwrite",
+                    OverwritePolicy::Skip => "Skip",
+                    OverwritePolicy::Ask => "Ask",
+                };
+                fluent_egui::winui::fluent_combo_box("batch_overwrite", selected).show_ui(
+                    ui,
+                    |ui| {
+                        for (policy, label) in [
+                            (OverwritePolicy::Overwrite, "Overwrite"),
+                            (OverwritePolicy::Skip, "Skip"),
+                            // Each conflict prompts; the run is serial while asking.
+                            (OverwritePolicy::Ask, "Ask"),
+                        ] {
+                            crate::ui::widgets::combo_row(ui, &mut batch.overwrite, policy, label);
+                        }
+                    },
+                );
             });
             ui.end_row();
 
             form_label(ui, LABEL_WIDTH, "Output folder:");
             form_field(ui, |ui| {
-                if ui.button("Pick folder\u{2026}").clicked()
+                if ui.add(FluentButton::new("Pick folder\u{2026}")).clicked()
                     && let Some(dir) = rfd::FileDialog::new().pick_folder()
                 {
                     batch.output_dir = Some(dir);
@@ -1017,21 +1019,21 @@ fn conflict_dialog(ctx: &egui::Context, batch: &mut BatchState) {
         ui.label(egui::RichText::new(path).small().color(palette.subdued));
         ui.add_space(ui.spacing().item_spacing.y);
         ui.horizontal(|ui| {
-            if ui.button("Yes").clicked() {
+            if ui.add(FluentButton::accent("Yes")).clicked() {
                 choice = Some(OverwriteDecision::Overwrite);
             }
-            if ui.button("Yes to all").clicked() {
+            if ui.add(FluentButton::accent("Yes to all")).clicked() {
                 choice = Some(OverwriteDecision::OverwriteAll);
             }
             ui.separator();
-            if ui.button("No").clicked() {
+            if ui.add(FluentButton::subtle("No")).clicked() {
                 choice = Some(OverwriteDecision::Skip);
             }
-            if ui.button("No to all").clicked() {
+            if ui.add(FluentButton::subtle("No to all")).clicked() {
                 choice = Some(OverwriteDecision::SkipAll);
             }
             ui.separator();
-            if ui.button("Cancel").clicked() {
+            if ui.add(FluentButton::subtle("Cancel")).clicked() {
                 choice = Some(OverwriteDecision::Cancel);
             }
         });
@@ -1098,7 +1100,7 @@ fn operations_section(ui: &mut egui::Ui, batch: &mut BatchState) {
         sync_recipe_text(batch);
     }
 
-    if ui.button("Add step\u{2026}").clicked() {
+    if ui.add(FluentButton::new("Add step\u{2026}")).clicked() {
         batch.add_step_open = true;
     }
 
@@ -1128,13 +1130,19 @@ fn add_step_dialog(ctx: &egui::Context, batch: &mut BatchState) {
             .spacing([FORM_SPACING, 6.0])
             .show(ui, |ui| {
                 form_label(ui, LABEL_WIDTH, "Operation:");
-                egui::ComboBox::from_id_salt("batch_op")
-                    .selected_text(choice.label())
-                    .show_ui(ui, |ui| {
+                fluent_egui::winui::fluent_combo_box("batch_op", choice.label()).show_ui(
+                    ui,
+                    |ui| {
                         for (index, option) in OperationChoice::ALL.iter().enumerate() {
-                            ui.selectable_value(&mut batch.pending_op, index, option.label());
+                            crate::ui::widgets::combo_row(
+                                ui,
+                                &mut batch.pending_op,
+                                index,
+                                option.label(),
+                            );
                         }
-                    });
+                    },
+                );
                 ui.end_row();
 
                 if resizing {
@@ -1148,23 +1156,26 @@ fn add_step_dialog(ctx: &egui::Context, batch: &mut BatchState) {
 
                     form_label(ui, LABEL_WIDTH, "Filter:");
                     form_field(ui, |ui| {
-                        egui::ComboBox::from_id_salt("batch_filter")
-                            .selected_text(filter_label(batch.resize_filter))
-                            .show_ui(ui, |ui| {
-                                for filter in [
-                                    ResampleFilter::Nearest,
-                                    ResampleFilter::Triangle,
-                                    ResampleFilter::CatmullRom,
-                                    ResampleFilter::Gaussian,
-                                    ResampleFilter::Lanczos3,
-                                ] {
-                                    ui.selectable_value(
-                                        &mut batch.resize_filter,
-                                        filter,
-                                        filter_label(filter),
-                                    );
-                                }
-                            });
+                        fluent_egui::winui::fluent_combo_box(
+                            "batch_filter",
+                            filter_label(batch.resize_filter),
+                        )
+                        .show_ui(ui, |ui| {
+                            for filter in [
+                                ResampleFilter::Nearest,
+                                ResampleFilter::Triangle,
+                                ResampleFilter::CatmullRom,
+                                ResampleFilter::Gaussian,
+                                ResampleFilter::Lanczos3,
+                            ] {
+                                crate::ui::widgets::combo_row(
+                                    ui,
+                                    &mut batch.resize_filter,
+                                    filter,
+                                    filter_label(filter),
+                                );
+                            }
+                        });
                     });
                     ui.end_row();
                 }
@@ -1186,7 +1197,7 @@ fn add_step_dialog(ctx: &egui::Context, batch: &mut BatchState) {
             {
                 add = true;
             }
-            if ui.button("Cancel").clicked() {
+            if ui.add(FluentButton::subtle("Cancel")).clicked() {
                 close = true;
             }
         });
@@ -1272,7 +1283,7 @@ fn run_section(ui: &mut egui::Ui, batch: &mut BatchState) {
         } else {
             done as f32 / total as f32
         };
-        ui.add(egui::ProgressBar::new(fraction).show_percentage());
+        ui.add(fluent_egui::winui::FluentProgressBar::new(fraction).show_percentage(true));
     }
 }
 /// Render-check entry (see `ui::render_checks`): the body wrapped in the same

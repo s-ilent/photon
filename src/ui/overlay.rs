@@ -16,7 +16,7 @@ impl PhotonApp {
                         ui.add(overlay_label("No images loaded.", palette.subdued));
                     }
                     StatusOverlay::Loading(msg) => {
-                        ui.add(egui::widgets::Spinner::new().size(32.0).color(palette.fg));
+                        ui.add(fluent_egui::winui::ProgressRing::new(None).size(32.0));
                         ui.add_space(8.0);
                         ui.add(overlay_label(&msg, palette.fg));
                     }
