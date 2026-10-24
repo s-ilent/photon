@@ -1848,4 +1848,41 @@ mod tests {
             Err(DecodeError::FileNotFound(_))
         ));
     }
+
+    #[test]
+    fn decode_error_display_covers_every_arm() {
+        let cases: &[(DecodeError, &str)] = &[
+            (
+                DecodeError::UnsupportedFormat("no".into()),
+                "Failed to decode image: no",
+            ),
+            (
+                DecodeError::UnknownFormat("huh".into()),
+                "Failed to guess format: huh",
+            ),
+            (DecodeError::OutOfMemory, "Out of memory while decoding image"),
+            (DecodeError::ColorNotSupported, "Image colour type is not supported"),
+            (DecodeError::ReadError, "Failed to read image data"),
+            (DecodeError::WriteError, "Failed to write image data"),
+            (
+                DecodeError::InvalidData("bad".into()),
+                "Failed to decode image: bad",
+            ),
+            (
+                DecodeError::FileNotFound("gone".into()),
+                "Failed to open file: gone",
+            ),
+            (DecodeError::Aborted, "Image decoding was aborted"),
+            (DecodeError::GrayscaleOnly, "Only grayscale images are supported"),
+            (
+                DecodeError::OtherComponentsRequired,
+                "Image requires other colour components",
+            ),
+            (DecodeError::SizeNotSupported, "Image dimensions are not supported"),
+            (DecodeError::CantGetInformation, "Could not read image information"),
+        ];
+        for (err, expected) in cases {
+            assert_eq!(&err.to_string(), expected, "{err:?}");
+        }
+    }
 }
