@@ -135,6 +135,21 @@ pub enum StatusOverlay {
     Loading(String),
     Error(String),
     UnsupportedFormat(String),
+    /// The watched directory was deleted or renamed; carries the folder's
+    /// name. Follows the error-overlay semantics — cleared on navigation,
+    /// paste and folder load — but while it shows, a folder recreated at the
+    /// same path stays unseen: the watcher stopped when the directory vanished.
+    DirectoryGone(String),
+}
+
+/// Message from the directory watcher thread (see `load_directory`).
+pub(crate) enum DirWatchMessage {
+    /// A refreshed listing of the watched directory's supported files.
+    Listing(Vec<PathBuf>),
+    /// The watched directory no longer exists (deleted or renamed). The
+    /// watcher thread stops after sending this; the path is the vanished
+    /// folder.
+    Gone(PathBuf),
 }
 
 /// Transient bottom-bar feedback for the background save encoder.
@@ -364,7 +379,7 @@ pub struct PhotonApp {
     pub(crate) needs_fit: bool,
     pub(crate) dir_load_receiver: Option<Receiver<Vec<PathBuf>>>,
     /// Watcher-produced refreshed listings for the open directory.
-    pub(crate) dir_watch_receiver: Option<Receiver<Vec<PathBuf>>>,
+    pub(crate) dir_watch_receiver: Option<Receiver<DirWatchMessage>>,
     /// Dropping this sender stops the directory watcher thread. Replaced on
     /// every `load_directory` so only the newest directory is watched.
     pub(crate) dir_watch_stop: Option<Sender<()>>,
@@ -639,6 +654,14 @@ impl PhotonApp {
 
         if let Some(path) = file {
             self.open_path(path);
+        }
+    }
+
+    /// Pick a folder through the directory picker and open it. Also the
+    /// empty-state overlay's affordance.
+    pub(crate) fn open_folder(&mut self) {
+        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+            self.open_path(dir);
         }
     }
 

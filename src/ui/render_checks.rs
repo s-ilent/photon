@@ -293,14 +293,35 @@ fn render_overlays() {
                 "file.tiff: unsupported pixel layout".to_owned(),
             ),
         ),
+        (
+            "overlay_directory_gone.png",
+            crate::app::StatusOverlay::DirectoryGone("renders".to_owned()),
+        ),
     ] {
-        let app = PhotonApp::new();
+        let mut app = PhotonApp::new();
         let state = state.clone();
         render(name, [960.0, 560.0], move |ui| {
             egui::CentralPanel::default().show(ui, |_| {});
             app.ui_status_overlay(ui.ctx(), state.clone());
         });
     }
+}
+
+/// The empty state's Open Folder affordance must be present and hit-testable
+/// (located only — clicking would open the real rfd picker).
+#[test]
+fn render_empty_state_open_folder_button() {
+    use egui_kittest::kittest::Queryable as _;
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = PhotonApp::new();
+    let mut harness = harness([960.0, 560.0], move |ui| {
+        egui::CentralPanel::default().show(ui, |_| {});
+        app.ui_status_overlay(ui.ctx(), crate::app::StatusOverlay::NoImages);
+    });
+    harness.run_steps(4);
+    let rect = harness.get_by_label("Open folder…").rect();
+    assert!(rect.width() > 0.0, "the Open folder button is on screen");
+    save(harness, "overlay_empty_open_folder.png");
 }
 
 // ==== Mouse preferences page (Roadmap §10) ====

@@ -125,6 +125,9 @@ impl PhotonApp {
                 }
                 crate::app::StatusOverlay::Loading(msg) => msg.clone(),
                 crate::app::StatusOverlay::NoImages => "No images loaded.".to_string(),
+                crate::app::StatusOverlay::DirectoryGone(name) => {
+                    format!("Folder no longer available: {name}")
+                }
             };
             std::thread::spawn(move || {
                 let mut clipboard = match Clipboard::new() {

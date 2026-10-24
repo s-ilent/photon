@@ -3,7 +3,7 @@ use eframe::egui;
 use egui_phosphor::regular as icons;
 
 impl PhotonApp {
-    pub(crate) fn ui_status_overlay(&self, ctx: &egui::Context, state: StatusOverlay) {
+    pub(crate) fn ui_status_overlay(&mut self, ctx: &egui::Context, state: StatusOverlay) {
         let palette = theme::palette(ctx);
         egui::Area::new(egui::Id::unique("status_overlay"))
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
@@ -14,6 +14,10 @@ impl PhotonApp {
                 ui.vertical_centered(|ui| match state {
                     StatusOverlay::NoImages => {
                         ui.add(overlay_label("No images loaded.", palette.subdued));
+                        ui.add_space(12.0);
+                        if ui.button("Open folder…").clicked() {
+                            self.open_folder();
+                        }
                     }
                     StatusOverlay::Loading(msg) => {
                         ui.add(egui::widgets::Spinner::new().size(32.0).color(palette.fg));
@@ -30,6 +34,14 @@ impl PhotonApp {
                         ui.add_space(8.0);
                         ui.add(overlay_label(
                             &format!("Unsupported format: {}", filename),
+                            palette.warning,
+                        ));
+                    }
+                    StatusOverlay::DirectoryGone(name) => {
+                        ui.label(egui::RichText::new(icons::FOLDER_MINUS).size(32.0));
+                        ui.add_space(8.0);
+                        ui.add(overlay_label(
+                            &format!("Folder no longer available: {}", name),
                             palette.warning,
                         ));
                     }
