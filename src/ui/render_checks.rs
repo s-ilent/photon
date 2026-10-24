@@ -284,8 +284,10 @@ fn render_main_window_collapsed() {
     render_collapsed("main_window_medium_narrow.png", [420.0, 360.0], |ui| {
         main_window_body(&mut app, ui)
     });
-    // At the derived minimum width (252 pt in this build: the fully
-    // collapsed row plus margins) and the chrome-only height.
+    // At (or just above) the derived minimum width — the fully collapsed
+    // toolbar row plus margins — and the chrome-only height. The exact
+    // minimum is measured per frame from the slot table; this width must
+    // always fit it.
     let mut app = main_window_app();
     app.sidebar_open = false;
     render_collapsed("main_window_min.png", [252.0, 110.0], |ui| {
