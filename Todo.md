@@ -405,6 +405,40 @@ the escalation path if a picked crate needs a fix upstream lacks.
 
 ## Done
 
+### 2026-10-24 (fit-window grows to the monitor; derived minimum window size)
+- **Oversize images resize the window again**: `view::fit_window_target` no
+  longer refuses when image + chrome exceeds the monitor on an axis — the
+  per-axis clamp grows the window as far as the screen allows and the
+  existing post-resize zoom (`canvas_for_window` + `fit_zoom`, reduce-only
+  default) fits the whole image to the clamped canvas. Switching from a
+  small image to a huge one no longer leaves the image shrunk in the old
+  small window. `None` is kept for `DontFit`, non-finite images and
+  degenerate monitors.
+- **Derived minimum window**: the 320x240 `AlwaysResize` floor and the
+  hardcoded 640x480 `min_inner_size` are replaced by a measured minimum —
+  the fully collapsed toolbar row plus margins horizontally, the chrome
+  height vertically (the canvas may collapse to zero; the three bars may
+  not). `fit_window_size`/`fit_window_target` take it as a `min_window`
+  parameter (view.rs stays pure); `PhotonApp::min_window` is recomputed
+  each frame and pushed to the OS as `MinInnerSize` only when it changes
+  (1 px threshold). Chrome is now measured in `main.rs` from the central
+  panel (frame margin counted as chrome) so it is fresh in every state,
+  overlay or image.
+- **Toolbar overflow collapse**: when the row exceeds the width, buttons
+  hide one per frame in `HIDE_ORDER` priority (Save Selection As, Batch
+  Convert, Actual Size, Fit, Sidebar toggle, Image Information,
+  Preferences, Copy, Paste — Open/Save/prev/next/mouse mode never hide),
+  with hysteresis on reveal and orphaned separators collapsing with their
+  group. Hidden buttons' widths are remembered for the reveal check; the
+  collapsed row is measured into `toolbar_min_width` each frame. Menus and
+  tooltips still reach every command. Rule written into UI-DESIGN.md §1.
+- Render checks: `main_window_medium_narrow.png` (mid-collapse) and
+  `main_window_min.png` (at the derived 252 pt minimum, chrome-only
+  height) — read, essentials intact, no clipping. Kittest pins the narrow
+  toolbar's hidden/essential sets; pure tests pin the collapse patterns,
+  the parameter floor (monitor wins, non-finite = no floor) and the
+  clamp-to-monitor fit semantics.
+
 ### 2026-10-24 (watcher niceties)
 - **Vanished watched directory**: the watcher thread stats the watched path
   every pass (≤ 250 ms) — the debounced re-walk cannot distinguish a deleted
