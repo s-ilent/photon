@@ -976,7 +976,7 @@ pub fn load_dds_mip(path: &Path, mip: usize) -> Result<DecodedImage, DecodeError
 /// float form packs each RGBA32F layer to half-float.
 fn split_mip_layers_rgba8(raw: Vec<u8>, w: u32, h: u32) -> Result<Vec<Vec<u8>>, DecodeError> {
     let layer_bytes = w as usize * h as usize * 4;
-    if layer_bytes == 0 || raw.len() % layer_bytes != 0 {
+    if layer_bytes == 0 || !raw.len().is_multiple_of(layer_bytes) {
         return Err(DecodeError::InvalidData(format!(
             "DDS mip decode produced {} bytes, not a multiple of {}x{}x4",
             raw.len(),
@@ -989,7 +989,7 @@ fn split_mip_layers_rgba8(raw: Vec<u8>, w: u32, h: u32) -> Result<Vec<Vec<u8>>, 
 
 fn split_mip_layers_f32(raw: Vec<f32>, w: u32, h: u32) -> Result<Vec<Vec<u8>>, DecodeError> {
     let layer_floats = w as usize * h as usize * 4;
-    if layer_floats == 0 || raw.len() % layer_floats != 0 {
+    if layer_floats == 0 || !raw.len().is_multiple_of(layer_floats) {
         return Err(DecodeError::InvalidData(format!(
             "DDS mip decode produced {} components, not a multiple of {}x{}x4",
             raw.len(),
@@ -999,7 +999,7 @@ fn split_mip_layers_f32(raw: Vec<f32>, w: u32, h: u32) -> Result<Vec<Vec<u8>>, D
     }
     Ok(raw
         .chunks_exact(layer_floats)
-        .map(|layer| pack_f16_rgba(layer))
+        .map(pack_f16_rgba)
         .collect())
 }
 
