@@ -373,6 +373,28 @@ the escalation path if a picked crate needs a fix upstream lacks.
 
 ## Done
 
+### 2026-10-24 (image resolution in the Image Information window, Roadmap §9)
+- **DPI/resolution surfaced**: the headers-only probe (`app/image_info.rs`)
+  reads the stored physical resolution — PNG pHYs (via a direct `png`
+  dependency, already transitive through `image`), JFIF APP0 density (marker
+  walk), TIFF IFD0 X/YResolution + ResolutionUnit (kamadak-exif, already in
+  the tree), and BMP pixels-per-metre from the DIB header. Unitless headers
+  (PNG unit 0, JFIF unit 0, TIFF ResolutionUnit 1) keep the aspect pair;
+  zero densities and core-header BMPs count as absent. WebP/EXR/HDR/GIF/
+  PNM/TGA/DDS stay "none" — no standard header field. The probe does not
+  decode pixels.
+- **Window row**: "Resolution:" after Dimensions — "96 × 96 dpi" for
+  physical units (converted from px/m or dots/cm), "aspect only, x × y"
+  when unitless, "none" when absent.
+- Still open in §9: untagged-input profile, output profile, rendering-intent
+  choice, 16-bit LUTs. (qcms note: `Transform::new` takes a chosen `Intent`,
+  but a profile's own parsed `rendering_intent` is `pub(crate)` — no public
+  Rust accessor, so *reading* the embedded intent needs an upstream change.)
+- **Tests**: PNG pHYs (meter + unitless + zero), JFIF density (inch/cm +
+  JFIF-less JPEG), TIFF unit variants, BMP ppm (incl. core-header branch),
+  the probe formats without resolution, and the label formatting.
+- **Dep added**: `png 0.18` (declared only; was already in the lockfile).
+
 ### 2026-10-19 (adaptive animation lookahead, folder-level preload policy)
 - **Clarified policy**: "no ahead-of-time caching" means folder-level — only
   the playing animation is parsed past frame 0. Preloads decode frame 0 only
