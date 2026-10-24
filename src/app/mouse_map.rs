@@ -462,17 +462,35 @@ mod tests {
 
     #[test]
     fn mouse_preset_for_mode_maps_to_constructors() {
-        assert_eq!(MousePreset::for_mode(MouseMode::Browse), MousePreset::browse());
-        assert_eq!(MousePreset::for_mode(MouseMode::Navigate), MousePreset::navigate());
-        assert_eq!(MousePreset::for_mode(MouseMode::Select), MousePreset::select());
+        assert_eq!(
+            MousePreset::for_mode(MouseMode::Browse),
+            MousePreset::browse()
+        );
+        assert_eq!(
+            MousePreset::for_mode(MouseMode::Navigate),
+            MousePreset::navigate()
+        );
+        assert_eq!(
+            MousePreset::for_mode(MouseMode::Select),
+            MousePreset::select()
+        );
     }
 
     #[test]
     fn mouse_presets_for_mode_mut_mutates_right_preset_read_back() {
         let mut presets = MousePresets::default();
         presets.for_mode_mut(MouseMode::Navigate).left_drag = MouseAction::SelectRegion;
-        assert_eq!(presets.for_mode(MouseMode::Navigate).left_drag, MouseAction::SelectRegion);
-        assert_eq!(presets.for_mode(MouseMode::Browse).left_drag, MouseAction::Pan);
-        assert_eq!(presets.for_mode(MouseMode::Select).left_drag, MouseAction::SelectRegion);
+        assert_eq!(
+            presets.for_mode(MouseMode::Navigate).left_drag,
+            MouseAction::SelectRegion
+        );
+        assert_eq!(
+            presets.for_mode(MouseMode::Browse).left_drag,
+            MouseAction::Pan
+        );
+        assert_eq!(
+            presets.for_mode(MouseMode::Select).left_drag,
+            MouseAction::SelectRegion
+        );
     }
 }

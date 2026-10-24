@@ -76,8 +76,13 @@ impl app::PhotonApp {
             ui.spacing_mut().item_spacing.y = 0.0;
             let align = self.settings.sidebar_align;
             for row in row_range {
-                if sidebar_row(ui, &self.images[row], row == self.current_index, row_height, align)
-                {
+                if sidebar_row(
+                    ui,
+                    &self.images[row],
+                    row == self.current_index,
+                    row_height,
+                    align,
+                ) {
                     self.current_index = row;
                     self.request_current();
                 }
@@ -97,7 +102,10 @@ fn sidebar_row(
     align: app::Side,
 ) -> bool {
     let response = ui
-        .allocate_response(egui::vec2(ui.available_width(), row_height), egui::Sense::click())
+        .allocate_response(
+            egui::vec2(ui.available_width(), row_height),
+            egui::Sense::click(),
+        )
         .on_hover_text(path.display().to_string());
 
     let palette = app::theme::palette(ui.ctx());
@@ -128,7 +136,9 @@ fn sidebar_row(
             .x
     });
 
-    let galley = ui.painter().layout_no_wrap(format!("{prefix}{text}"), font, text_color);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(format!("{prefix}{text}"), font, text_color);
     let x = match align {
         app::Side::Right => response.rect.right() - 8.0 - galley.size().x,
         app::Side::Left => response.rect.left() + 8.0,
@@ -211,7 +221,10 @@ mod tests {
     fn short_names_pass_through() {
         let mut width_of = measurer();
         // prefix + name is 8 chars: 80 + 10 padding = 90 wide, fits 100.
-        assert_eq!(middle_elide("a.png", 100.0, "\u{f115}  ", &mut width_of), "a.png");
+        assert_eq!(
+            middle_elide("a.png", 100.0, "\u{f115}  ", &mut width_of),
+            "a.png"
+        );
     }
 
     #[test]

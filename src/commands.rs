@@ -7,8 +7,8 @@
 //! *only* place a key is associated with an action. Enable state lives in
 //! [`PhotonApp::command_enabled`].
 
-use crate::app::image_op::ImageOp;
 use crate::app::PhotonApp;
+use crate::app::image_op::ImageOp;
 use eframe::egui;
 
 /// Every user-visible operation Photon can perform.
@@ -702,24 +702,36 @@ mod tests {
     #[test]
     fn shortcut_hints_follow_the_binding_table() {
         let ctx = egui::Context::default();
-        assert!(Command::Open
-            .shortcut_hint(&ctx, default_bindings())
-            .contains('O'));
-        assert!(!Command::SaveImageAs
-            .shortcut_hint(&ctx, default_bindings())
-            .is_empty());
-        assert!(Command::OpenBatchConvert
-            .shortcut_hint(&ctx, default_bindings())
-            .is_empty());
-        assert!(Command::ToggleSidebar
-            .shortcut_hint(&ctx, default_bindings())
-            .is_empty());
-        assert!(Command::Open
-            .shortcut_text(&ctx, default_bindings())
-            .is_some_and(|text| text.contains('O')));
-        assert!(Command::OpenBatchConvert
-            .shortcut_text(&ctx, default_bindings())
-            .is_none());
+        assert!(
+            Command::Open
+                .shortcut_hint(&ctx, default_bindings())
+                .contains('O')
+        );
+        assert!(
+            !Command::SaveImageAs
+                .shortcut_hint(&ctx, default_bindings())
+                .is_empty()
+        );
+        assert!(
+            Command::OpenBatchConvert
+                .shortcut_hint(&ctx, default_bindings())
+                .is_empty()
+        );
+        assert!(
+            Command::ToggleSidebar
+                .shortcut_hint(&ctx, default_bindings())
+                .is_empty()
+        );
+        assert!(
+            Command::Open
+                .shortcut_text(&ctx, default_bindings())
+                .is_some_and(|text| text.contains('O'))
+        );
+        assert!(
+            Command::OpenBatchConvert
+                .shortcut_text(&ctx, default_bindings())
+                .is_none()
+        );
     }
 
     #[test]
@@ -729,18 +741,26 @@ mod tests {
             ("open".into(), Some("Ctrl+Shift+O".into())),
             ("fullscreen".into(), None),
         ]);
-        assert!(Command::Open
-            .shortcut_hint(&ctx, &bindings)
-            .contains("Shift"));
-        assert!(Command::Open
-            .shortcut_text(&ctx, &bindings)
-            .is_some_and(|text| text.contains("Shift")));
-        assert!(Command::ToggleFullscreen
-            .shortcut_hint(&ctx, &bindings)
-            .is_empty());
-        assert!(Command::ToggleFullscreen
-            .shortcut_text(&ctx, &bindings)
-            .is_none());
+        assert!(
+            Command::Open
+                .shortcut_hint(&ctx, &bindings)
+                .contains("Shift")
+        );
+        assert!(
+            Command::Open
+                .shortcut_text(&ctx, &bindings)
+                .is_some_and(|text| text.contains("Shift"))
+        );
+        assert!(
+            Command::ToggleFullscreen
+                .shortcut_hint(&ctx, &bindings)
+                .is_empty()
+        );
+        assert!(
+            Command::ToggleFullscreen
+                .shortcut_text(&ctx, &bindings)
+                .is_none()
+        );
     }
 
     #[test]
@@ -774,18 +794,22 @@ mod tests {
             1,
             "NextImage keeps its non-conflicting key"
         );
-        assert!(bindings
-            .iter()
-            .any(|&(c, s)| c == Command::PrevImage && s == Some(space)));
+        assert!(
+            bindings
+                .iter()
+                .any(|&(c, s)| c == Command::PrevImage && s == Some(space))
+        );
     }
 
     #[test]
     fn unbinding_clears_every_key() {
         let mut bindings = default_bindings().to_vec();
         apply_binding_change(&mut bindings, Command::CycleMouseMode, None);
-        assert!(bindings
-            .iter()
-            .all(|&(c, s)| c != Command::CycleMouseMode || s.is_none()));
+        assert!(
+            bindings
+                .iter()
+                .all(|&(c, s)| c != Command::CycleMouseMode || s.is_none())
+        );
     }
 
     #[test]
@@ -928,9 +952,11 @@ mod tests {
 
         // An explicit unbind clears every key of the command.
         let bindings = effective_bindings(&[("fullscreen".into(), None)]);
-        assert!(bindings
-            .iter()
-            .all(|(c, s)| c != &Command::ToggleFullscreen || s.is_none()));
+        assert!(
+            bindings
+                .iter()
+                .all(|(c, s)| c != &Command::ToggleFullscreen || s.is_none())
+        );
 
         // Unknown names and unparseable text leave the defaults in place.
         let bindings = effective_bindings(&[

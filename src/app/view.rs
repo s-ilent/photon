@@ -433,11 +433,7 @@ impl ZoomLock {
 
     /// The zoom to use: the held value while locked, else `next_zoom`.
     pub(crate) fn apply(&self, next_zoom: f32) -> f32 {
-        if self.locked {
-            self.zoom
-        } else {
-            next_zoom
-        }
+        if self.locked { self.zoom } else { next_zoom }
     }
 }
 

@@ -278,7 +278,7 @@ where
         match decision {
             OverwriteDecision::Overwrite | OverwriteDecision::OverwriteAll => {}
             OverwriteDecision::Skip | OverwriteDecision::SkipAll => {
-                return FileStatus::Skipped("exists".to_string())
+                return FileStatus::Skipped("exists".to_string());
             }
             OverwriteDecision::Cancel => {
                 return FileStatus::Skipped("cancelled".to_string());
@@ -1191,9 +1191,11 @@ mod tests {
         );
 
         assert_eq!(calls, 1, "No to all should settle every later conflict");
-        assert!(statuses
-            .iter()
-            .all(|status| status == &FileStatus::Skipped("exists".to_string())));
+        assert!(
+            statuses
+                .iter()
+                .all(|status| status == &FileStatus::Skipped("exists".to_string()))
+        );
     }
 
     #[test]
@@ -1292,21 +1294,31 @@ mod tests {
 
     #[test]
     fn unknown_tokens_and_malformed_counters_are_errors() {
-        assert!(parse_mask("{nope}")
-            .expect_err("unknown token")
-            .contains("unknown token"));
-        assert!(parse_mask("{name")
-            .expect_err("unclosed")
-            .contains("unclosed"));
-        assert!(parse_mask("<1,2>")
-            .expect_err("too few fields")
-            .contains("start,step,digits"));
-        assert!(parse_mask("<a,1,2>")
-            .expect_err("bad start")
-            .contains("invalid counter start"));
-        assert!(parse_mask("<1,1,99>")
-            .expect_err("too many digits")
-            .contains("0..=12"));
+        assert!(
+            parse_mask("{nope}")
+                .expect_err("unknown token")
+                .contains("unknown token")
+        );
+        assert!(
+            parse_mask("{name")
+                .expect_err("unclosed")
+                .contains("unclosed")
+        );
+        assert!(
+            parse_mask("<1,2>")
+                .expect_err("too few fields")
+                .contains("start,step,digits")
+        );
+        assert!(
+            parse_mask("<a,1,2>")
+                .expect_err("bad start")
+                .contains("invalid counter start")
+        );
+        assert!(
+            parse_mask("<1,1,99>")
+                .expect_err("too many digits")
+                .contains("0..=12")
+        );
     }
 
     #[test]

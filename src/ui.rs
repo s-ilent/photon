@@ -40,9 +40,14 @@ pub(crate) fn form_cell(
 /// A right-aligned form label with its colon (UI-DESIGN §4), on a fixed label
 /// column of `width` so every form's field column starts at the same x.
 pub(crate) fn form_label(ui: &mut egui::Ui, width: f32, text: &str) {
-    form_cell(ui, width, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.label(text);
-    });
+    form_cell(
+        ui,
+        width,
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            ui.label(text);
+        },
+    );
 }
 
 /// A form field cell: content on one line, left-aligned. Every field in a form

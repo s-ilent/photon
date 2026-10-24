@@ -451,7 +451,11 @@ mod tests {
         assert_eq!(app.animation_pending_seek, Some(0), "then the wrap starts");
     }
 
-    fn frame_image_finite(index: usize, total: usize, loops: u32) -> std::sync::Arc<crate::render::RenderImage> {
+    fn frame_image_finite(
+        index: usize,
+        total: usize,
+        loops: u32,
+    ) -> std::sync::Arc<crate::render::RenderImage> {
         use crate::render::{Layer, RenderFrame};
         std::sync::Arc::new(crate::render::RenderImage {
             width: 1,
@@ -476,7 +480,10 @@ mod tests {
         })
     }
 
-    fn frame_image_truncated(index: usize, total: usize) -> std::sync::Arc<crate::render::RenderImage> {
+    fn frame_image_truncated(
+        index: usize,
+        total: usize,
+    ) -> std::sync::Arc<crate::render::RenderImage> {
         use crate::render::{Layer, RenderFrame};
         std::sync::Arc::new(crate::render::RenderImage {
             width: 1,
@@ -555,21 +562,24 @@ mod tests {
     #[test]
     fn stale_ready_frames_at_or_below_playhead_are_purged() {
         let mut app = animation_app(None);
-        app.animation_ready.push_back(crate::app::AnimationReadyFrame {
-            index: 0,
-            image: frame_image(0, None),
-            rgba: None,
-        });
-        app.animation_ready.push_back(crate::app::AnimationReadyFrame {
-            index: 1,
-            image: frame_image(1, None),
-            rgba: None,
-        });
-        app.animation_ready.push_back(crate::app::AnimationReadyFrame {
-            index: 2,
-            image: frame_image(2, None),
-            rgba: None,
-        });
+        app.animation_ready
+            .push_back(crate::app::AnimationReadyFrame {
+                index: 0,
+                image: frame_image(0, None),
+                rgba: None,
+            });
+        app.animation_ready
+            .push_back(crate::app::AnimationReadyFrame {
+                index: 1,
+                image: frame_image(1, None),
+                rgba: None,
+            });
+        app.animation_ready
+            .push_back(crate::app::AnimationReadyFrame {
+                index: 2,
+                image: frame_image(2, None),
+                rgba: None,
+            });
         app.current_frame = 1;
         // The resident window must contain the playhead or tick_animation
         // early-returns before the purge.

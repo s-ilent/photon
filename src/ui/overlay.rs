@@ -1,4 +1,4 @@
-use crate::app::{theme, PhotonApp, StatusOverlay};
+use crate::app::{PhotonApp, StatusOverlay, theme};
 use eframe::egui;
 use egui_phosphor::regular as icons;
 

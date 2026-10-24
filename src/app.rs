@@ -4,9 +4,9 @@ use lru::LruCache;
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wgpu::Device;
 
@@ -14,10 +14,8 @@ use crate::commands::Command;
 use crate::render;
 
 pub(crate) use mouse_map::{MouseAction, MouseGesture, MousePreset, MousePresets};
-pub(crate) use settings::{
-    Appearance, EXPOSURE_RANGE, PaletteFamily, Side, SortMode, ZoomReset,
-};
 pub(crate) use settings::AppSettings;
+pub(crate) use settings::{Appearance, EXPOSURE_RANGE, PaletteFamily, Side, SortMode, ZoomReset};
 
 // Animation playback clock (Roadmap §2): advances the displayed frame and
 // schedules the next repaint; state lives on PhotonApp.

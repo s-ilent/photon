@@ -912,12 +912,16 @@ mod tests {
 
     #[test]
     fn from_cli_rejects_unsupported_and_malformed_switches() {
-        assert!(ImageOp::from_cli("--rotate 45")
-            .err()
-            .is_some_and(|e| e.contains("free rotate")));
-        assert!(ImageOp::from_cli("--resize 800x50%")
-            .err()
-            .is_some_and(|e| e.contains("percent")));
+        assert!(
+            ImageOp::from_cli("--rotate 45")
+                .err()
+                .is_some_and(|e| e.contains("free rotate"))
+        );
+        assert!(
+            ImageOp::from_cli("--resize 800x50%")
+                .err()
+                .is_some_and(|e| e.contains("percent"))
+        );
         assert!(ImageOp::from_cli("--resize 0x0").is_err(), "no-op resize");
         assert!(
             ImageOp::from_cli("--resize 800").is_err(),

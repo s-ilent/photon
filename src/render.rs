@@ -1547,12 +1547,11 @@ fn main() {
         // No profile: the identity cube is bound, the flag stays off.
         let plain = build_render_image(
             &ctx,
-            &[still_frame(vec![std::iter::repeat_n(
-                [128u8, 128, 128, 255],
-                16,
-            )
-            .flatten()
-            .collect()])],
+            &[still_frame(vec![
+                std::iter::repeat_n([128u8, 128, 128, 255], 16)
+                    .flatten()
+                    .collect(),
+            ])],
             RenderImageSpec {
                 width: 4,
                 height: 4,
@@ -2023,7 +2022,9 @@ fn main() {
     #[test]
     fn magnified_sharp_path_is_exact_and_supersample_independent() {
         let Some((device, queue)) = headless_device() else {
-            eprintln!("no GPU adapter; skipping magnified_sharp_path_is_exact_and_supersample_independent");
+            eprintln!(
+                "no GPU adapter; skipping magnified_sharp_path_is_exact_and_supersample_independent"
+            );
             return;
         };
         let format = wgpu::TextureFormat::Rgba8Unorm;

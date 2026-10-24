@@ -5,7 +5,7 @@
 use crate::app;
 use crate::app::settings::Side;
 use crate::commands::{self, Command};
-use crate::ui::{form_cell, form_label, FORM_SPACING};
+use crate::ui::{FORM_SPACING, form_cell, form_label};
 use eframe::egui;
 
 const PAGES: [&str; 4] = ["General", "View", "Mouse", "Shortcuts"];
@@ -375,8 +375,11 @@ impl app::PhotonApp {
                 // the tonemap; ignored for non-HDR images.
                 form_field(ui, field, |ui| {
                     ui.add(
-                        egui::Slider::new(&mut self.settings.exposure, crate::app::EXPOSURE_RANGE.clone())
-                            .fixed_decimals(2),
+                        egui::Slider::new(
+                            &mut self.settings.exposure,
+                            crate::app::EXPOSURE_RANGE.clone(),
+                        )
+                        .fixed_decimals(2),
                     );
                 });
                 ui.end_row();
@@ -535,10 +538,10 @@ impl app::PhotonApp {
                 if self.binding_capture == Some(command) {
                     ui.label("press a key… (Esc cancels)");
                 } else {
-                    let binding =
-                        self.bindings
-                            .iter()
-                            .find_map(|(c, s)| if *c == command { *s } else { None });
+                    let binding = self
+                        .bindings
+                        .iter()
+                        .find_map(|(c, s)| if *c == command { *s } else { None });
                     match binding.map(commands::shortcut_to_text) {
                         Some(text) => crate::ui::widgets::keycap_row(ui, &text),
                         None => {

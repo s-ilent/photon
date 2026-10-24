@@ -3,10 +3,10 @@
 //! Settings window's drive pattern (`main` opens it each frame; a background
 //! thread probes so the UI never blocks on disk).
 
-use crate::app::image_info;
 use crate::app::PhotonApp;
+use crate::app::image_info;
 use eframe::egui;
-use std::sync::mpsc::{channel, TryRecvError};
+use std::sync::mpsc::{TryRecvError, channel};
 
 impl PhotonApp {
     /// Show the Image Information window when open. Called from `main` each

@@ -128,65 +128,69 @@ impl app::PhotonApp {
         let mut titles: Vec<(egui::Id, egui::Rect)> = Vec::new();
         egui::MenuBar::new().ui(ui, |ui| {
             for group in MenuGroup::ALL {
-                let response = ui.menu_button(group.title(), |ui| {
-                    for &command in Command::all() {
-                        if command.menu_group() != group {
-                            continue;
+                let response = ui
+                    .menu_button(group.title(), |ui| {
+                        for &command in Command::all() {
+                            if command.menu_group() != group {
+                                continue;
+                            }
+                            if command.starts_menu_section() {
+                                ui.separator();
+                            }
+                            let shortcut = command.shortcut_text(ctx, &self.bindings);
+                            if crate::ui::widgets::menu_shortcut_item(
+                                ui,
+                                command.label(),
+                                shortcut.as_deref(),
+                                self.command_enabled(command),
+                            )
+                            .clicked()
+                            {
+                                ui.close();
+                                self.run_command(command, ctx);
+                            }
                         }
-                        if command.starts_menu_section() {
+                        // Lock-zoom and the window-fit/zoom actions are runtime
+                        // state, not registry commands, so they are appended to the
+                        // View menu directly.
+                        if group == MenuGroup::View {
                             ui.separator();
+                            let locked = self.zoom_lock.is_locked();
+                            if ui.selectable_label(locked, "Lock Zoom").clicked() {
+                                ui.close();
+                                self.set_zoom_lock(!locked);
+                            }
+                            ui.separator();
+                            let has_image = self.image_dimensions.is_some();
+                            let can_window_fit = has_image
+                                && self.settings.fit_window != app::view::FitWindow::DontFit;
+                            if ui
+                                .add_enabled(
+                                    can_window_fit,
+                                    egui::Button::new("Fit Window to Image"),
+                                )
+                                .clicked()
+                            {
+                                ui.close();
+                                self.fit_window_to_image(ctx);
+                            }
+                            if ui
+                                .add_enabled(has_image, egui::Button::new("Centre Window"))
+                                .clicked()
+                            {
+                                ui.close();
+                                self.center_window(ctx);
+                            }
+                            if ui
+                                .add_enabled(has_image, egui::Button::new("Zoom to Desktop"))
+                                .clicked()
+                            {
+                                ui.close();
+                                self.zoom_to_desktop(ctx);
+                            }
                         }
-                        let shortcut = command.shortcut_text(ctx, &self.bindings);
-                        if crate::ui::widgets::menu_shortcut_item(
-                            ui,
-                            command.label(),
-                            shortcut.as_deref(),
-                            self.command_enabled(command),
-                        )
-                        .clicked()
-                        {
-                            ui.close();
-                            self.run_command(command, ctx);
-                        }
-                    }
-                    // Lock-zoom and the window-fit/zoom actions are runtime
-                    // state, not registry commands, so they are appended to the
-                    // View menu directly.
-                    if group == MenuGroup::View {
-                        ui.separator();
-                        let locked = self.zoom_lock.is_locked();
-                        if ui.selectable_label(locked, "Lock Zoom").clicked() {
-                            ui.close();
-                            self.set_zoom_lock(!locked);
-                        }
-                        ui.separator();
-                        let has_image = self.image_dimensions.is_some();
-                        let can_window_fit =
-                            has_image && self.settings.fit_window != app::view::FitWindow::DontFit;
-                        if ui
-                            .add_enabled(can_window_fit, egui::Button::new("Fit Window to Image"))
-                            .clicked()
-                        {
-                            ui.close();
-                            self.fit_window_to_image(ctx);
-                        }
-                        if ui
-                            .add_enabled(has_image, egui::Button::new("Centre Window"))
-                            .clicked()
-                        {
-                            ui.close();
-                            self.center_window(ctx);
-                        }
-                        if ui
-                            .add_enabled(has_image, egui::Button::new("Zoom to Desktop"))
-                            .clicked()
-                        {
-                            ui.close();
-                            self.zoom_to_desktop(ctx);
-                        }
-                    }
-                })
-                .response;
+                    })
+                    .response;
                 titles.push((
                     egui::Popup::default_response_id(&response),
                     response.rect.expand2(ui.spacing().item_spacing / 2.0),
@@ -231,7 +235,6 @@ impl app::PhotonApp {
                 }
             });
         });
-
     }
 }
 
@@ -294,7 +297,9 @@ mod tests {
             "the View menu closes when File is hovered"
         );
         assert!(
-            harness.query_by_label_contains("Image Information").is_some(),
+            harness
+                .query_by_label_contains("Image Information")
+                .is_some(),
             "File's menu opens on hover"
         );
     }
