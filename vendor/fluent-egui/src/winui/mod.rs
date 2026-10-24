@@ -66,9 +66,9 @@ pub use text::{
     AutoSuggestBox, AutoSuggestResponse, PasswordBox, RichEditBox, RichTextBlock, text_box,
 };
 pub use theme::{
-    FluentPalette, FluentTheme, ThemeConfig, accent_presets, apply_theme, card_frame,
-    card_frame_with_config, content_frame, content_frame_with_config, default_accent, install,
-    palette, palette_with_config, surface_frame, surface_frame_with_config,
+    FluentPalette, FluentTheme, ThemeConfig, accent_presets, add_icon_font, apply_theme,
+    card_frame, card_frame_with_config, content_frame, content_frame_with_config, default_accent,
+    install, palette, palette_with_config, surface_frame, surface_frame_with_config,
 };
 pub use widgets::{
     AccentButton, ButtonKind, ContentDialog, ContentDialogAction, ContentDialogResponse,

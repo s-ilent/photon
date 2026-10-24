@@ -376,30 +376,49 @@ impl crate::app::PhotonApp {
         }
     }
 
-    pub(crate) fn load_custom_font(ctx: &egui::Context) {
+    pub(crate) fn load_fonts(ctx: &egui::Context) {
         let mut fonts = egui::FontDefinitions::default();
 
-        // Phosphor lands at family slot 1 (icon glyphs); the custom font
+        // Phosphor lands at family slot 1 (icon glyphs); the system UI font
         // takes slot 0 below, UI text fonts after that.
         egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
 
-        fonts.font_data.insert(
-            "custom_font".to_owned(),
-            std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
-                "../../font.ttf"
-            ))),
-        );
-
-        if let Some(vec) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-            vec.insert(0, "custom_font".to_owned());
+        if let Some(face) = system_ui_face() {
+            fonts.font_data.insert(
+                "system_ui".to_owned(),
+                std::sync::Arc::new(egui::FontData::from_owned(face.data.to_vec())),
+            );
+            if let Some(vec) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                vec.insert(0, "system_ui".to_owned());
+            }
+            if let Some(vec) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                vec.insert(0, "system_ui".to_owned());
+            }
         }
 
-        if let Some(vec) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
-            vec.insert(0, "custom_font".to_owned());
-        }
+        // Fluent widgets draw their icon glyphs from the vendored icon font.
+        fluent_egui::winui::add_icon_font(&mut fonts);
 
         ctx.set_fonts(fonts);
     }
+}
+
+/// The OS UI font's bytes, best effort. Resolution failing (no fontconfig, no
+/// match) yields `None` and Photon falls back to egui's bundled fonts — the
+/// fallback chain must stay drawable, egui 0.37 panics on glyphs no font has.
+fn system_ui_face() -> Option<native_theme::fonts::SystemFace> {
+    use native_theme::fonts::{substitute_family, system_face};
+    use native_theme::theme::FontStyle;
+
+    #[cfg(target_os = "macos")]
+    let family = "SF Pro".to_owned();
+    #[cfg(windows)]
+    let family = "Segoe UI".to_owned();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let family =
+        substitute_family("sans-serif").unwrap_or_else(|| "sans-serif".to_owned());
+
+    system_face(&family, 400, FontStyle::Normal)
 }
 
 /// Apply the shared text style: no selectable text anywhere (Photon is a

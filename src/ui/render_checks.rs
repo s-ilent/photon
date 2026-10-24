@@ -32,7 +32,7 @@ fn harness_with<'a>(
     // audit (a kittest 0.37 default) stays off.
     let harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(size[0], size[1]))
-        .with_context_setup(crate::app::PhotonApp::load_custom_font)
+        .with_context_setup(crate::app::PhotonApp::load_fonts)
         .with_accessibility_check(false)
         .build_ui(body);
     crate::app::PhotonApp::apply_theme(
