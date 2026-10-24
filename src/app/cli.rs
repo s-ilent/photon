@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
-use crate::app::image_op::ImageOp;
 use crate::app::PhotonApp;
+use crate::app::image_op::ImageOp;
 
 /// Output extensions `--save` accepts; the encode itself is extension-driven
 /// (`saver::encode_to_path`).
@@ -340,14 +340,16 @@ mod tests {
     fn save_may_only_be_given_once() {
         let tmp = std::env::temp_dir();
         let out = tmp.join("photon_cli_test_out.png");
-        assert!(parse_args(&args(&[
-            "--save",
-            out.to_str().unwrap(),
-            "--save",
-            out.to_str().unwrap()
-        ]))
-        .err()
-        .is_some_and(|e| e.contains("more than once")));
+        assert!(
+            parse_args(&args(&[
+                "--save",
+                out.to_str().unwrap(),
+                "--save",
+                out.to_str().unwrap()
+            ]))
+            .err()
+            .is_some_and(|e| e.contains("more than once"))
+        );
     }
 
     #[test]
@@ -355,17 +357,21 @@ mod tests {
         let missing = std::env::temp_dir()
             .join("photon_no_such_dir_98123749")
             .join("out.png");
-        assert!(parse_args(&args(&["--save", missing.to_str().unwrap()]))
-            .err()
-            .is_some_and(|e| e.contains("does not exist")));
+        assert!(
+            parse_args(&args(&["--save", missing.to_str().unwrap()]))
+                .err()
+                .is_some_and(|e| e.contains("does not exist"))
+        );
     }
 
     #[test]
     fn save_preflight_rejects_an_unsupported_extension() {
         let out = std::env::temp_dir().join("photon_cli_test_out.gif");
-        assert!(parse_args(&args(&["--save", out.to_str().unwrap()]))
-            .err()
-            .is_some_and(|e| e.contains("unsupported output extension")));
+        assert!(
+            parse_args(&args(&["--save", out.to_str().unwrap()]))
+                .err()
+                .is_some_and(|e| e.contains("unsupported output extension"))
+        );
     }
 
     #[test]
@@ -420,7 +426,8 @@ mod tests {
 
     #[test]
     fn path_arguments_expand_environment_variables() {
-        std::env::set_var("PHOTON_TEST_VAR", "photon-expanded");
+        // Safety: test-only process; these env vars are private to this test.
+        unsafe { std::env::set_var("PHOTON_TEST_VAR", "photon-expanded") };
         let l = launch(&["$PHOTON_TEST_VAR/a.png", "${PHOTON_TEST_VAR}/b.png"]);
         assert_eq!(
             l.paths,
@@ -435,7 +442,7 @@ mod tests {
     fn save_value_expands_environment_variables() {
         // A distinct variable from the path test (tests run in parallel), and
         // an existing directory so the pre-flight passes.
-        std::env::set_var("PHOTON_TEST_SAVE_VAR", std::env::temp_dir());
+        unsafe { std::env::set_var("PHOTON_TEST_SAVE_VAR", std::env::temp_dir()) };
         let spec = "${PHOTON_TEST_SAVE_VAR}/photon_cli_expanded_out.png";
         match parse_args(&args(&["--save", spec])) {
             Ok(Parsed::Launch(l)) => {
@@ -450,21 +457,24 @@ mod tests {
 
     #[test]
     fn a_failed_expansion_is_an_error() {
-        std::env::remove_var("PHOTON_TEST_UNSET_VAR_98123");
-        assert!(parse_args(&args(&["${PHOTON_TEST_UNSET_VAR_98123}/a.png"]))
-            .err()
-            .is_some_and(|e| e.contains("cannot expand")));
+        unsafe { std::env::remove_var("PHOTON_TEST_UNSET_VAR_98123") };
+        assert!(
+            parse_args(&args(&["${PHOTON_TEST_UNSET_VAR_98123}/a.png"]))
+                .err()
+                .is_some_and(|e| e.contains("cannot expand"))
+        );
     }
 
     #[test]
     fn path_arguments_expand_leading_tilde_using_home() {
         let old_home = std::env::var_os("HOME");
-        std::env::set_var("HOME", std::env::temp_dir());
+        // Safety: HOME is saved above and restored below; no other test reads it.
+        unsafe { std::env::set_var("HOME", std::env::temp_dir()) };
         let l = launch(&["~/a.png"]);
         assert_eq!(l.paths, vec![std::env::temp_dir().join("a.png")]);
         match old_home {
-            Some(v) => std::env::set_var("HOME", v),
-            None => std::env::remove_var("HOME"),
+            Some(v) => unsafe { std::env::set_var("HOME", v) },
+            None => unsafe { std::env::remove_var("HOME") },
         }
     }
 

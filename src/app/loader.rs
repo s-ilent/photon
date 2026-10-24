@@ -6,7 +6,7 @@ use eframe::egui;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 impl PhotonApp {
@@ -205,15 +205,15 @@ impl PhotonApp {
                     let alive = session
                         .as_ref()
                         .is_some_and(|s| s.path == path && s.request_id == request_id);
-                    if let Some(session) = session.as_mut() {
-                        if alive {
-                            // A seek made an older request pointless: skip it
-                            // instead of decoding to a position nobody wants.
-                            if generation < session.generation {
-                                continue;
-                            }
-                            session.generation = generation;
+                    if let Some(session) = session.as_mut()
+                        && alive
+                    {
+                        // A seek made an older request pointless: skip it
+                        // instead of decoding to a position nobody wants.
+                        if generation < session.generation {
+                            continue;
                         }
+                        session.generation = generation;
                     }
                     if !alive {
                         session = None;
@@ -740,7 +740,7 @@ impl PhotonApp {
                 } => {
                     // Only react if the failure is for the currently displayed target,
                     // not a stale preload for a previously-current image.
-                    let is_active = if let Some(ref p) = &path {
+                    let is_active = if let Some(p) = &path {
                         self.target_path.as_ref() == Some(p)
                     } else {
                         self.is_pasted
@@ -879,28 +879,28 @@ impl PhotonApp {
     }
 
     pub(crate) fn check_dir_load_complete(&mut self) {
-        if let Some(ref receiver) = self.dir_load_receiver {
-            if let Ok(files) = receiver.try_recv() {
-                self.images = files;
-                self.dir_load_receiver = None;
-                self.is_loading_dir = false;
+        if let Some(ref receiver) = self.dir_load_receiver
+            && let Ok(files) = receiver.try_recv()
+        {
+            self.images = files;
+            self.dir_load_receiver = None;
+            self.is_loading_dir = false;
 
-                if !self.images.is_empty() {
-                    self.error_overlay = None;
-                    self.sort_images(self.settings.sort_mode);
+            if !self.images.is_empty() {
+                self.error_overlay = None;
+                self.sort_images(self.settings.sort_mode);
 
-                    let mut found = false;
-                    if let Some(target) = &self.target_path {
-                        if let Some(idx) = self.images.iter().position(|p| p == target) {
-                            self.current_index = idx;
-                            found = true;
-                        }
-                    }
-                    if !found {
-                        self.current_index = 0;
-                    }
-                    self.request_current();
+                let mut found = false;
+                if let Some(target) = &self.target_path
+                    && let Some(idx) = self.images.iter().position(|p| p == target)
+                {
+                    self.current_index = idx;
+                    found = true;
                 }
+                if !found {
+                    self.current_index = 0;
+                }
+                self.request_current();
             }
         }
     }
@@ -943,10 +943,10 @@ impl PhotonApp {
         self.images = new_files;
         // Park current_index on the displayed path so the sort below
         // preserves exactly that image's position.
-        if let Some(cur) = &current {
-            if let Some(idx) = self.images.iter().position(|p| p == cur) {
-                self.current_index = idx;
-            }
+        if let Some(cur) = &current
+            && let Some(idx) = self.images.iter().position(|p| p == cur)
+        {
+            self.current_index = idx;
         }
         self.sort_images(self.settings.sort_mode);
 
@@ -1041,10 +1041,10 @@ impl PhotonApp {
             }
         }
 
-        if let Some(path) = current_path {
-            if let Some(idx) = self.images.iter().position(|p| p == &path) {
-                self.current_index = idx;
-            }
+        if let Some(path) = current_path
+            && let Some(idx) = self.images.iter().position(|p| p == &path)
+        {
+            self.current_index = idx;
         }
     }
 }

@@ -11,12 +11,12 @@ use crate::app::batch::{
 use crate::app::image_op::{self, FilterKind, ImageOp, ResampleFilter};
 use crate::app::theme;
 use crate::app::{BatchMessage, BatchState, PendingConflict, PhotonApp};
-use crate::ui::{form_field, form_label, FORM_SPACING};
+use crate::ui::{FORM_SPACING, form_field, form_label};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icons;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 /// One entry of the "add step" combo. Kept as a small ordinal list so the
@@ -496,11 +496,7 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
             // appearing or vanishing cannot reuse widths stored for the other
             // composition.
             let mut table = TableBuilder::new(ui)
-                .id_salt((
-                    "batch_file_list",
-                    show_preview,
-                    show_rename_status,
-                ))
+                .id_salt(("batch_file_list", show_preview, show_rename_status))
                 .striped(true)
                 .resizable(true)
                 .column(
@@ -509,11 +505,7 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
                         .clip(true),
                 );
             if show_preview {
-                table = table.column(
-                    Column::initial(width * 0.36)
-                        .resizable(true)
-                        .clip(true),
-                );
+                table = table.column(Column::initial(width * 0.36).resizable(true).clip(true));
             }
             // The path takes what is left and is the absorber, so the fixed
             // status columns never leave the window. It must be non-resizable:
@@ -744,10 +736,10 @@ fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
 
             form_label(ui, LABEL_WIDTH, "Output folder:");
             form_field(ui, |ui| {
-                if ui.button("Pick folder\u{2026}").clicked() {
-                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                        batch.output_dir = Some(dir);
-                    }
+                if ui.button("Pick folder\u{2026}").clicked()
+                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                {
+                    batch.output_dir = Some(dir);
                 }
                 match &batch.output_dir {
                     Some(dir) => {
@@ -951,10 +943,8 @@ fn rename_section(ui: &mut egui::Ui, batch: &mut BatchState) {
         ui.label(egui::RichText::new(format!("Reading {what}\u{2026}")).color(palette.subdued));
     }
 
-    if apply {
-        if let Some(Ok(parsed)) = parsed {
-            apply_rename(batch, &parsed);
-        }
+    if apply && let Some(Ok(parsed)) = parsed {
+        apply_rename(batch, &parsed);
     }
 }
 
@@ -1046,10 +1036,10 @@ fn conflict_dialog(ctx: &egui::Context, batch: &mut BatchState) {
             }
         });
     });
-    if let Some(choice) = choice {
-        if let Some(pending) = batch.conflict.take() {
-            let _ = pending.reply.send(choice);
-        }
+    if let Some(choice) = choice
+        && let Some(pending) = batch.conflict.take()
+    {
+        let _ = pending.reply.send(choice);
     }
 }
 
@@ -1480,7 +1470,10 @@ mod tests {
             filter_label(ResampleFilter::Gaussian),
             filter_label(ResampleFilter::Lanczos3),
         ];
-        assert_eq!(labels, ["Nearest", "Triangle", "Catmull-Rom", "Gaussian", "Lanczos3"]);
+        assert_eq!(
+            labels,
+            ["Nearest", "Triangle", "Catmull-Rom", "Gaussian", "Lanczos3"]
+        );
         let mut seen = std::collections::HashSet::new();
         for label in labels {
             assert!(seen.insert(label));
@@ -1518,10 +1511,9 @@ mod tests {
         batch.files.push(PathBuf::from("/a.png"));
         assert!(!probes_settled(&batch));
 
-        batch.rename_probes.insert(
-            PathBuf::from("/a.png"),
-            RenameProbeState::Pending,
-        );
+        batch
+            .rename_probes
+            .insert(PathBuf::from("/a.png"), RenameProbeState::Pending);
         assert!(!probes_settled(&batch));
 
         batch.rename_probes.insert(
@@ -1578,7 +1570,10 @@ mod tests {
             RenameProbeState::Failed("probe failed".to_string()),
         );
         let failure = probe_failure(&batch).expect("failure");
-        assert_eq!(failure, format!("{}: probe failed", PathBuf::from("/b.png").display()));
+        assert_eq!(
+            failure,
+            format!("{}: probe failed", PathBuf::from("/b.png").display())
+        );
 
         batch.rename_probes.clear();
         batch.rename_probes.insert(
@@ -1590,7 +1585,10 @@ mod tests {
             RenameProbeState::Failed("second".to_string()),
         );
         let failure = probe_failure(&batch).expect("failure");
-        assert_eq!(failure, format!("{}: first", PathBuf::from("/a.png").display()));
+        assert_eq!(
+            failure,
+            format!("{}: first", PathBuf::from("/a.png").display())
+        );
     }
 }
 

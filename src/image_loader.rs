@@ -707,31 +707,35 @@ fn load_dds(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeErro
     // the format is a supported BC layout, the caller allows it, and the image
     // fits one texture. Chunking can't slice a compressed stream on a block
     // boundary, so anything over the limit falls through to the CPU path.
-    if opts.allow_bc && w > 0 && h > 0 && w <= opts.max_dim && h <= opts.max_dim {
-        if let Some(kind) = dds.get_dxgi_format().and_then(dxgi_bc_kind) {
-            let surface = image_dds::Surface::from_dds(&dds)
-                .map_err(|e| DecodeError::InvalidData(format!("DDS surface error: {}", e)))?;
-            let mut layers = Vec::with_capacity(layer_count as usize);
-            for layer in 0..layer_count {
-                let data = surface.get(layer, 0, 0).ok_or_else(|| {
-                    DecodeError::InvalidData(format!("DDS layer {} mip 0 missing", layer))
-                })?;
-                layers.push(data.to_vec());
-            }
-            return Ok(DecodedImage {
-                frames: vec![Frame {
-                    layers,
-                    delay: None,
-                }],
-                width: w,
-                height: h,
-                is_cubemap,
-                format: DecodedFormat::Bc(kind),
-                color_space,
-                icc_lut: None,
-                animation: None,
-            });
+    if opts.allow_bc
+        && w > 0
+        && h > 0
+        && w <= opts.max_dim
+        && h <= opts.max_dim
+        && let Some(kind) = dds.get_dxgi_format().and_then(dxgi_bc_kind)
+    {
+        let surface = image_dds::Surface::from_dds(&dds)
+            .map_err(|e| DecodeError::InvalidData(format!("DDS surface error: {}", e)))?;
+        let mut layers = Vec::with_capacity(layer_count as usize);
+        for layer in 0..layer_count {
+            let data = surface.get(layer, 0, 0).ok_or_else(|| {
+                DecodeError::InvalidData(format!("DDS layer {} mip 0 missing", layer))
+            })?;
+            layers.push(data.to_vec());
         }
+        return Ok(DecodedImage {
+            frames: vec![Frame {
+                layers,
+                delay: None,
+            }],
+            width: w,
+            height: h,
+            is_cubemap,
+            format: DecodedFormat::Bc(kind),
+            color_space,
+            icc_lut: None,
+            animation: None,
+        });
     }
 
     // Float path: BC6H and uncompressed float formats decode to f32 and are kept
@@ -879,11 +883,7 @@ fn dds_layer_count(dds: &image_dds::ddsfile::Dds) -> u32 {
         .as_ref()
         .is_some_and(|h| h.misc_flag == image_dds::ddsfile::MiscFlag::TEXTURECUBE);
     let count = dds.get_num_array_layers().max(1);
-    if dxgi_cube {
-        count * 6
-    } else {
-        count
-    }
+    if dxgi_cube { count * 6 } else { count }
 }
 
 #[cfg(test)]
@@ -1787,8 +1787,14 @@ mod tests {
             DecodeError::ColorNotSupported.to_string(),
             "Image colour type is not supported"
         );
-        assert_eq!(DecodeError::ReadError.to_string(), "Failed to read image data");
-        assert_eq!(DecodeError::WriteError.to_string(), "Failed to write image data");
+        assert_eq!(
+            DecodeError::ReadError.to_string(),
+            "Failed to read image data"
+        );
+        assert_eq!(
+            DecodeError::WriteError.to_string(),
+            "Failed to write image data"
+        );
         assert_eq!(
             DecodeError::InvalidData("bad header".into()).to_string(),
             "Failed to decode image: bad header"
@@ -1797,7 +1803,10 @@ mod tests {
             DecodeError::FileNotFound("missing.png".into()).to_string(),
             "Failed to open file: missing.png"
         );
-        assert_eq!(DecodeError::Aborted.to_string(), "Image decoding was aborted");
+        assert_eq!(
+            DecodeError::Aborted.to_string(),
+            "Image decoding was aborted"
+        );
         assert_eq!(
             DecodeError::GrayscaleOnly.to_string(),
             "Only grayscale images are supported"

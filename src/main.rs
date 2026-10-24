@@ -33,10 +33,9 @@ impl eframe::App for app::PhotonApp {
                     modifiers,
                     ..
                 } = event
+                    && *pressed
                 {
-                    if *pressed {
-                        log::debug!("Key Pressed {:?} (Modifiers: {:?})", key, modifiers);
-                    }
+                    log::debug!("Key Pressed {:?} (Modifiers: {:?})", key, modifiers);
                 }
             }
         });

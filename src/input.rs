@@ -40,10 +40,10 @@ pub(crate) fn take_commands(
         // their raw-key fallback for backends that don't rewrite Ctrl+C/V;
         // `push_once` keeps that from double-firing with the events above.
         for &(command, shortcut) in bindings {
-            if let Some(shortcut) = shortcut {
-                if i.consume_shortcut(&shortcut) {
-                    push_once(&mut commands, command);
-                }
+            if let Some(shortcut) = shortcut
+                && i.consume_shortcut(&shortcut)
+            {
+                push_once(&mut commands, command);
             }
         }
     });

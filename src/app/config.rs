@@ -14,10 +14,10 @@ use std::path::PathBuf;
 /// `%APPDATA%` on Windows, `~/Library/Application Support` on macOS).
 /// `None` when the OS gives us nothing (config disabled).
 pub(crate) fn config_dir() -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("PHOTON_CONFIG_DIR") {
-        if !dir.is_empty() {
-            return Some(PathBuf::from(dir));
-        }
+    if let Ok(dir) = std::env::var("PHOTON_CONFIG_DIR")
+        && !dir.is_empty()
+    {
+        return Some(PathBuf::from(dir));
     }
 
     directories::ProjectDirs::from("", "", "Photon").map(|dirs| dirs.config_dir().to_path_buf())
@@ -47,9 +47,10 @@ pub(crate) fn parse_config(text: &str) -> AppSettings {
     // A hand-edited config.ron can carry any f32; the HDR shader's
     // exp2(exposure) overflows to NaN beyond the slider's range, and the
     // loaded value would persist forever (save only rewrites changes).
-    settings.exposure = settings
-        .exposure
-        .clamp(*crate::app::EXPOSURE_RANGE.start(), *crate::app::EXPOSURE_RANGE.end());
+    settings.exposure = settings.exposure.clamp(
+        *crate::app::EXPOSURE_RANGE.start(),
+        *crate::app::EXPOSURE_RANGE.end(),
+    );
     settings
 }
 
@@ -106,11 +107,11 @@ impl PhotonApp {
         let Some(path) = config_path() else {
             return;
         };
-        if let Some(dir) = path.parent() {
-            if let Err(e) = std::fs::create_dir_all(dir) {
-                log::error!("Failed to create config dir {:?}: {}", dir, e);
-                return;
-            }
+        if let Some(dir) = path.parent()
+            && let Err(e) = std::fs::create_dir_all(dir)
+        {
+            log::error!("Failed to create config dir {:?}: {}", dir, e);
+            return;
         }
         let tmp = path.with_extension("ron.tmp");
         let write = std::fs::write(&tmp, serialize_settings(&self.settings))
@@ -390,7 +391,11 @@ mod tests {
 
     #[test]
     fn zoom_reset_all_variants_roundtrip() {
-        for mode in [ZoomReset::Always, ZoomReset::DimensionChange, ZoomReset::Never] {
+        for mode in [
+            ZoomReset::Always,
+            ZoomReset::DimensionChange,
+            ZoomReset::Never,
+        ] {
             let settings = AppSettings {
                 zoom_reset: mode,
                 ..AppSettings::default()

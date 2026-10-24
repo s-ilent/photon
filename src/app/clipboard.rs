@@ -86,18 +86,18 @@ pub(crate) fn current_rgba(app: &PhotonApp) -> Option<(Vec<u8>, u32, u32)> {
     } else {
         let path = app.images.get(app.current_index)?;
 
-        if app.target_path.as_ref() == Some(path) {
-            if let Some(frames) = &app.active_rgba {
-                let window_start = app
-                    .displayed_image
-                    .as_ref()
-                    .map_or(0, |image| image.window_start);
-                if let Some(local) = app.current_frame.checked_sub(window_start) {
-                    if let Some(rgba) = displayed_layer(frames, local, app.current_layer) {
-                        let (w, h) = app.image_dimensions?;
-                        return Some((rgba.clone(), w, h));
-                    }
-                }
+        if app.target_path.as_ref() == Some(path)
+            && let Some(frames) = &app.active_rgba
+        {
+            let window_start = app
+                .displayed_image
+                .as_ref()
+                .map_or(0, |image| image.window_start);
+            if let Some(local) = app.current_frame.checked_sub(window_start)
+                && let Some(rgba) = displayed_layer(frames, local, app.current_layer)
+            {
+                let (w, h) = app.image_dimensions?;
+                return Some((rgba.clone(), w, h));
             }
         }
 
@@ -369,7 +369,11 @@ mod tests {
         app.begin_paste(vec![0; 16], 2, 2, &ctx);
         assert!(app.is_pasted);
         match rx.try_recv() {
-            Ok(WorkerMessage::Paste { rgba, width, height }) => {
+            Ok(WorkerMessage::Paste {
+                rgba,
+                width,
+                height,
+            }) => {
                 assert_eq!((rgba.len(), width, height), (16, 2, 2));
             }
             Ok(_) => panic!("the worker received something other than a paste"),
