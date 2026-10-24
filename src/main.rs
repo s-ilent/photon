@@ -1,6 +1,7 @@
 mod app;
 mod commands;
 mod dir_walker;
+mod ico;
 mod image_loader;
 mod input;
 mod render;
