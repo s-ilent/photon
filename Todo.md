@@ -29,6 +29,15 @@ What's next, in the order I'd do it (full arcs in `Roadmap.md` §13):
 5. **Texture inspection sidebar** — DEFERRED: the user is designing this.
    Implement only against their design when it's ready.
 6. **Property map mode** — when a spec exists.
+7. **Fluent follow-ups** — the widget adoption pass (2026-10-25) covers
+   buttons, combos, checkboxes, icon buttons and progress; still open from
+   the vendored library: the Fluent **InfoBar** for save/error status
+   moments, **SegmentedControl** for 2–3-way toggles (fit mode), the
+   **settings card containers** (`section_card`/`settings_group`) for the
+   Preferences pages, and the **ItemsRepeater** if the sidebar ever goes
+   virtualized-by-crate. The menu bar stays registry-driven `ui.menu_button`
+   (Fluent's MenuBar is a thin wrapper over the same call with no shortcut
+   hints).
 
 Done recently (2026-10-12/13): viewing polish (§3), the editing core (§4), the
 batch polish (§5), shader **M3 native BCn + the colour-space model** and
@@ -372,6 +381,17 @@ the escalation path if a picked crate needs a fix upstream lacks.
 ---
 
 ## Done
+
+- 2026-10-25: **Fluent integration** (ws/fluent-vendor): edition 2024;
+  fluent-egui 0.1.1 vendored trimmed (winui only, icon font kept — 173
+  internal refs); System palette reads live OS colours and the UI font
+  takes the OS-configured face (the KDE bug) via native-theme; the chrome
+  icons moved from Phosphor to the Fluent set (egui-phosphor and its
+  vendor tree deleted); Fluent widgets adopted across the chrome with a
+  `ui_palette` vendor delta so every Fluent control follows the active
+  palette. Verify by hand: every palette × appearance combination, the
+  Preferences/Batch windows, an animation transport, a load failure, a
+  batch run with pending/success/skip/fail rows.
 
 ### 2026-10-19 (adaptive animation lookahead, folder-level preload policy)
 - **Clarified policy**: "no ahead-of-time caching" means folder-level — only

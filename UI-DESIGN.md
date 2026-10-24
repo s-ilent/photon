@@ -66,11 +66,25 @@ Placement rule for a new command — ask what it touches:
 
 ## 3. Controls
 
-- **Checkbox** — independent binary state, never one-of-many.
+The control set is the vendored Fluent 2 library (`fluent-egui::winui`),
+palette-following through the live egui Visuals; where a Fluent widget
+cannot honour Photon's rules below, a token-drawn equivalent in
+`ui/widgets.rs` keeps the visual language.
+
+- **Checkbox** — independent binary state, never one-of-many. Photon's
+  token-drawn checkbox (`widgets::checkbox`): the Fluent 20 px box, accent
+  fill, Fluent checkmark, caption at the live font wrapping at the field
+  column (the vendored FluentCheckBox hardcodes a no-wrap 14 pt label).
 - **Radio buttons** — mutually exclusive, 2–5 options, all visible at once.
 - **Combo box** — mutually exclusive, 6+ options, or tight space.
+  `fluent_combo_box`; popup rows are Fluent menu items (`widgets::combo_row`)
+  with the accent selection bar.
 - **Button** — triggers an immediate action. Never a state toggle; never
-  "… Now" phrasing ("Save", not "Save Now").
+  "… Now" phrasing ("Save", not "Save Now"). `FluentButton` (standard /
+  accent / subtle); icon-only actions are `IconButton`. In a destructive
+  alert the confirm pair is accent, the safe pair subtle (§4).
+- **Progress** — determinate runs are `FluentProgressBar`; indeterminate
+  waits are `ProgressRing` (overlay spinner, pending table cells).
 - **Table** — tabular data lists (the batch file list, the operation chain)
   via `egui_extras::TableBuilder`: header row on, columns resizable.
   `Grid` is the form idiom (§4), not a data table — the Add step… dialog is
@@ -136,10 +150,13 @@ Placement rule for a new command — ask what it touches:
 ## 7. Theme
 
 - Two independent settings: **Appearance** (Dark / Light / Follow system) and
-  **Palette** (Dracula / Solarized / Nord / System). Every family has a light
-  and a dark variant; the appearance selects it. Follow system reads the OS
-  dark/light report, re-applies when it changes, and falls back to the dark
-  variant while the report is unknown.
+  **Palette** (Dracula / Solarized / Nord / System / Fluent). Every family has
+  a light and a dark variant; the appearance selects it. Follow system reads
+  the OS dark/light report, re-applies when it changes, and falls back to the
+  dark variant while the report is unknown. The System family reads the live
+  OS palette (KDE `kdeglobals` / GNOME portal / macOS / Windows) at startup
+  and on OS theme flips; the bundled Breeze constants are the fallback when
+  no reader answers.
 - Every variant fills the same named tokens (`app/theme.rs`): `bg`
   window/panel fill, `surface` raised fill at rest, `surface_hover` hover
   fill, `well` text-edit/scroll background, `stroke` separators and borders,
