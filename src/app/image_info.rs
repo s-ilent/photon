@@ -5,13 +5,162 @@
 //! directory. DDS files take their own branch: the `image` crate's DDS decoder
 //! cannot read BC4/BC5/BC7, so the header is parsed with `image_dds` instead.
 
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::Path;
 use std::time::SystemTime;
 
 use ::image::{ColorType, ExtendedColorType, ImageDecoder};
 
 use crate::app::metadata::MetadataBlocks;
+
+/// The physical resolution stored in a file header (PNG pHYs, JFIF density,
+/// TIFF X/YResolution + ResolutionUnit, BMP pixels-per-metre).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Resolution {
+    /// Pixels per [`ResolutionUnit`] along each axis.
+    pub x: u32,
+    pub y: u32,
+    pub unit: ResolutionUnit,
+}
+
+/// The unit a header's resolution is expressed in. `Aspect` is a header that
+/// defines only a pixel aspect ratio (PNG pHYs unit 0, JFIF unit 0, TIFF
+/// ResolutionUnit 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResolutionUnit {
+    Meter,
+    Centimeter,
+    Inch,
+    Aspect,
+}
+
+/// Read the stored resolution, sniffing the file signature. Best-effort:
+/// any parse failure yields `None`, matching a file without a resolution.
+/// Headers only — no pixel decode.
+fn parse_resolution(path: &Path) -> Option<Resolution> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut magic = [0u8; 8];
+    file.read_exact(&mut magic).ok()?;
+    match magic {
+        [0x89, b'P', b'N', b'G', ..] => png_resolution(path),
+        [0xFF, 0xD8, 0xFF, ..] => jpeg_resolution(path),
+        [b'I', b'I', 0x2A, 0x00, ..] | [b'M', b'M', 0x00, 0x2A, ..] => tiff_resolution(path),
+        [b'B', b'M', ..] => bmp_resolution(path),
+        _ => None,
+    }
+}
+
+/// Guard against headers carrying a nonsensical zero density.
+fn valid_resolution(x: u32, y: u32, unit: ResolutionUnit) -> Option<Resolution> {
+    (x > 0 && y > 0).then_some(Resolution { x, y, unit })
+}
+
+/// PNG pHYs chunk via the `png` crate (pulled in by `image` anyway).
+fn png_resolution(path: &Path) -> Option<Resolution> {
+    let file = std::fs::File::open(path).ok()?;
+    let reader = png::Decoder::new(BufReader::new(file)).read_info().ok()?;
+    let dims = reader.info().pixel_dims.as_ref()?;
+    let unit = match dims.unit {
+        png::Unit::Meter => ResolutionUnit::Meter,
+        png::Unit::Unspecified => ResolutionUnit::Aspect,
+    };
+    valid_resolution(dims.xppu, dims.yppu, unit)
+}
+
+/// JFIF APP0 density: the first JFIF segment before the scan data.
+fn jpeg_resolution(path: &Path) -> Option<Resolution> {
+    let mut file = std::fs::File::open(path).ok()?;
+    // The walk starts after SOI.
+    let mut soi = [0u8; 2];
+    file.read_exact(&mut soi).ok()?;
+    if soi != [0xFF, 0xD8] {
+        return None;
+    }
+    // Segments between SOI and SOS only; a bound against corrupt files.
+    for _ in 0..256 {
+        let mut byte = [0u8; 1];
+        file.read_exact(&mut byte).ok()?;
+        if byte[0] != 0xFF {
+            return None;
+        }
+        while byte[0] == 0xFF {
+            file.read_exact(&mut byte).ok()?;
+        }
+        match byte[0] {
+            // Standalone markers without a length field.
+            0x01 | 0xD0..=0xD7 => continue,
+            0xD9 => return None, // EOI
+            _ => {}
+        }
+        let mut length = [0u8; 2];
+        file.read_exact(&mut length).ok()?;
+        let length = u16::from_be_bytes(length) as usize;
+        if length < 2 {
+            return None;
+        }
+        let mut payload = vec![0u8; length - 2];
+        file.read_exact(&mut payload).ok()?;
+        if byte[0] == 0xE0 && payload.starts_with(b"JFIF\0") && payload.len() >= 12 {
+            // JFIF\0 (5) + version (2) + units (1) + density (4).
+            let unit = match payload[7] {
+                1 => ResolutionUnit::Inch,
+                2 => ResolutionUnit::Centimeter,
+                _ => ResolutionUnit::Aspect,
+            };
+            let x = u16::from_be_bytes([payload[8], payload[9]]) as u32;
+            let y = u16::from_be_bytes([payload[10], payload[11]]) as u32;
+            return valid_resolution(x, y, unit);
+        }
+        if byte[0] == 0xDA {
+            return None; // SOS: the JFIF segment would have appeared by now.
+        }
+    }
+    None
+}
+
+/// TIFF IFD0 X/YResolution through kamadak-exif, already in the tree. The
+/// unit default is inch (Exif spec); unit 1 (none) means aspect only.
+fn tiff_resolution(path: &Path) -> Option<Resolution> {
+    let file = std::fs::File::open(path).ok()?;
+    let exif = exif::Reader::new()
+        .read_from_container(&mut BufReader::new(file))
+        .ok()?;
+    let unit = match exif
+        .get_field(exif::Tag::ResolutionUnit, exif::In::PRIMARY)
+        .and_then(|field| field.value.get_uint(0))
+    {
+        Some(3) => ResolutionUnit::Centimeter,
+        Some(1) => ResolutionUnit::Aspect,
+        _ => ResolutionUnit::Inch,
+    };
+    let per_unit = |tag: exif::Tag| -> Option<u32> {
+        let field = exif.get_field(tag, exif::In::PRIMARY)?;
+        let rational = match &field.value {
+            exif::Value::Rational(values) => values.first()?,
+            _ => return None,
+        };
+        (rational.denom > 0).then(|| (rational.num as f64 / rational.denom as f64).round() as u32)
+    };
+    valid_resolution(per_unit(exif::Tag::XResolution)?, per_unit(exif::Tag::YResolution)?, unit)
+}
+
+/// BMP pixels-per-metre from the DIB header. BITMAPCOREHEADER (size 12) has
+/// no density fields; every later header places them at the same offsets.
+fn bmp_resolution(path: &Path) -> Option<Resolution> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0u8; 46];
+    file.read_exact(&mut header).ok()?;
+    let dib_size = u32::from_le_bytes(header[14..18].try_into().ok()?);
+    if dib_size < 40 {
+        return None;
+    }
+    let x = i32::from_le_bytes(header[38..42].try_into().ok()?);
+    let y = i32::from_le_bytes(header[42..46].try_into().ok()?);
+    if x <= 0 || y <= 0 {
+        return None;
+    }
+    valid_resolution(x as u32, y as u32, ResolutionUnit::Meter)
+}
 
 /// What the Image Information window shows about one file. The raw metadata
 /// blocks stay raw; the window reduces them to byte counts and the Exif panel
@@ -31,6 +180,9 @@ pub(crate) struct ImageInfo {
     pub alpha: bool,
     /// Raw Exif/XMP/IPTC/ICC blocks, reused when saving.
     pub metadata: MetadataBlocks,
+    /// Stored physical resolution (PNG pHYs, JFIF density, TIFF
+    /// X/YResolution, BMP ppm); `None` when the header carries none.
+    pub resolution: Option<Resolution>,
     pub file_size: u64,
     pub modified: Option<SystemTime>,
     /// Compression label for DDS files ("BC3 (DXT5)", "uncompressed", …);
@@ -87,6 +239,7 @@ pub(crate) fn probe(path: &Path) -> Result<ImageInfo, String> {
         colour_depth,
         alpha,
         metadata,
+        resolution: parse_resolution(path),
         file_size,
         modified,
         dds_compression: None,
@@ -130,6 +283,7 @@ fn probe_dds(
             .unwrap_or_else(|| "DDS".to_string()),
         alpha: dxgi.is_some_and(dds_has_alpha),
         metadata: MetadataBlocks::default(),
+        resolution: None,
         file_size,
         modified,
         dds_compression: compression,
@@ -246,6 +400,28 @@ fn has_alpha(color: ColorType) -> bool {
     )
 }
 
+/// The info-window text for a stored resolution: DPI for the physical units,
+/// the bare pair when the header defines only an aspect ratio.
+pub(crate) fn resolution_label(resolution: Option<Resolution>) -> String {
+    let Some(r) = resolution else {
+        return "none".to_string();
+    };
+    match r.unit {
+        ResolutionUnit::Aspect => format!("aspect only, {} × {}", r.x, r.y),
+        unit => {
+            let dpi = |per_unit: u32| -> f64 {
+                match unit {
+                    ResolutionUnit::Inch => per_unit as f64,
+                    ResolutionUnit::Centimeter => per_unit as f64 * 2.54,
+                    ResolutionUnit::Meter => per_unit as f64 * 0.0254,
+                    ResolutionUnit::Aspect => unreachable!("matched above"),
+                }
+            };
+            format!("{:.0} × {:.0} dpi", dpi(r.x), dpi(r.y))
+        }
+    }
+}
+
 /// "1.2 MB"-style file size.
 pub(crate) fn format_size(bytes: u64) -> String {
     humansize::format_size(bytes, humansize::DECIMAL)
@@ -334,6 +510,8 @@ mod tests {
         assert!(info.file_size > 0);
         assert!(info.modified.is_some());
         assert_eq!(info.dds_compression, None);
+        // The `image` encoder writes no pHYs chunk.
+        assert_eq!(info.resolution, None);
     }
 
     #[test]
@@ -345,6 +523,7 @@ mod tests {
         let info = probe(&path).expect("probe ok");
         assert!(info.metadata.exif.is_none());
         assert!(info.metadata.icc.is_none());
+        assert_eq!(info.resolution, None);
     }
 
     #[test]
@@ -387,6 +566,8 @@ mod tests {
         assert_eq!(info.colour_depth, "RGBA, 8-bit/channel (block-compressed)");
         assert!(info.alpha);
         assert!(info.metadata.exif.is_none());
+        // DDS headers carry no resolution.
+        assert_eq!(info.resolution, None);
     }
 
     /// A JPEG probe: RGB8 source, no Exif (the `image` encoder writes none).
@@ -409,6 +590,12 @@ mod tests {
         assert!(!info.alpha);
         assert!(info.metadata.exif.is_none());
         assert!(info.file_size > 0);
+        // jpeg-encoder always writes a JFIF APP0; with the default density
+        // that is unit 0, 1×1 — aspect only.
+        assert_eq!(
+            info.resolution,
+            Some(Resolution { x: 1, y: 1, unit: ResolutionUnit::Aspect })
+        );
     }
 
     /// The DDS branch across the compression families the renderer supports.
@@ -489,5 +676,243 @@ mod tests {
         assert_eq!(&formatted[4..5], "-");
         assert_eq!(&formatted[10..11], " ");
         assert_eq!(&formatted[13..14], ":");
+    }
+
+    /// A 2×1 RGBA PNG with a pHYs chunk, written by the `png` encoder.
+    fn png_bytes_with_phys(xppu: u32, yppu: u32, unit: png::Unit) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, 2, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_pixel_dims(Some(png::PixelDimensions { xppu, yppu, unit }));
+        let mut writer = encoder.write_header().expect("header");
+        writer.write_image_data(&[1, 2, 3, 4, 5, 6, 7, 8]).expect("data");
+        drop(writer);
+        out
+    }
+
+    #[test]
+    fn probe_reads_png_phys_resolution() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("dpi.png");
+        std::fs::write(&path, png_bytes_with_phys(3780, 3780, png::Unit::Meter)).expect("write");
+
+        let info = probe(&path).expect("probe ok");
+        assert_eq!(
+            info.resolution,
+            Some(Resolution { x: 3780, y: 3780, unit: ResolutionUnit::Meter })
+        );
+        assert_eq!(resolution_label(info.resolution), "96 × 96 dpi");
+    }
+
+    #[test]
+    fn probe_reads_png_aspect_and_rejects_zero_density() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let aspect = dir.path().join("aspect.png");
+        std::fs::write(
+            &aspect,
+            png_bytes_with_phys(2, 3, png::Unit::Unspecified),
+        )
+        .expect("write");
+        let info = probe(&aspect).expect("probe ok");
+        assert_eq!(info.resolution, Some(Resolution { x: 2, y: 3, unit: ResolutionUnit::Aspect }));
+        assert_eq!(resolution_label(info.resolution), "aspect only, 2 × 3");
+
+        let zero = dir.path().join("zero.png");
+        std::fs::write(&zero, png_bytes_with_phys(0, 0, png::Unit::Meter)).expect("write");
+        let info = probe(&zero).expect("probe ok");
+        assert_eq!(info.resolution, None);
+    }
+
+    /// jpeg-encoder always writes a JFIF APP0 with density 1×1 / unit 0;
+    /// patch the density bytes in place. Offsets: SOI (2) + APP0 marker (2)
+    /// + length (2) + "JFIF\0" (5) + version (2) = 13.
+    fn jpeg_with_density(bytes: &[u8], unit: u8, x: u16, y: u16) -> Vec<u8> {
+        let mut out = bytes.to_vec();
+        assert_eq!(&out[6..11], b"JFIF\0", "encoder wrote no JFIF APP0");
+        out[13] = unit;
+        out[14..16].copy_from_slice(&x.to_be_bytes());
+        out[16..18].copy_from_slice(&y.to_be_bytes());
+        out
+    }
+
+    /// Remove the whole 18-byte JFIF APP0 segment (marker + length field
+    /// counts itself, so 2 + 16 bytes).
+    fn jpeg_without_jfif(bytes: &[u8]) -> Vec<u8> {
+        assert_eq!(&bytes[6..11], b"JFIF\0", "encoder wrote no JFIF APP0");
+        let mut out = bytes.to_vec();
+        out.drain(2..20);
+        out
+    }
+
+    fn encoded_jpeg() -> Vec<u8> {
+        use ::image::codecs::jpeg::JpegEncoder;
+        use ::image::{ExtendedColorType, ImageEncoder};
+        let mut bytes = Vec::new();
+        JpegEncoder::new(&mut bytes)
+            .write_image(&[9, 8, 7], 1, 1, ExtendedColorType::Rgb8)
+            .expect("encode jpeg");
+        bytes
+    }
+
+    #[test]
+    fn probe_reads_jfif_density() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("dpi.jpg");
+        std::fs::write(&path, jpeg_with_density(&encoded_jpeg(), 1, 300, 300)).expect("write");
+
+        let info = probe(&path).expect("probe ok");
+        assert_eq!(
+            info.resolution,
+            Some(Resolution { x: 300, y: 300, unit: ResolutionUnit::Inch })
+        );
+        assert_eq!(resolution_label(info.resolution), "300 × 300 dpi");
+    }
+
+    #[test]
+    fn probe_reads_jfif_centimetre_density() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("dpi-cm.jpg");
+        std::fs::write(&path, jpeg_with_density(&encoded_jpeg(), 2, 118, 118)).expect("write");
+
+        let info = probe(&path).expect("probe ok");
+        assert_eq!(
+            info.resolution,
+            Some(Resolution { x: 118, y: 118, unit: ResolutionUnit::Centimeter })
+        );
+        // 118 dots/cm ≈ 299.7 dpi.
+        assert_eq!(resolution_label(info.resolution), "300 × 300 dpi");
+    }
+
+    #[test]
+    fn probe_reads_a_jpeg_without_jfif_as_none() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("no-jfif.jpg");
+        std::fs::write(&path, jpeg_without_jfif(&encoded_jpeg())).expect("write");
+
+        let info = probe(&path).expect("probe ok");
+        assert_eq!(info.format, "Jpeg");
+        assert_eq!(info.resolution, None);
+    }
+
+    /// A minimal TIFF IFD0 carrying only X/YResolution and ResolutionUnit.
+    fn tiff_bytes(unit: u16, num: u32) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(b"II\x2a\x00");
+        b.extend_from_slice(&8u32.to_le_bytes()); // IFD offset
+        b.extend_from_slice(&3u16.to_le_bytes()); // entry count
+        // XResolution, RATIONAL, data at 56.
+        b.extend_from_slice(&0x011Au16.to_le_bytes());
+        b.extend_from_slice(&5u16.to_le_bytes());
+        b.extend_from_slice(&1u32.to_le_bytes());
+        b.extend_from_slice(&56u32.to_le_bytes());
+        // YResolution, RATIONAL, data at 64.
+        b.extend_from_slice(&0x011Bu16.to_le_bytes());
+        b.extend_from_slice(&5u16.to_le_bytes());
+        b.extend_from_slice(&1u32.to_le_bytes());
+        b.extend_from_slice(&64u32.to_le_bytes());
+        // ResolutionUnit, SHORT, inline.
+        b.extend_from_slice(&0x0128u16.to_le_bytes());
+        b.extend_from_slice(&3u16.to_le_bytes());
+        b.extend_from_slice(&1u32.to_le_bytes());
+        b.extend_from_slice(&unit.to_le_bytes());
+        b.extend_from_slice(&0u16.to_le_bytes()); // SHORT padding
+        b.extend_from_slice(&0u32.to_le_bytes()); // next IFD = none
+        b.extend_from_slice(&[0; 6]); // pad to the word-aligned values
+        b.extend_from_slice(&num.to_le_bytes());
+        b.extend_from_slice(&1u32.to_le_bytes()); // X denominator
+        b.extend_from_slice(&num.to_le_bytes());
+        b.extend_from_slice(&1u32.to_le_bytes()); // Y denominator
+        assert_eq!(b.len(), 72);
+        b
+    }
+
+    #[test]
+    fn tiff_resolution_follows_the_resolution_unit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inch = dir.path().join("inch.tif");
+        std::fs::write(&inch, tiff_bytes(2, 600)).expect("write");
+        assert_eq!(
+            tiff_resolution(&inch),
+            Some(Resolution { x: 600, y: 600, unit: ResolutionUnit::Inch })
+        );
+
+        let centimetre = dir.path().join("cm.tif");
+        std::fs::write(&centimetre, tiff_bytes(3, 118)).expect("write");
+        assert_eq!(
+            tiff_resolution(&centimetre),
+            Some(Resolution { x: 118, y: 118, unit: ResolutionUnit::Centimeter })
+        );
+
+        // Unit 1 (none) leaves only an aspect ratio.
+        let none = dir.path().join("aspect.tif");
+        std::fs::write(&none, tiff_bytes(1, 2)).expect("write");
+        assert_eq!(
+            tiff_resolution(&none),
+            Some(Resolution { x: 2, y: 2, unit: ResolutionUnit::Aspect })
+        );
+    }
+
+    /// A minimal valid 1×1 24-bit BMP with the given pixels-per-metre.
+    fn bmp_bytes(xppm: i32, yppm: i32) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(b"BM");
+        b.extend_from_slice(&58u32.to_le_bytes()); // file size
+        b.extend_from_slice(&0u16.to_le_bytes());
+        b.extend_from_slice(&0u16.to_le_bytes());
+        b.extend_from_slice(&54u32.to_le_bytes()); // pixel data offset
+        b.extend_from_slice(&40u32.to_le_bytes()); // DIB header size
+        b.extend_from_slice(&1u32.to_le_bytes()); // width
+        b.extend_from_slice(&1u32.to_le_bytes()); // height
+        b.extend_from_slice(&1u16.to_le_bytes()); // planes
+        b.extend_from_slice(&24u16.to_le_bytes()); // bits per pixel
+        b.extend_from_slice(&0u32.to_le_bytes()); // compression = none
+        b.extend_from_slice(&4u32.to_le_bytes()); // image size (padded row)
+        b.extend_from_slice(&xppm.to_le_bytes());
+        b.extend_from_slice(&yppm.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes()); // colours used
+        b.extend_from_slice(&0u32.to_le_bytes()); // important colours
+        b.extend_from_slice(&[0x11, 0x22, 0x33, 0x00]); // one padded BGR row
+        assert_eq!(b.len(), 58);
+        b
+    }
+
+    #[test]
+    fn probe_reads_bmp_pixels_per_metre() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("dpi.bmp");
+        std::fs::write(&path, bmp_bytes(3780, 3780)).expect("write");
+
+        let info = probe(&path).expect("probe ok");
+        assert_eq!(info.format, "Bmp");
+        assert_eq!(
+            info.resolution,
+            Some(Resolution { x: 3780, y: 3780, unit: ResolutionUnit::Meter })
+        );
+        assert_eq!(resolution_label(info.resolution), "96 × 96 dpi");
+
+        // A core-header BMP has no density fields; a zero density is absent.
+        let mut core = bmp_bytes(0, 0);
+        core[14..18].copy_from_slice(&12u32.to_le_bytes());
+        let core_path = dir.path().join("core.bmp");
+        std::fs::write(&core_path, core).expect("write");
+        assert_eq!(bmp_resolution(&core_path), None);
+    }
+
+    #[test]
+    fn resolution_labels() {
+        assert_eq!(resolution_label(None), "none");
+        assert_eq!(
+            resolution_label(Some(Resolution { x: 300, y: 300, unit: ResolutionUnit::Inch })),
+            "300 × 300 dpi"
+        );
+        assert_eq!(
+            resolution_label(Some(Resolution { x: 3780, y: 2925, unit: ResolutionUnit::Meter })),
+            "96 × 74 dpi"
+        );
+        assert_eq!(
+            resolution_label(Some(Resolution { x: 2, y: 3, unit: ResolutionUnit::Aspect })),
+            "aspect only, 2 × 3"
+        );
     }
 }
