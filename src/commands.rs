@@ -584,6 +584,9 @@ impl PhotonApp {
                 })
             }
             Command::SaveImageAs => has_image,
+            // Enable-not-hide: the toggle sits disabled while the displayed
+            // image has no sub-images.
+            Command::ToggleTextureSidebar => self.texture_sidebar_has_data(),
             Command::RotateLeft
             | Command::RotateRight
             | Command::Rotate180
@@ -873,6 +876,35 @@ mod tests {
             Command::ToggleTextureSidebar,
             Some(KeyboardShortcut::new(Modifiers::NONE, Key::T)),
         )));
+        // Enable-not-hide: the command sits disabled without data to show
+        // (no image), enabled once a sub-imaged image is displayed.
+        assert!(!app.command_enabled(Command::ToggleTextureSidebar));
+        app.displayed_image = Some(std::sync::Arc::new(crate::render::RenderImage {
+            width: 16,
+            height: 16,
+            is_cubemap: false,
+            color_space: crate::image_loader::ColorSpace::Srgb,
+            hdr: false,
+            has_profile: false,
+            icc_lut: None,
+            frames: (0..3)
+                .map(|_| {
+                    std::sync::Arc::new(crate::render::RenderFrame {
+                        layers: vec![crate::render::Layer { tiles: Vec::new() }],
+                        delay: Some(std::time::Duration::from_millis(50)),
+                    })
+                })
+                .collect(),
+            animation: Some(crate::image_loader::AnimationInfo {
+                loop_count: crate::image_loader::LoopCount::Infinite,
+                truncated: false,
+                incomplete: false,
+                streaming: false,
+                total_frames: Some(3),
+            }),
+            window_start: 0,
+        }));
+        assert!(app.command_enabled(Command::ToggleTextureSidebar));
     }
 
     #[test]

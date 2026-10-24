@@ -274,6 +274,37 @@ impl PhotonApp {
         Some(info)
     }
 
+    /// Whether the sidebar has anything to show: at least one family holding
+    /// more than one sub-image (an animation, a multi-layer/mip DDS, a
+    /// multi-page ICO). The panel collapses — and its toolbar button sits
+    /// disabled — otherwise; the open flag alone decides nothing, so a
+    /// sub-imaged image loading while the flag is set brings the panel back.
+    pub(crate) fn texture_sidebar_has_data(&self) -> bool {
+        let Some(image) = self.displayed_image.as_ref() else {
+            return false;
+        };
+        if image.is_animation() && self.subimage_frame_count(image) > 1 {
+            return true;
+        }
+        if image.layer_count(
+            self.current_frame
+                .min(image.frame_count().saturating_sub(1)),
+        ) > 1
+        {
+            return true;
+        }
+        let Some(info) = self.current_subimage_info() else {
+            return false;
+        };
+        info.mips.is_some_and(|mips| mips > 1) || info.pages.len() > 1
+    }
+
+    /// Whether the panel is shown this frame: the user's open flag AND data
+    /// to show (UI-DESIGN: the panel reserves no space without content).
+    pub(crate) fn texture_sidebar_visible(&self) -> bool {
+        self.texture_sidebar_open && self.texture_sidebar_has_data()
+    }
+
     /// Drop every sidebar card/thumb state; called when the target changes
     /// (the mip/page selection belongs to the previous file too).
     pub(crate) fn reset_texture_sidebar(&mut self) {
@@ -774,6 +805,56 @@ mod tests {
         assert!(build_cards(false, 1, 1, false, Some(1), &[], (64, 64)).is_empty());
         let one = [ico::IcoEntry { width: 32, height: 32, bpp: 32, length: 1, offset: 1 }];
         assert!(build_cards(false, 1, 1, false, None, &one, (64, 64)).is_empty());
+    }
+
+    #[test]
+    fn sidebar_data_needs_a_multi_subimage_family() {
+        // No image at all.
+        assert!(!PhotonApp::new().texture_sidebar_has_data());
+        // A still single image: nothing to show.
+        let mut app = PhotonApp::new();
+        app.displayed_image = Some(fake_image(1, 1, false));
+        assert!(!app.texture_sidebar_has_data());
+        // An animation with a known total above one frame.
+        let mut app = animation_app();
+        app.animation_total = Some(4);
+        assert!(app.texture_sidebar_has_data());
+        // A streaming animation still at frame 0 of unknown total: no cards
+        // yet.
+        assert!(!animation_app().texture_sidebar_has_data());
+        // A multi-layer still (cubemap faces or array entries).
+        let mut app = PhotonApp::new();
+        app.displayed_image = Some(fake_image(1, 6, false));
+        assert!(app.texture_sidebar_has_data());
+        // Mip and page families come from the header probe.
+        let mut app = PhotonApp::new();
+        let path = PathBuf::from("tex.dds");
+        app.target_path = Some(path.clone());
+        app.displayed_image = Some(fake_image(1, 1, false));
+        app.subimage_info = Some((path, SubimageInfo { mips: Some(4), pages: Vec::new() }));
+        assert!(app.texture_sidebar_has_data());
+        let mut app = PhotonApp::new();
+        let path = PathBuf::from("icon.ico");
+        app.target_path = Some(path.clone());
+        app.displayed_image = Some(fake_image(1, 1, false));
+        app.subimage_info = Some((path, SubimageInfo { mips: None, pages: sample_pages() }));
+        assert!(app.texture_sidebar_has_data());
+        // A single-page ICO stays cardless, and a probe for another path
+        // does not count.
+        let one = [ico::IcoEntry { width: 32, height: 32, bpp: 32, length: 1, offset: 1 }];
+        let mut app = PhotonApp::new();
+        let path = PathBuf::from("icon.ico");
+        app.target_path = Some(path.clone());
+        app.displayed_image = Some(fake_image(1, 1, false));
+        app.subimage_info = Some((path, SubimageInfo { mips: None, pages: one.to_vec() }));
+        assert!(!app.texture_sidebar_has_data());
+        app.target_path = Some(PathBuf::from("other.ico"));
+        assert!(!app.texture_sidebar_has_data());
+        // Visibility is the open flag AND the data.
+        app.displayed_image = Some(fake_image(1, 6, false));
+        assert!(!app.texture_sidebar_visible());
+        app.texture_sidebar_open = true;
+        assert!(app.texture_sidebar_visible());
     }
 
     #[test]

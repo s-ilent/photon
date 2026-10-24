@@ -21,12 +21,13 @@ enum ToolSlot {
 /// The essentials (Open, Save, previous/next, mouse mode) are never hidden;
 /// every command stays reachable through the menus, so hiding loses no
 /// function.
-pub(crate) const HIDE_ORDER: [Command; 9] = [
+pub(crate) const HIDE_ORDER: [Command; 10] = [
     Command::SaveSelectionAs,
     Command::OpenBatchConvert,
     Command::ZoomActualSize,
     Command::FitImage,
     Command::ToggleSidebar,
+    Command::ToggleTextureSidebar,
     Command::ImageInformation,
     Command::ToggleSettings,
     Command::Copy,
@@ -99,7 +100,7 @@ const TOOLS_RIGHT: [ToolButton; 2] = [
 ];
 
 /// Left-hand buttons, in display order.
-const TOOLS_LEFT: [ToolSlot; 15] = [
+const TOOLS_LEFT: [ToolSlot; 16] = [
     ToolSlot::Button(ToolButton {
         command: Command::Open,
         icon: icons::FOLDER_OPEN,
@@ -136,6 +137,11 @@ const TOOLS_LEFT: [ToolSlot; 15] = [
         command: Command::ToggleSidebar,
         icon: icons::SIDEBAR_SIMPLE,
         tooltip: "Toggle the file list",
+    }),
+    ToolSlot::Button(ToolButton {
+        command: Command::ToggleTextureSidebar,
+        icon: icons::STACK,
+        tooltip: "Toggle the texture sidebar",
     }),
     ToolSlot::Separator,
     ToolSlot::Button(ToolButton {
@@ -469,16 +475,16 @@ mod tests {
         // [Open][Save][sep][Prev][Next]: the one separator between the
         // file group and previous/next survives; every other separator is
         // orphaned or collapses with its group.
-        assert_eq!(drawn_slots(HIDE_ORDER.len()), vec![0, 1, 2, 10, 11]);
+        assert_eq!(drawn_slots(HIDE_ORDER.len()), vec![0, 1, 2, 11, 12]);
     }
 
     #[test]
     fn partially_collapsed_row_drops_only_orphaned_separators() {
-        // Everything hidden except Paste (rank 8): the row is
+        // Everything hidden except Paste (rank 9): the row is
         // [Open][Save][sep][Paste][sep][Prev][Next] — the clipboard group's
-        // separator survives between Save and Paste, the sidebar toggle's
+        // separator survives between Save and Paste, the sidebar toggles'
         // pair collapses to one before Previous, the trailing one goes.
-        assert_eq!(drawn_slots(8), vec![0, 1, 2, 4, 7, 10, 11]);
+        assert_eq!(drawn_slots(9), vec![0, 1, 2, 4, 7, 11, 12]);
     }
 
     /// The real toolbar in its top panel at a width that forces hiding.
@@ -512,6 +518,7 @@ mod tests {
             (icons::COPY, "Copy"),
             (icons::ARROWS_OUT_SIMPLE, "Fit"),
             (icons::SIDEBAR_SIMPLE, "Sidebar toggle"),
+            (icons::STACK, "Texture sidebar toggle"),
             (icons::ARROWS_CLOCKWISE, "Batch convert"),
             (icons::INFO, "Image Information"),
         ] {

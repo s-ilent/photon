@@ -117,7 +117,10 @@ impl eframe::App for app::PhotonApp {
             }
         }
 
-        if self.texture_sidebar_open {
+        // Data-driven visibility: the panel reserves no space while the
+        // displayed image has no sub-images, and reappears (open flag set)
+        // when one loads.
+        if self.texture_sidebar_visible() {
             let panel = match self.settings.texture_sidebar_side {
                 app::Side::Right => egui::Panel::right(ui::texture_sidebar::PANEL_ID),
                 app::Side::Left => egui::Panel::left(ui::texture_sidebar::PANEL_ID),

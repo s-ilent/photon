@@ -234,6 +234,14 @@ fn main_window_body(app: &mut PhotonApp, ui: &mut egui::Ui) {
         .resizable(true)
         .min_size(200.0)
         .show(ui, |ui| app.ui_sidebar(ui));
+    // Data-driven visibility, same gate as the real App::ui: no space
+    // reserved while the displayed image has no sub-images.
+    if app.texture_sidebar_visible() {
+        egui::Panel::right(crate::ui::texture_sidebar::PANEL_ID)
+            .resizable(true)
+            .min_size(200.0)
+            .show(ui, |ui| app.ui_texture_sidebar(ui));
+    }
     egui::CentralPanel::default().show(ui, |_| {});
 }
 
@@ -750,6 +758,47 @@ fn render_texture_sidebar() {
     });
 }
 // ==== end Texture inspection sidebar ====
+
+/// The texture-sidebar toolbar toggle beside the file-list toggle: enabled
+/// with a sub-imaged image (panel shown), disabled for a still single image
+/// (panel collapsed despite the open flag — enable-not-hide).
+#[test]
+fn render_texture_sidebar_toggle_and_hidden_panel() {
+    use egui_kittest::kittest::Queryable as _;
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    // Sub-imaged image: the toggle is enabled and the panel shows.
+    let mut app = main_window_app();
+    app.displayed_image = Some(fake_animation(4));
+    app.animation_total = Some(4);
+    app.texture_sidebar_open = true;
+    assert!(app.texture_sidebar_visible(), "sub-imaged image shows the panel");
+    let mut h = harness([960.0, 560.0], move |ui| main_window_body(&mut app, ui));
+    h.run_steps(4);
+    assert!(
+        h.query_by_label(egui_phosphor::regular::STACK).is_some(),
+        "the texture-sidebar toggle is on the toolbar"
+    );
+    save(h, "texture_sidebar_toggle_enabled.png");
+
+    // Still single image: the toggle stays on the toolbar (disabled), the
+    // panel reserves no space.
+    let mut app = main_window_app();
+    app.displayed_image = Some(fake_layers(1));
+    app.texture_sidebar_open = true;
+    assert!(
+        !app.texture_sidebar_visible(),
+        "a still single image collapses the panel"
+    );
+    let mut h = harness([960.0, 560.0], move |ui| main_window_body(&mut app, ui));
+    h.run_steps(4);
+    assert!(
+        h.query_by_label(egui_phosphor::regular::STACK).is_some(),
+        "the toggle is disabled, not hidden"
+    );
+    save(h, "texture_sidebar_toggle_disabled.png");
+}
+
 
 // --- Image Information window ----------------------------------------------
 // The window body is a ctx-level `egui::Window`, so the harness closure draws
