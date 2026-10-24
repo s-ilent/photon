@@ -19,11 +19,21 @@ impl PhotonApp {
             return;
         }
 
+        // No image to show: the plain startup empty state, or the
+        // emptied-folder one (with the Open folder… affordance).
+        let empty_overlay = || {
+            if self.folder_emptied {
+                StatusOverlay::FolderEmpty
+            } else {
+                StatusOverlay::NoImages
+            }
+        };
+
         let Some(image) = self.displayed_image.clone() else {
             if self.is_loading {
                 self.ui_status_overlay(ui.ctx(), StatusOverlay::Loading(self.loading_text()));
             } else {
-                self.ui_status_overlay(ui.ctx(), StatusOverlay::NoImages);
+                self.ui_status_overlay(ui.ctx(), empty_overlay());
             }
             return;
         };
@@ -32,7 +42,7 @@ impl PhotonApp {
             if self.is_loading {
                 self.ui_status_overlay(ui.ctx(), StatusOverlay::Loading(self.loading_text()));
             } else {
-                self.ui_status_overlay(ui.ctx(), StatusOverlay::NoImages);
+                self.ui_status_overlay(ui.ctx(), empty_overlay());
             }
             return;
         };

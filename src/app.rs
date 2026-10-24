@@ -135,6 +135,9 @@ pub enum LoadResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StatusOverlay {
     NoImages,
+    /// A watched folder emptied under the user; unlike the startup empty
+    /// state it offers the Open folder… affordance.
+    FolderEmpty,
     Loading(String),
     Error(String),
     UnsupportedFormat(String),
@@ -427,6 +430,10 @@ pub struct PhotonApp {
     /// the frontier) but never this, so the texture sidebar's frame cards do
     /// not vanish when a seek drops cached frames.
     pub(crate) animation_frame_frontier: usize,
+    /// A watched folder emptied under the user; the empty-state overlay then
+    /// offers the Open folder… affordance. The startup no-folder state does
+    /// not. Cleared when a folder load starts.
+    pub(crate) folder_emptied: bool,
     /// Decoded-but-not-yet-displayed successors, in index order.
     pub(crate) animation_ready: VecDeque<AnimationReadyFrame>,
     /// Smoothed request→arrival latency: how long one frame takes to decode
@@ -577,6 +584,7 @@ impl PhotonApp {
             animation_in_flight: VecDeque::new(),
             animation_requested_through: 0,
             animation_frame_frontier: 0,
+            folder_emptied: false,
             animation_ready: VecDeque::new(),
             animation_decode_ewma: None,
             animation_lookahead: 1,

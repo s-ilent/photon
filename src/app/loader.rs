@@ -780,6 +780,7 @@ impl PhotonApp {
     pub(crate) fn load_directory(&mut self, path: &Path) {
         // Clear any stale error from the previous folder before starting anew.
         self.error_overlay = None;
+        self.folder_emptied = false;
 
         // Drop all cached and displayed images; wgpu frees the GPU resources
         // when the last reference (including in-flight frames) is gone.
@@ -999,6 +1000,9 @@ impl PhotonApp {
             self.is_pasted = false;
             self.is_loading = false;
             self.current_index = 0;
+            // The next empty-state overlay is the emptied-folder one: it
+            // carries the Open folder… affordance.
+            self.folder_emptied = true;
             return;
         }
         let current = self.images.get(self.current_index).cloned();

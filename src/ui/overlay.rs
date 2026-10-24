@@ -13,6 +13,12 @@ impl PhotonApp {
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| match state {
                     StatusOverlay::NoImages => {
+                        // Startup: no folder yet. The canvas is the product —
+                        // the menu and toolbar Open… lead in; no button here.
+                        ui.add(overlay_label("No images loaded.", palette.subdued));
+                    }
+                    StatusOverlay::FolderEmpty => {
+                        // The opened folder emptied under the user.
                         ui.add(overlay_label("No images loaded.", palette.subdued));
                         ui.add_space(12.0);
                         if ui.button("Open folder…").clicked() {

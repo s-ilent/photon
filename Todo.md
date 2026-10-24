@@ -454,7 +454,9 @@ the escalation path if a picked crate needs a fix upstream lacks.
   re-added files arrive as a normal refresh); the empty-state overlay shows
   instead of the ghost of the deleted image. That overlay gains an
   **Open folder…** button running the existing rfd directory picker
-  (`open_folder` → `open_path`), present at the startup empty state too.
+  (`open_folder` → `open_path`) — the emptied-folder state only; the startup
+  no-folder state stays a plain readout (corrected 2026-10-24: the earlier
+  "present at the startup empty state too" was out of spec).
 - Tests: the gone transition (overlay + dropped watcher, verified through a
   disconnected stop receiver), listing refreshes still applying, the gone
   overlay clearing on a folder load, and the empty refresh clearing the

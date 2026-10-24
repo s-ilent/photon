@@ -336,10 +336,29 @@ fn render_overlays() {
     }
 }
 
-/// The empty state's Open Folder affordance must be present and hit-testable
-/// (located only — clicking would open the real rfd picker).
+/// The startup empty state carries no Open folder button — the affordance
+/// belongs to the emptied-folder overlay only (FolderEmpty). The plain
+/// startup state is captured by `render_main_window_empty`; this checks the
+/// emptied-folder variant's button is present and hit-testable (located only
+/// — clicking would open the real rfd picker).
 #[test]
 fn render_empty_state_open_folder_button() {
+    use egui_kittest::kittest::Queryable as _;
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = PhotonApp::new();
+    let mut harness = harness([960.0, 560.0], move |ui| {
+        egui::CentralPanel::default().show(ui, |_| {});
+        app.ui_status_overlay(ui.ctx(), crate::app::StatusOverlay::FolderEmpty);
+    });
+    harness.run_steps(4);
+    let rect = harness.get_by_label("Open folder…").rect();
+    assert!(rect.width() > 0.0, "the Open folder button is on screen");
+    save(harness, "overlay_empty_open_folder.png");
+}
+
+/// The startup no-folder state must NOT offer the Open folder… button.
+#[test]
+fn render_startup_empty_state_has_no_open_folder_button() {
     use egui_kittest::kittest::Queryable as _;
     let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut app = PhotonApp::new();
@@ -348,9 +367,11 @@ fn render_empty_state_open_folder_button() {
         app.ui_status_overlay(ui.ctx(), crate::app::StatusOverlay::NoImages);
     });
     harness.run_steps(4);
-    let rect = harness.get_by_label("Open folder…").rect();
-    assert!(rect.width() > 0.0, "the Open folder button is on screen");
-    save(harness, "overlay_empty_open_folder.png");
+    assert!(
+        harness.query_by_label("Open folder…").is_none(),
+        "the startup empty state has no Open folder button"
+    );
+    save(harness, "overlay_startup_no_button.png");
 }
 
 // ==== Mouse preferences page (Roadmap §10) ====
