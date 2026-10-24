@@ -71,23 +71,6 @@ impl app::PhotonApp {
         };
         ui.painter().rect_filled(rect, 2.0, fill);
 
-        // Caption, top-right corner.
-        let font = egui::TextStyle::Small.resolve(ui.style());
-        let text_color = if selected {
-            palette.on_accent
-        } else {
-            palette.subdued
-        };
-        let galley = ui
-            .painter()
-            .layout_no_wrap(card.caption.clone(), font, text_color);
-        let pos = egui::pos2(
-            rect.right() - CARD_PADDING - galley.size().x,
-            rect.top() + 6.0,
-        );
-        ui.painter()
-            .galley(pos, galley, egui::Color32::TRANSPARENT);
-
         let key = ThumbKey {
             path: path.to_path_buf(),
             kind: card.kind,
@@ -99,6 +82,7 @@ impl app::PhotonApp {
             },
         };
 
+        // Thumbnail first, so the caption always reads on top of it.
         match self.thumb_state(&key) {
             Some(ThumbState::Ready(handle)) => {
                 let [tw, th] = handle.size();
@@ -136,6 +120,23 @@ impl app::PhotonApp {
             }
             None => {}
         }
+
+        // Caption, top-right corner, drawn last.
+        let font = egui::TextStyle::Small.resolve(ui.style());
+        let text_color = if selected {
+            palette.on_accent
+        } else {
+            palette.subdued
+        };
+        let galley = ui
+            .painter()
+            .layout_no_wrap(card.caption.clone(), font, text_color);
+        let pos = egui::pos2(
+            rect.right() - CARD_PADDING - galley.size().x,
+            rect.top() + 6.0,
+        );
+        ui.painter()
+            .galley(pos, galley, egui::Color32::TRANSPARENT);
 
         if response.clicked() {
             self.card_clicked(card);

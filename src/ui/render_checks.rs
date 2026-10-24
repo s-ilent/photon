@@ -480,6 +480,206 @@ fn drag_batch_file_column_divider() {
     save(harness, "batch_file_columns_dragged.png");
 }
 
+// ==== Texture inspection sidebar ====
+// The card panel in its three populated families plus the empty state. Ready
+// thumbnails are injected through the same TextureHandle path the worker's
+// results take; the other cards show the unloaded placeholder.
+
+/// A fake animation image: 4 frames, one layer each (no GPU resources).
+fn fake_animation(total: usize) -> std::sync::Arc<crate::render::RenderImage> {
+    std::sync::Arc::new(crate::render::RenderImage {
+        width: 256,
+        height: 256,
+        is_cubemap: false,
+        color_space: crate::image_loader::ColorSpace::Srgb,
+        hdr: false,
+        has_profile: false,
+        icc_lut: None,
+        frames: (0..total)
+            .map(|_| {
+                std::sync::Arc::new(crate::render::RenderFrame {
+                    layers: vec![crate::render::Layer { tiles: Vec::new() }],
+                    delay: Some(std::time::Duration::from_millis(50)),
+                })
+            })
+            .collect(),
+        animation: Some(crate::image_loader::AnimationInfo {
+            loop_count: crate::image_loader::LoopCount::Infinite,
+            truncated: false,
+            incomplete: false,
+            streaming: false,
+            total_frames: Some(total),
+        }),
+        window_start: 0,
+    })
+}
+
+/// A fake layered still: one frame with `layers` layers (cubemap faces).
+fn fake_layers(layers: usize) -> std::sync::Arc<crate::render::RenderImage> {
+    std::sync::Arc::new(crate::render::RenderImage {
+        width: 512,
+        height: 512,
+        is_cubemap: layers == 6,
+        color_space: crate::image_loader::ColorSpace::Srgb,
+        hdr: false,
+        has_profile: false,
+        icc_lut: None,
+        frames: vec![std::sync::Arc::new(crate::render::RenderFrame {
+            layers: (0..layers)
+                .map(|_| crate::render::Layer { tiles: Vec::new() })
+                .collect(),
+            delay: None,
+        })],
+        animation: None,
+        window_start: 0,
+    })
+}
+
+/// A small checker thumbnail, as the worker's results would arrive.
+fn ready_thumb(
+    ui: &mut egui::Ui,
+    app: &mut PhotonApp,
+    path: &std::path::Path,
+    kind: crate::app::texture_sidebar::SubImageKind,
+    index: usize,
+    color: egui::Color32,
+) {
+    let size = 64;
+    let mut pixels = Vec::new();
+    for y in 0..size {
+        for x in 0..size {
+            let alt = (x / 8 + y / 8) % 2 == 0;
+            let [r, g, b, a] = if alt { color.to_array() } else { [40, 40, 40, 255] };
+            pixels.extend([r, g, b, a]);
+        }
+    }
+    let handle = ui.ctx().load_texture(
+        "subimage_thumbnail",
+        egui::ColorImage::from_rgba_unmultiplied([size, size], &pixels),
+        egui::TextureOptions::LINEAR,
+    );
+    let key = crate::app::texture_sidebar::ThumbKey {
+        path: path.to_path_buf(),
+        kind,
+        index,
+        layer: if kind == crate::app::texture_sidebar::SubImageKind::Mip {
+            app.current_layer
+        } else {
+            0
+        },
+    };
+    app.thumb_cache
+        .put(key, crate::app::texture_sidebar::ThumbState::Ready(handle));
+}
+
+#[test]
+fn render_texture_sidebar() {
+    use crate::app::texture_sidebar::{SubImageKind, SubimageInfo, ThumbState};
+
+    // Animation frames: first card loaded, the rest unloaded.
+    let mut app = PhotonApp::new();
+    let path = std::path::PathBuf::from("clips/loading_spinner.gif");
+    app.images = vec![path.clone()];
+    app.target_path = Some(path.clone());
+    app.displayed_image = Some(fake_animation(4));
+    app.animation_total = Some(4);
+    app.current_frame = 2;
+    app.texture_sidebar_open = true;
+    render("texture_sidebar_frames.png", [280.0, 560.0], |ui| {
+        ready_thumb(ui, &mut app, &path, SubImageKind::Frame, 0, egui::Color32::RED);
+        ready_thumb(ui, &mut app, &path, SubImageKind::Frame, 1, egui::Color32::GREEN);
+        egui::Panel::right(crate::ui::texture_sidebar::PANEL_ID)
+            .resizable(false)
+            .show(ui, |ui| app.ui_texture_sidebar(ui));
+    });
+
+    // Cubemap faces + mip levels on one DDS: both card families.
+    let mut app = PhotonApp::new();
+    let path = std::path::PathBuf::from("textures/albedo_cube.dds");
+    app.images = vec![path.clone()];
+    app.target_path = Some(path.clone());
+    app.displayed_image = Some(fake_layers(6));
+    app.current_layer = 1;
+    app.subimage_info = Some((
+        path.clone(),
+        SubimageInfo {
+            mips: Some(5),
+            pages: Vec::new(),
+        },
+    ));
+    app.texture_sidebar_open = true;
+    render("texture_sidebar_faces_mips.png", [280.0, 720.0], |ui| {
+        ready_thumb(ui, &mut app, &path, SubImageKind::Layer, 0, egui::Color32::BLUE);
+        ready_thumb(ui, &mut app, &path, SubImageKind::Mip, 0, egui::Color32::GRAY);
+        egui::Panel::right(crate::ui::texture_sidebar::PANEL_ID)
+            .resizable(false)
+            .show(ui, |ui| app.ui_texture_sidebar(ui));
+    });
+
+    // ICO pages: the decoder's "best" entry starts selected.
+    let mut app = PhotonApp::new();
+    let path = std::path::PathBuf::from("icons/app.ico");
+    app.images = vec![path.clone()];
+    app.target_path = Some(path.clone());
+    app.displayed_image = Some(fake_layers(1));
+    app.subimage_info = Some((
+        path.clone(),
+        SubimageInfo {
+            mips: None,
+            pages: vec![
+                crate::ico::IcoEntry {
+                    width: 16,
+                    height: 16,
+                    bpp: 32,
+                    length: 1,
+                    offset: 1,
+                },
+                crate::ico::IcoEntry {
+                    width: 32,
+                    height: 32,
+                    bpp: 32,
+                    length: 1,
+                    offset: 1,
+                },
+                crate::ico::IcoEntry {
+                    width: 256,
+                    height: 256,
+                    bpp: 32,
+                    length: 1,
+                    offset: 1,
+                },
+            ],
+        },
+    ));
+    app.texture_sidebar_open = true;
+    render("texture_sidebar_pages.png", [280.0, 500.0], |ui| {
+        ready_thumb(ui, &mut app, &path, SubImageKind::Page, 2, egui::Color32::YELLOW);
+        egui::Panel::right(crate::ui::texture_sidebar::PANEL_ID)
+            .resizable(false)
+            .show(ui, |ui| app.ui_texture_sidebar(ui));
+    });
+
+    // Narrow panel and the empty states.
+    let mut app = PhotonApp::new();
+    app.images = vec![std::path::PathBuf::from("photo.png")];
+    app.target_path = Some(std::path::PathBuf::from("photo.png"));
+    app.displayed_image = Some(fake_layers(1));
+    app.texture_sidebar_open = true;
+    render("texture_sidebar_narrow.png", [220.0, 400.0], |ui| {
+        egui::Panel::right(crate::ui::texture_sidebar::PANEL_ID)
+            .resizable(false)
+            .show(ui, |ui| app.ui_texture_sidebar(ui));
+    });
+    let mut app = PhotonApp::new();
+    app.texture_sidebar_open = true;
+    render("texture_sidebar_empty.png", [280.0, 400.0], |ui| {
+        egui::Panel::right(crate::ui::texture_sidebar::PANEL_ID)
+            .resizable(false)
+            .show(ui, |ui| app.ui_texture_sidebar(ui));
+    });
+}
+// ==== end Texture inspection sidebar ====
+
 // --- Image Information window ----------------------------------------------
 // The window body is a ctx-level `egui::Window`, so the harness closure draws
 // it. State is filled directly; the background probe is not involved.
