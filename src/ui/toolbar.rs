@@ -65,10 +65,14 @@ fn left_slot_visibility(slots: &[ToolSlot], hidden_count: usize) -> Vec<bool> {
     for (slot, draw) in slots.iter().zip(&mut visible) {
         match slot {
             ToolSlot::Separator => {
-                if *draw && after_separator {
+                // Consecutive surviving separators collapse to one: after a
+                // drawn separator, further separators stay hidden until a
+                // button draws.
+                if after_separator {
                     *draw = false;
+                } else {
+                    after_separator = true;
                 }
-                after_separator = *draw;
             }
             ToolSlot::Button(_) => {
                 if *draw {
@@ -101,6 +105,11 @@ const TOOLS_LEFT: [ToolSlot; 15] = [
         icon: icons::FOLDER_OPEN,
         tooltip: "Open a file or folder",
     }),
+    ToolSlot::Button(ToolButton {
+        command: Command::SaveImageAs,
+        icon: icons::FLOPPY_DISK,
+        tooltip: "Save the image as a new file",
+    }),
     ToolSlot::Separator,
     ToolSlot::Button(ToolButton {
         command: Command::Copy,
@@ -111,11 +120,6 @@ const TOOLS_LEFT: [ToolSlot; 15] = [
         command: Command::Paste,
         icon: icons::CLIPBOARD,
         tooltip: "Paste an image from the clipboard",
-    }),
-    ToolSlot::Button(ToolButton {
-        command: Command::SaveImageAs,
-        icon: icons::FLOPPY_DISK,
-        tooltip: "Save the image as a new file",
     }),
     ToolSlot::Button(ToolButton {
         command: Command::OpenBatchConvert,
@@ -347,17 +351,32 @@ impl app::PhotonApp {
                 }
             }
 
-            // The minimum window width is the fully collapsed row —
-            // [Open][sep][Save][sep][Prev][Next] plus the right cluster's
-            // [sep][mouse] — plus the panel margins. The OS min size and the
-            // fit floor are derived from it (`update_min_window`).
-            let collapsed = open_w
-                + save_w
-                + prev_w
-                + next_w
-                + sep_w * 3.0
-                + mouse_w
-                + spacing * 7.0;
+            // The minimum window width is the fully collapsed row — the
+            // essential buttons plus whichever separators survive between
+            // them — measured from the slot table so a reorder cannot
+            // desync it. The OS min size and the fit floor are derived from
+            // it (`update_min_window`).
+            let collapsed_slots = left_slot_visibility(&TOOLS_LEFT, HIDE_ORDER.len());
+            let essential_width = |command: Command| match command {
+                Command::Open => open_w,
+                Command::SaveImageAs => save_w,
+                Command::PrevImage => prev_w,
+                Command::NextImage => next_w,
+                _ => 0.0,
+            };
+            let mut collapsed = mouse_w;
+            let mut widgets = 1usize;
+            for (draw, slot) in collapsed_slots.iter().zip(&TOOLS_LEFT) {
+                if !*draw {
+                    continue;
+                }
+                collapsed += match slot {
+                    ToolSlot::Separator => sep_w,
+                    ToolSlot::Button(button) => essential_width(button.command),
+                };
+                widgets += 1;
+            }
+            collapsed += spacing * (widgets - 1) as f32;
             let margin_x = left_edge - ui.ctx().viewport_rect().left();
             self.toolbar_min_width = collapsed + margin_x * 2.0 + 1.0;
         });
@@ -432,19 +451,34 @@ mod tests {
     }
 
     #[test]
+    fn save_sits_beside_open() {
+        let commands: Vec<Option<Command>> = TOOLS_LEFT
+            .iter()
+            .map(|slot| match slot {
+                ToolSlot::Button(b) => Some(b.command),
+                ToolSlot::Separator => None,
+            })
+            .collect();
+        let open = commands.iter().position(|c| *c == Some(Command::Open));
+        let save = commands.iter().position(|c| *c == Some(Command::SaveImageAs));
+        assert_eq!(open.map(|i| i + 1), save, "Save directly follows Open");
+    }
+
+    #[test]
     fn fully_collapsed_row_keeps_essentials_with_merged_separators() {
-        // [Open][sep][Save][sep][Prev][Next]: the two separators around the
-        // hidden sidebar toggle collapse to one, the trailing one disappears.
-        assert_eq!(drawn_slots(HIDE_ORDER.len()), vec![0, 1, 4, 7, 10, 11]);
+        // [Open][Save][sep][Prev][Next]: the one separator between the
+        // file group and previous/next survives; every other separator is
+        // orphaned or collapses with its group.
+        assert_eq!(drawn_slots(HIDE_ORDER.len()), vec![0, 1, 2, 10, 11]);
     }
 
     #[test]
     fn partially_collapsed_row_drops_only_orphaned_separators() {
         // Everything hidden except Paste (rank 8): the row is
-        // [Open][sep][Paste][Save][sep][Prev][Next] — the first separator
-        // survives between Open and Paste, the sidebar toggle's two collapse
-        // to one, and the trailing one goes.
-        assert_eq!(drawn_slots(8), vec![0, 1, 3, 4, 7, 10, 11]);
+        // [Open][Save][sep][Paste][sep][Prev][Next] — the clipboard group's
+        // separator survives between Save and Paste, the sidebar toggle's
+        // pair collapses to one before Previous, the trailing one goes.
+        assert_eq!(drawn_slots(8), vec![0, 1, 2, 4, 7, 10, 11]);
     }
 
     /// The real toolbar in its top panel at a width that forces hiding.
