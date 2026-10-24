@@ -226,6 +226,7 @@ impl Palette {
             PaletteFamily::Solarized => Self::solarized_dark(),
             PaletteFamily::Nord => Self::nord_dark(),
             PaletteFamily::System => Self::system_dark(),
+            PaletteFamily::Fluent => fluent_palette(fluent_egui::winui::FluentTheme::Dark),
         }
     }
 
@@ -235,6 +236,7 @@ impl Palette {
             PaletteFamily::Solarized => Self::solarized_light(),
             PaletteFamily::Nord => Self::nord_light(),
             PaletteFamily::System => Self::system_light(),
+            PaletteFamily::Fluent => fluent_palette(fluent_egui::winui::FluentTheme::Light),
         }
     }
 
@@ -255,6 +257,39 @@ impl Palette {
             ("warning", self.warning),
             ("ok", self.ok),
         ]
+    }
+}
+
+/// Map the vendored Fluent palette onto Photon's tokens. Fluent's colours are
+/// layered materials with baked-in alpha, so every fill is forced opaque;
+/// `well` and `stroke` are derived like the other families' tints (Fluent has
+/// no opaque recessed-fill or separator token).
+fn fluent_palette(theme: fluent_egui::winui::FluentTheme) -> Palette {
+    use fluent_egui::winui::{BackdropKind, ThemeConfig, palette_with_config};
+    let p = palette_with_config(
+        ThemeConfig::new(theme)
+            .with_backdrop(BackdropKind::None)
+            .with_material_opacity(1.0),
+    );
+    let opaque = |c: egui::Color32| egui::Color32::from_rgb(c.r(), c.g(), c.b());
+    Palette {
+        bg: opaque(p.app_bg),
+        surface: opaque(p.control_bg),
+        surface_hover: opaque(p.control_hover),
+        well: if theme.is_dark() {
+            egui::Color32::from_rgb(0x18, 0x18, 0x18)
+        } else {
+            egui::Color32::WHITE
+        },
+        stroke: opaque(p.control_hover),
+        fg: p.text_primary,
+        subdued: p.text_secondary,
+        accent: p.accent,
+        on_accent: p.on_accent,
+        error: opaque(p.danger),
+        warning: p.warning,
+        ok: p.success,
+        dark: theme.is_dark(),
     }
 }
 
@@ -415,8 +450,7 @@ fn system_ui_face() -> Option<native_theme::fonts::SystemFace> {
     #[cfg(windows)]
     let family = "Segoe UI".to_owned();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let family =
-        substitute_family("sans-serif").unwrap_or_else(|| "sans-serif".to_owned());
+    let family = substitute_family("sans-serif").unwrap_or_else(|| "sans-serif".to_owned());
 
     system_face(&family, 400, FontStyle::Normal)
 }

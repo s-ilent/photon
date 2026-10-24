@@ -56,6 +56,9 @@ pub enum PaletteFamily {
     Nord,
     /// KDE Breeze colours (blue accent, light and dark variants).
     System,
+    /// Fluent 2 (Microsoft WinUI) colours, from the vendored fluent-egui
+    /// palette: #202020/#F3F3F3 surfaces, #60CDFF/#005FB8 accent.
+    Fluent,
 }
 
 impl PaletteFamily {
@@ -65,14 +68,16 @@ impl PaletteFamily {
             PaletteFamily::Solarized => "Solarized",
             PaletteFamily::Nord => "Nord",
             PaletteFamily::System => "System",
+            PaletteFamily::Fluent => "Fluent",
         }
     }
 
-    pub const ALL: [PaletteFamily; 4] = [
+    pub const ALL: [PaletteFamily; 5] = [
         PaletteFamily::Dracula,
         PaletteFamily::Solarized,
         PaletteFamily::Nord,
         PaletteFamily::System,
+        PaletteFamily::Fluent,
     ];
 }
 
