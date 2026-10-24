@@ -86,6 +86,24 @@ pub(crate) fn current_rgba(app: &PhotonApp) -> Option<(Vec<u8>, u32, u32)> {
     } else {
         let path = app.images.get(app.current_index)?;
 
+        // A mip level or ICO page displayed from the texture sidebar:
+        // copy/save write those pixels, re-decoded from disk (the sub-image
+        // bytes never live in `active_rgba`).
+        if app.current_mip > 0 {
+            let decoded = image_loader::load_dds_mip(path, app.current_mip).ok()?;
+            let frame = decoded.frames.first()?;
+            let layer = frame
+                .layers
+                .get(app.current_layer)
+                .or_else(|| frame.layers.last())?;
+            return Some((layer.clone(), decoded.width, decoded.height));
+        }
+        if app.current_page > 0 {
+            let bytes = std::fs::read(path).ok()?;
+            let (rgba, width, height) = crate::ico::decode_page(&bytes, app.current_page).ok()?;
+            return Some((rgba, width, height));
+        }
+
         if app.target_path.as_ref() == Some(path) {
             if let Some(frames) = &app.active_rgba {
                 let window_start = app
@@ -194,6 +212,7 @@ impl PhotonApp {
             // A paste replaces the displayed target; stop any stream running
             // for the image it displaces.
             self.cancel_streams();
+            self.reset_texture_sidebar();
             self.is_pasted = true;
             self.is_loading = true;
             self.target_path = None; // Important so check_load_complete knows it's the paste

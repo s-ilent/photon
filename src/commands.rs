@@ -27,6 +27,7 @@ pub(crate) enum Command {
     PrevImage,
     ToggleFullscreen,
     ToggleSidebar,
+    ToggleTextureSidebar,
     FitImage,
     ZoomActualSize,
     // Animation playback (Roadmap.md §2).
@@ -106,6 +107,7 @@ impl Command {
             | Command::PrevImage
             | Command::ToggleFullscreen
             | Command::ToggleSidebar
+            | Command::ToggleTextureSidebar
             | Command::FitImage
             | Command::ZoomActualSize
             | Command::PlayPauseAnimation
@@ -196,6 +198,7 @@ impl Command {
             Command::NextFrame,
             Command::CycleMouseMode,
             Command::ToggleSidebar,
+            Command::ToggleTextureSidebar,
             Command::ToggleFullscreen,
         ]
     }
@@ -216,6 +219,7 @@ impl Command {
             Command::PrevImage => "Previous Image",
             Command::ToggleFullscreen => "Toggle Fullscreen",
             Command::ToggleSidebar => "Toggle Sidebar",
+            Command::ToggleTextureSidebar => "Toggle Texture Sidebar",
             Command::FitImage => "Fit Image",
             Command::ZoomActualSize => "Actual Size",
             Command::PlayPauseAnimation => "Play/Pause Animation",
@@ -252,6 +256,7 @@ impl Command {
             Command::PrevImage => "prev",
             Command::ToggleFullscreen => "fullscreen",
             Command::ToggleSidebar => "sidebar",
+            Command::ToggleTextureSidebar => "texture-sidebar",
             Command::FitImage => "fit",
             Command::ZoomActualSize => "actual-size",
             Command::PlayPauseAnimation => "play-pause",
@@ -288,7 +293,7 @@ impl Command {
 pub(crate) fn default_bindings() -> &'static [(Command, Option<egui::KeyboardShortcut>)] {
     use egui::{Key, KeyboardShortcut, Modifiers};
 
-    static BINDINGS: [(Command, Option<KeyboardShortcut>); 31] = [
+    static BINDINGS: [(Command, Option<KeyboardShortcut>); 32] = [
         (
             Command::Open,
             Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::O)),
@@ -333,6 +338,10 @@ pub(crate) fn default_bindings() -> &'static [(Command, Option<egui::KeyboardSho
         (
             Command::ToggleFullscreen,
             Some(KeyboardShortcut::new(Modifiers::NONE, Key::F11)),
+        ),
+        (
+            Command::ToggleTextureSidebar,
+            Some(KeyboardShortcut::new(Modifiers::NONE, Key::T)),
         ),
         (
             Command::UndoEdit,
@@ -523,6 +532,7 @@ impl PhotonApp {
                     self.scroll_to_target = true;
                 }
             }
+            Command::ToggleTextureSidebar => self.texture_sidebar_open = !self.texture_sidebar_open,
             Command::FitImage => self.needs_fit = true,
             Command::ZoomActualSize => {
                 self.zoom = 1.0;
@@ -845,6 +855,24 @@ mod tests {
         assert!(app.info_open);
         app.run_command(Command::ImageInformation, &ctx);
         assert!(!app.info_open);
+    }
+
+    /// T toggles the texture inspection sidebar (manual-only panel).
+    #[test]
+    fn texture_sidebar_command_toggles_the_panel() {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        let mut app = PhotonApp::new();
+        let ctx = egui::Context::default();
+        assert!(!app.texture_sidebar_open);
+        app.run_command(Command::ToggleTextureSidebar, &ctx);
+        assert!(app.texture_sidebar_open);
+        app.run_command(Command::ToggleTextureSidebar, &ctx);
+        assert!(!app.texture_sidebar_open);
+        // The default binding table carries T.
+        assert!(default_bindings().contains(&(
+            Command::ToggleTextureSidebar,
+            Some(KeyboardShortcut::new(Modifiers::NONE, Key::T)),
+        )));
     }
 
     #[test]

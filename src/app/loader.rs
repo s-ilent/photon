@@ -510,6 +510,7 @@ impl PhotonApp {
             self.active_rgba = None;
             self.clear_edit_history();
             self.reset_animation();
+            self.reset_texture_sidebar();
         }
 
         if let Some(cached) = self.texture_cache.get(&path).cloned() {
@@ -642,6 +643,8 @@ impl PhotonApp {
                         self.pending_window_fit = true;
                         self.current_frame = 0;
                         self.current_layer = 0;
+                        self.current_mip = 0;
+                        self.current_page = 0;
                         self.layers_are_cubemap = is_cubemap;
                         self.image_dimensions = Some((width, height));
                         self.is_loading = false;
