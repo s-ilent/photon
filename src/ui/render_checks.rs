@@ -593,8 +593,14 @@ fn render_theme_variants() {
         ("nord_dark.png", Palette::nord_dark()),
         ("system_light.png", Palette::system_light()),
         ("system_dark.png", Palette::system_dark()),
-        ("fluent_light.png", Palette::light(crate::app::PaletteFamily::Fluent)),
-        ("fluent_dark.png", Palette::dark(crate::app::PaletteFamily::Fluent)),
+        (
+            "fluent_light.png",
+            Palette::light_with(crate::app::PaletteFamily::Fluent, None),
+        ),
+        (
+            "fluent_dark.png",
+            Palette::dark_with(crate::app::PaletteFamily::Fluent, None),
+        ),
     ] {
         let mut app = main_window_app();
         render_with(name, [960.0, 560.0], palette, move |ui| {
@@ -617,8 +623,14 @@ fn render_theme_menus() {
         ("nord_dark", Palette::nord_dark()),
         ("system_light", Palette::system_light()),
         ("system_dark", Palette::system_dark()),
-        ("fluent_light", Palette::light(crate::app::PaletteFamily::Fluent)),
-        ("fluent_dark", Palette::dark(crate::app::PaletteFamily::Fluent)),
+        (
+            "fluent_light",
+            Palette::light_with(crate::app::PaletteFamily::Fluent, None),
+        ),
+        (
+            "fluent_dark",
+            Palette::dark_with(crate::app::PaletteFamily::Fluent, None),
+        ),
     ];
     for (name, palette) in variants {
         let mut app = main_window_app();

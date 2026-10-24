@@ -49,6 +49,9 @@ pub(crate) mod icc;
 // the encoded JPEG/PNG bytes (Roadmap §9).
 pub(crate) mod metadata;
 pub(crate) mod settings;
+// Live OS theme reading behind the System palette family and the UI font
+// (native-theme platform readers).
+mod system_theme;
 // Named palette tokens + theme setup. UI modules read the active palette
 // through `theme::palette(ctx)`.
 pub(crate) mod theme;
@@ -357,6 +360,9 @@ pub struct PhotonApp {
     /// System theme the current palette was derived from, while
     /// `Appearance::System` is selected; `None` otherwise.
     pub(crate) last_system_theme: Option<egui::Theme>,
+    /// Last live OS theme read (System palette family + UI font). Refreshed
+    /// at startup and on OS theme flips, not per frame.
+    pub(crate) system_theme: system_theme::SystemTheme,
     pub(crate) settings_open: bool,
     pub(crate) is_pasted: bool,
     pub(crate) needs_fit: bool,
@@ -493,6 +499,7 @@ impl PhotonApp {
             settings: AppSettings::default(),
             last_font_size: 16.0,
             last_system_theme: None,
+            system_theme: system_theme::SystemTheme::read(),
             settings_open: false,
             is_pasted: false,
             needs_fit: false,

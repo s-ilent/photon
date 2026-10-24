@@ -201,41 +201,45 @@ impl Palette {
         }
     }
 
-    /// The variant a setting resolves to. `system` is `None` while the OS
-    /// theme is unknown; that falls back to the dark variant.
+    /// The variant a setting resolves to. `os_theme` is the OS dark/light
+    /// report (used by Follow system); `sys_palette` is the live OS palette
+    /// for the System family, already picked for the appearance — ignored
+    /// for the other families, and `None` (read failed) falls back to the
+    /// bundled Breeze variant.
     pub(crate) fn effective(
         appearance: Appearance,
         family: PaletteFamily,
-        system: Option<egui::Theme>,
+        os_theme: Option<egui::Theme>,
+        sys_palette: Option<Palette>,
     ) -> Self {
         let dark = match appearance {
             Appearance::Dark => true,
             Appearance::Light => false,
-            Appearance::System => system != Some(egui::Theme::Light),
+            Appearance::System => os_theme != Some(egui::Theme::Light),
         };
         if dark {
-            Self::dark(family)
+            Self::dark_with(family, sys_palette)
         } else {
-            Self::light(family)
+            Self::light_with(family, sys_palette)
         }
     }
 
-    pub(crate) fn dark(family: PaletteFamily) -> Self {
+    pub(crate) fn dark_with(family: PaletteFamily, system: Option<Palette>) -> Self {
         match family {
             PaletteFamily::Dracula => Self::dracula_dark(),
             PaletteFamily::Solarized => Self::solarized_dark(),
             PaletteFamily::Nord => Self::nord_dark(),
-            PaletteFamily::System => Self::system_dark(),
+            PaletteFamily::System => system.unwrap_or_else(Palette::system_dark),
             PaletteFamily::Fluent => fluent_palette(fluent_egui::winui::FluentTheme::Dark),
         }
     }
 
-    pub(crate) fn light(family: PaletteFamily) -> Self {
+    pub(crate) fn light_with(family: PaletteFamily, system: Option<Palette>) -> Self {
         match family {
             PaletteFamily::Dracula => Self::alucard_light(),
             PaletteFamily::Solarized => Self::solarized_light(),
             PaletteFamily::Nord => Self::nord_light(),
-            PaletteFamily::System => Self::system_light(),
+            PaletteFamily::System => system.unwrap_or_else(Palette::system_light),
             PaletteFamily::Fluent => fluent_palette(fluent_egui::winui::FluentTheme::Light),
         }
     }
@@ -389,7 +393,17 @@ impl crate::app::PhotonApp {
     /// detect OS theme changes.
     pub(crate) fn apply_current_theme(&mut self, ctx: &egui::Context) {
         let system = ctx.system_theme();
-        let palette = Palette::effective(self.settings.appearance, self.settings.palette, system);
+        let sys_palette = match self.settings.appearance {
+            Appearance::Dark => self.system_theme.pick(true),
+            Appearance::Light => self.system_theme.pick(false),
+            Appearance::System => self.system_theme.pick(system != Some(egui::Theme::Light)),
+        };
+        let palette = Palette::effective(
+            self.settings.appearance,
+            self.settings.palette,
+            system,
+            sys_palette,
+        );
         Self::apply_theme(ctx, &palette, self.settings.font_size);
         self.last_system_theme = if self.settings.appearance == Appearance::System {
             system
@@ -399,7 +413,9 @@ impl crate::app::PhotonApp {
     }
 
     /// Follow the OS theme while `Appearance::System` is selected: re-apply
-    /// whenever the reported theme changes, including unknown → known.
+    /// whenever the reported theme changes, including unknown → known. A
+    /// flip also re-reads the live OS theme — the platform palette usually
+    /// flips with it.
     pub(crate) fn sync_system_theme(&mut self, ctx: &egui::Context) {
         if self.settings.appearance != Appearance::System {
             self.last_system_theme = None;
@@ -407,6 +423,7 @@ impl crate::app::PhotonApp {
         }
         let system = ctx.system_theme();
         if self.last_system_theme != system {
+            self.system_theme = crate::app::system_theme::SystemTheme::read();
             self.apply_current_theme(ctx);
         }
     }
@@ -438,21 +455,31 @@ impl crate::app::PhotonApp {
     }
 }
 
-/// The OS UI font's bytes, best effort. Resolution failing (no fontconfig, no
-/// match) yields `None` and Photon falls back to egui's bundled fonts — the
-/// fallback chain must stay drawable, egui 0.37 panics on glyphs no font has.
+/// The OS UI font's bytes, best effort. The platform's own configured UI
+/// font (KDE `kdeglobals`, GNOME, macOS, Windows) wins; a generic
+/// `sans-serif` substitute is the second try. Total failure yields `None`
+/// and Photon falls back to egui's bundled fonts — the fallback chain must
+/// stay drawable, egui 0.37 panics on glyphs no font has.
 fn system_ui_face() -> Option<native_theme::fonts::SystemFace> {
     use native_theme::fonts::{substitute_family, system_face};
     use native_theme::theme::FontStyle;
 
-    #[cfg(target_os = "macos")]
-    let family = "SF Pro".to_owned();
-    #[cfg(windows)]
-    let family = "Segoe UI".to_owned();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let family = substitute_family("sans-serif").unwrap_or_else(|| "sans-serif".to_owned());
+    // The theme read also carries the OS-configured font choice; reuse it.
+    let configured = crate::app::system_theme::SystemTheme::read().font;
 
-    system_face(&family, 400, FontStyle::Normal)
+    #[cfg(target_os = "macos")]
+    let fallback_family = "SF Pro".to_owned();
+    #[cfg(windows)]
+    let fallback_family = "Segoe UI".to_owned();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let fallback_family =
+        substitute_family("sans-serif").unwrap_or_else(|| "sans-serif".to_owned());
+
+    let (family, weight) = match configured {
+        Some(choice) => (choice.family, choice.weight),
+        None => (fallback_family, 400),
+    };
+    system_face(&family, weight, FontStyle::Normal)
 }
 
 /// Apply the shared text style: no selectable text anywhere (Photon is a
@@ -600,7 +627,8 @@ mod tests {
             Palette::effective(
                 Appearance::Light,
                 PaletteFamily::Nord,
-                Some(egui::Theme::Dark)
+                Some(egui::Theme::Dark),
+                None
             ),
             Palette::nord_light()
         );
@@ -608,7 +636,8 @@ mod tests {
             Palette::effective(
                 Appearance::Dark,
                 PaletteFamily::Nord,
-                Some(egui::Theme::Light)
+                Some(egui::Theme::Light),
+                None
             ),
             Palette::nord_dark()
         );
@@ -616,7 +645,8 @@ mod tests {
             Palette::effective(
                 Appearance::System,
                 PaletteFamily::Solarized,
-                Some(egui::Theme::Light)
+                Some(egui::Theme::Light),
+                None
             ),
             Palette::solarized_light()
         );
@@ -624,13 +654,14 @@ mod tests {
             Palette::effective(
                 Appearance::System,
                 PaletteFamily::Solarized,
-                Some(egui::Theme::Dark)
+                Some(egui::Theme::Dark),
+                None
             ),
             Palette::solarized_dark()
         );
         // Unknown system theme: dark variant.
         assert_eq!(
-            Palette::effective(Appearance::System, PaletteFamily::Dracula, None),
+            Palette::effective(Appearance::System, PaletteFamily::Dracula, None, None),
             Palette::dracula_dark()
         );
     }
