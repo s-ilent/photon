@@ -477,8 +477,9 @@ pub struct PhotonApp {
     pub(crate) display_request: Option<(texture_sidebar::SubImageKind, usize)>,
     /// Mipmap level shown in the canvas (0 = the native display).
     pub(crate) current_mip: usize,
-    /// ICO/cursor page shown in the canvas (0 = the decoder's best entry).
-    pub(crate) current_page: usize,
+    /// ICO/cursor page shown in the canvas; `None` = the decoder's default
+    /// (best) entry, `Some(i)` = the explicitly selected page.
+    pub(crate) current_page: Option<usize>,
     /// Probed sub-image structure (DDS mips, ICO pages) of the current target.
     pub(crate) subimage_info: Option<(PathBuf, texture_sidebar::SubimageInfo)>,
     /// The header probe still in flight for the current target.
@@ -570,7 +571,7 @@ impl PhotonApp {
             thumb_in_flight: HashSet::new(),
             display_request: None,
             current_mip: 0,
-            current_page: 0,
+            current_page: None,
             subimage_info: None,
             subimage_probe: None,
         }

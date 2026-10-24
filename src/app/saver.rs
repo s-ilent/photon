@@ -150,8 +150,8 @@ impl PhotonApp {
                 .and_then(|(_, info)| info.mips)
                 .unwrap_or(self.current_mip + 1);
             format!(" (mipmap level {} of {})", self.current_mip, total)
-        } else if self.current_page > 0 {
-            format!(" (page {})", self.current_page + 1)
+        } else if let Some(page) = self.current_page {
+            format!(" (page {})", page + 1)
         } else {
             String::new()
         };

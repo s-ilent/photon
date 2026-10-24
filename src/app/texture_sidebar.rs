@@ -224,7 +224,11 @@ impl PhotonApp {
         let frames = self
             .animation_total
             .or_else(|| image.animation.and_then(|a| a.total_frames))
-            .unwrap_or(image.frame_count());
+            // Still streaming: cards exist for every frame the decode
+            // frontier has reached, and the list grows with playback.
+            .unwrap_or_else(|| {
+                (self.animation_requested_through + 1).max(image.frame_count())
+            });
         let layers = image.layer_count(
             self.current_frame
                 .min(image.frame_count().saturating_sub(1)),
@@ -254,7 +258,7 @@ impl PhotonApp {
     /// (the mip/page selection belongs to the previous file too).
     pub(crate) fn reset_texture_sidebar(&mut self) {
         self.current_mip = 0;
-        self.current_page = 0;
+        self.current_page = None;
         self.thumb_cache.clear();
         self.thumb_in_flight.clear();
         self.display_request = None;
@@ -327,17 +331,20 @@ impl PhotonApp {
                 self.current_mip = card.index;
                 if card.index == 0 {
                     // Mip 0 is the native display (possibly BC-compressed);
-                    // restore it through the normal load path.
+                    // restore it through the normal load path. A pending mip
+                    // decode is dropped: its result must not install itself
+                    // over the restored display.
+                    self.display_request = None;
                     self.request_current();
                 } else {
                     self.request_display(SubImageKind::Mip, card.index);
                 }
             }
             SubImageKind::Page => {
-                if card.index == self.current_page {
+                if self.current_page == Some(card.index) {
                     return;
                 }
-                self.current_page = card.index;
+                self.current_page = Some(card.index);
                 self.request_display(SubImageKind::Page, card.index);
             }
         }
@@ -352,15 +359,13 @@ impl PhotonApp {
             SubImageKind::Page => {
                 // Before any click the canvas shows the decoder's "best"
                 // entry; highlight it so the panel tells the truth.
-                let shown = if self.current_page == 0 {
+                let shown = self.current_page.unwrap_or_else(|| {
                     self.subimage_info
                         .as_ref()
                         .filter(|(path, _)| self.target_path.as_ref() == Some(path))
                         .and_then(|(_, info)| ico::best_entry_index(&info.pages))
                         .unwrap_or(0)
-                } else {
-                    self.current_page
-                };
+                });
                 card.index == shown
             }
         }
@@ -434,9 +439,15 @@ impl PhotonApp {
                     index,
                     image,
                 } => {
-                    self.display_request = None;
+                    // Only the newest request installs itself; a result for a
+                    // superseded click (another mip chosen, mip 0 restored) is
+                    // dropped with its request.
+                    let latest = self.display_request == Some((kind, index));
+                    if latest {
+                        self.display_request = None;
+                    }
                     if let Some(image) = image {
-                        if self.target_path.as_deref() == Some(path.as_path()) {
+                        if latest && self.target_path.as_deref() == Some(path.as_path()) {
                             self.apply_subimage_display(kind, index, image);
                         }
                     }
@@ -470,7 +481,7 @@ impl PhotonApp {
         self.is_loading = false;
         match kind {
             SubImageKind::Mip => self.current_mip = index,
-            SubImageKind::Page => self.current_page = index,
+            SubImageKind::Page => self.current_page = Some(index),
             _ => {}
         }
     }
@@ -739,5 +750,218 @@ mod tests {
         assert_eq!(info.mips, None);
         let info = probe_subimages(Path::new("/nowhere/icon.ico"));
         assert!(info.pages.is_empty());
+    }
+
+    // --- Interaction wiring (GPU-less stand-ins, like the loader tests) ---
+
+    fn fake_image(frames: usize, layers: usize, animated: bool) -> Arc<crate::render::RenderImage> {
+        Arc::new(crate::render::RenderImage {
+            width: 16,
+            height: 16,
+            is_cubemap: layers == 6,
+            color_space: crate::image_loader::ColorSpace::Srgb,
+            hdr: false,
+            has_profile: false,
+            icc_lut: None,
+            frames: (0..frames)
+                .map(|_| {
+                    Arc::new(crate::render::RenderFrame {
+                        layers: (0..layers)
+                            .map(|_| crate::render::Layer { tiles: Vec::new() })
+                            .collect(),
+                        delay: animated.then_some(std::time::Duration::from_millis(50)),
+                    })
+                })
+                .collect(),
+            animation: animated.then_some(crate::image_loader::AnimationInfo {
+                loop_count: crate::image_loader::LoopCount::Infinite,
+                truncated: false,
+                incomplete: false,
+                streaming: true,
+                total_frames: None,
+            }),
+            window_start: 0,
+        })
+    }
+
+    fn animation_app() -> PhotonApp {
+        let mut app = PhotonApp::new();
+        let path = PathBuf::from("a.gif");
+        app.images = vec![path.clone()];
+        app.target_path = Some(path);
+        app.displayed_image = Some(fake_image(1, 1, true));
+        app
+    }
+
+    #[test]
+    fn frame_card_click_seeks_pauses_and_fetches() {
+        let mut app = animation_app();
+        let (tx, rx) = std::sync::mpsc::channel::<crate::app::WorkerMessage>();
+        app.animation_sender = Some(tx);
+        app.card_clicked(&SubImageCard {
+            kind: SubImageKind::Frame,
+            index: 1,
+            caption: String::new(),
+        });
+        match rx.try_recv() {
+            Ok(crate::app::WorkerMessage::AnimationFetch { target, .. }) => assert_eq!(target, 1),
+            _ => panic!("expected an AnimationFetch"),
+        }
+    }
+
+    #[test]
+    fn mip_card_click_decodes_and_mip0_restores_the_native_display() {
+        let mut app = PhotonApp::new();
+        let path = PathBuf::from("tex.dds");
+        app.images = vec![path.clone()];
+        app.target_path = Some(path.clone());
+        app.displayed_image = Some(fake_image(1, 1, false));
+        let (tx, rx) = std::sync::mpsc::channel::<SidebarRequest>();
+        app.thumb_sender = Some(tx);
+
+        app.card_clicked(&SubImageCard {
+            kind: SubImageKind::Mip,
+            index: 3,
+            caption: String::new(),
+        });
+        assert_eq!(app.current_mip, 3);
+        assert_eq!(app.display_request, Some((SubImageKind::Mip, 3)));
+        match rx.try_recv() {
+            Ok(SidebarRequest::DisplayMip { mip, .. }) => assert_eq!(mip, 3),
+            _ => panic!("expected a DisplayMip request"),
+        }
+
+        // A repeat click on the same mip does not re-request.
+        app.card_clicked(&SubImageCard {
+            kind: SubImageKind::Mip,
+            index: 3,
+            caption: String::new(),
+        });
+        assert!(rx.try_recv().is_err());
+
+        // Mip 0 restores through the normal load path and clears the view.
+        app.texture_cache
+            .put(path.clone(), Arc::new(crate::render::RenderImage {
+                width: 16,
+                height: 16,
+                is_cubemap: false,
+                color_space: crate::image_loader::ColorSpace::Srgb,
+                hdr: false,
+                has_profile: false,
+                icc_lut: None,
+                frames: vec![Arc::new(crate::render::RenderFrame {
+                    layers: vec![crate::render::Layer { tiles: Vec::new() }],
+                    delay: None,
+                })],
+                animation: None,
+                window_start: 0,
+            }));
+        app.card_clicked(&SubImageCard {
+            kind: SubImageKind::Mip,
+            index: 0,
+            caption: String::new(),
+        });
+        assert_eq!(app.current_mip, 0);
+        assert!(app.display_request.is_none());
+        assert!(app.displayed_image.is_some(), "the cached mip-0 shows");
+    }
+
+    #[test]
+    fn page_card_click_decodes_the_page() {
+        let mut app = PhotonApp::new();
+        app.target_path = Some(PathBuf::from("icon.ico"));
+        let (tx, rx) = std::sync::mpsc::channel::<SidebarRequest>();
+        app.thumb_sender = Some(tx);
+        app.card_clicked(&SubImageCard {
+            kind: SubImageKind::Page,
+            index: 1,
+            caption: String::new(),
+        });
+        assert_eq!(app.current_page, Some(1));
+        match rx.try_recv() {
+            Ok(SidebarRequest::DisplayPage { page, .. }) => assert_eq!(page, 1),
+            _ => panic!("expected a DisplayPage request"),
+        }
+    }
+
+    #[test]
+    fn page_cards_highlight_the_best_entry_before_any_click() {
+        let mut app = PhotonApp::new();
+        let path = PathBuf::from("icon.ico");
+        app.target_path = Some(path.clone());
+        app.subimage_info = Some((
+            path,
+            SubimageInfo {
+                mips: None,
+                pages: vec![
+                    ico::IcoEntry { width: 16, height: 16, bpp: 32, length: 1, offset: 1 },
+                    ico::IcoEntry { width: 32, height: 32, bpp: 32, length: 1, offset: 1 },
+                    ico::IcoEntry { width: 256, height: 256, bpp: 32, length: 1, offset: 1 },
+                ],
+            },
+        ));
+        let selected = |app: &PhotonApp, index: usize| {
+            app.card_selected(&SubImageCard {
+                kind: SubImageKind::Page,
+                index,
+                caption: String::new(),
+            })
+        };
+        assert!(selected(&app, 2), "the decoder's best entry is highlighted");
+        assert!(!selected(&app, 0));
+        app.current_page = Some(1);
+        assert!(selected(&app, 1), "a clicked page is highlighted");
+        assert!(!selected(&app, 2));
+    }
+
+    #[test]
+    fn streaming_animations_grow_their_frame_cards_with_the_frontier() {
+        let mut app = animation_app();
+        // animation_total unknown; the decode frontier has reached frame 3.
+        app.animation_requested_through = 3;
+        let cards = app.subimage_cards();
+        assert_eq!(cards.len(), 4, "frames 0..=3 have cards");
+        assert_eq!(cards[3].kind, SubImageKind::Frame);
+
+        // Once the end is known, the list is the true total.
+        app.animation_total = Some(9);
+        assert_eq!(app.subimage_cards().len(), 9);
+    }
+
+    #[test]
+    fn thumbnails_track_pending_state_without_duplicates() {
+        let mut app = PhotonApp::new();
+        let (tx, _rx) = std::sync::mpsc::channel::<SidebarRequest>();
+        app.thumb_sender = Some(tx);
+        let key = ThumbKey {
+            path: PathBuf::from("a.gif"),
+            kind: SubImageKind::Frame,
+            index: 0,
+            layer: 0,
+        };
+        app.request_thumbnail(key.clone(), 100, 100);
+        assert!(matches!(app.thumb_state(&key), Some(ThumbState::Pending)));
+        assert!(app.thumb_in_flight.contains(&key));
+
+        // A second request for the same card is a no-op.
+        app.request_thumbnail(key.clone(), 100, 100);
+        assert_eq!(app.thumb_in_flight.len(), 1);
+    }
+
+    #[test]
+    fn layer_cards_follow_the_displayed_layer() {
+        let mut app = PhotonApp::new();
+        app.displayed_image = Some(fake_image(1, 6, false));
+        app.current_layer = 3;
+        assert!(app.card_selected(&SubImageCard {
+            kind: SubImageKind::Layer,
+            index: 3,
+            caption: String::new(),
+        }));
+        assert!(!app.card_selected(&SubImageCard {
+            kind: SubImageKind::Layer,
+            index: 0,
+            caption: String::new(),
+        }));
     }
 }

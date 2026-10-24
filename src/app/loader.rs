@@ -644,7 +644,7 @@ impl PhotonApp {
                         self.current_frame = 0;
                         self.current_layer = 0;
                         self.current_mip = 0;
-                        self.current_page = 0;
+                        self.current_page = None;
                         self.layers_are_cubemap = is_cubemap;
                         self.image_dimensions = Some((width, height));
                         self.is_loading = false;
