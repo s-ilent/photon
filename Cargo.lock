@@ -3075,6 +3075,7 @@ dependencies = [
  "log",
  "lru",
  "notify-debouncer-full",
+ "png",
  "pollster 0.4.0",
  "qcms",
  "rayon",

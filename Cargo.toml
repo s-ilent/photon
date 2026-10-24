@@ -35,6 +35,9 @@ notify-debouncer-full = "0.7"
 rayon = "1.12.0"
 shellexpand = "3"
 flate2 = "1"
+# PNG pHYs physical resolution for the Image Information probe (Roadmap §9);
+# already a transitive `image` dependency, this only declares it.
+png = "0.18"
 # Display-side ICC transforms (Roadmap §9). Pure Rust; the 33³ LUT build is a
 # single RGB8 transform on the loader thread.
 qcms = { version = "0.3", default-features = false, features = ["iccv4-enabled"] }

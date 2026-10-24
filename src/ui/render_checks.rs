@@ -546,7 +546,7 @@ fn long_exif_block() -> Vec<u8> {
 }
 
 fn sample_info_app() -> PhotonApp {
-    use crate::app::image_info::ImageInfo;
+    use crate::app::image_info::{ImageInfo, Resolution, ResolutionUnit};
     use std::time::{Duration, SystemTime};
 
     let path = std::path::PathBuf::from(
@@ -564,6 +564,7 @@ fn sample_info_app() -> PhotonApp {
             icc: Some(vec![0; 3132]),
             ..Default::default()
         },
+        resolution: Some(Resolution { x: 3780, y: 3780, unit: ResolutionUnit::Meter }),
         file_size: 24_576_000,
         modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000)),
         dds_compression: None,

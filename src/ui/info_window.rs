@@ -124,6 +124,9 @@ fn info_window_body(ui: &mut egui::Ui, app: &PhotonApp) -> bool {
     form_row(ui, "Dimensions:", |ui| {
         ui.label(format!("{} × {} px", info.width, info.height));
     });
+    form_row(ui, "Resolution:", |ui| {
+        ui.label(image_info::resolution_label(info.resolution));
+    });
     form_row(ui, "Colour depth:", |ui| ui.label(&info.colour_depth));
     form_row(ui, "Alpha:", |ui| {
         ui.label(if info.alpha { "yes" } else { "no" })
