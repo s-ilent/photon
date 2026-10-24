@@ -1827,4 +1827,25 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("frame 99 not found"));
     }
+
+    #[test]
+    fn load_frame_falls_back_to_the_still_decoder() {
+        // A plain PNG never opens an animation stream; frame indices other
+        // than 0 hit the "not found" arm, not the animation path.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("plain.png");
+        std::fs::write(&path, encode_rgba_png(&[1, 2, 3, 255, 4, 5, 6, 255], 2, 1, None))
+            .expect("write fixture");
+        let (rgba, w, h) = load_frame(&path, 0).expect("still frame");
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(rgba, vec![1, 2, 3, 255, 4, 5, 6, 255]);
+        // A still has one frame; the still decoder returns it for any index.
+        // The only caller passes current_frame, which is 0 for stills.
+        assert_eq!(load_frame(&path, 1).expect("still frame"), (rgba, 2, 1));
+        // A missing file surfaces as FileNotFound, not InvalidData.
+        assert!(matches!(
+            load_frame(&dir.path().join("gone.png"), 0),
+            Err(DecodeError::FileNotFound(_))
+        ));
+    }
 }

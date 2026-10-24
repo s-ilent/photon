@@ -165,6 +165,7 @@ pub(crate) fn linear_gamma_profile() -> Box<qcms::Profile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image_loader::BcKind;
 
     fn sample_grid(lut: &[u8], grid: u32, r: u32, g: u32, b: u32) -> [u8; 4] {
         let index = ((b * grid + g) * grid + r) as usize * 4;
@@ -232,5 +233,169 @@ mod tests {
     fn invalid_icc_block_builds_no_lut() {
         assert!(build_lut(&[0u8; 64]).is_none());
         assert!(build_lut(b"not a profile").is_none());
+    }
+
+    /// A minimal v2 'mntr' RGB matrix/TRC profile: sRGB primaries as D50
+    /// colorants and a single-value `curv` gamma, so `build_lut` has a
+    /// transform and each `gamma` byte value makes a distinct profile.
+    fn profile_bytes(gamma: u16) -> Vec<u8> {
+        fn be32(v: u32) -> [u8; 4] {
+            v.to_be_bytes()
+        }
+        fn s15f16(v: f32) -> [u8; 4] {
+            be32((v * 65536.0).round() as i32 as u32)
+        }
+        let mut out = Vec::new();
+        // 128-byte header.
+        let tag_count = 7u32;
+        let size = 128 + 4 + tag_count as usize * 12 + 4 * 20 + 3 * 14;
+        out.extend_from_slice(&be32(size as u32)); // profile size
+        out.extend_from_slice(b"qcms"); // preferred CMM (unchecked)
+        out.extend_from_slice(&[0x02, 0x40, 0x00, 0x00]); // v2.4, reserved 0
+        out.extend_from_slice(b"mntr"); // display device class
+        out.extend_from_slice(b"RGB "); // data colour space
+        out.extend_from_slice(b"XYZ "); // PCS
+        out.extend_from_slice(&[0u8; 12]); // date
+        out.extend_from_slice(b"acsp");
+        out.extend_from_slice(&[0u8; 24]); // platform, flags, manufacturer, model, attributes
+        out.extend_from_slice(&be32(0)); // rendering intent: perceptual
+        out.extend_from_slice(&s15f16(0.9642)); // D50 illuminant
+        out.extend_from_slice(&s15f16(1.0));
+        out.extend_from_slice(&s15f16(0.8249));
+        out.extend_from_slice(&[0u8; 48]); // creator + reserved to 128
+        assert_eq!(out.len(), 128);
+        // Tag table.
+        out.extend_from_slice(&be32(tag_count));
+        let mut offset = 128 + 4 + tag_count as usize * 12;
+        let mut tag = |out: &mut Vec<u8>, sig: &[u8; 4], len: usize| {
+            out.extend_from_slice(sig);
+            out.extend_from_slice(&be32(offset as u32));
+            out.extend_from_slice(&be32(len as u32));
+            offset += len;
+        };
+        for sig in [b"wtpt", b"rXYZ", b"gXYZ", b"bXYZ"] {
+            tag(&mut out, sig, 20);
+        }
+        for sig in [b"rTRC", b"gTRC", b"bTRC"] {
+            tag(&mut out, sig, 14);
+        }
+        // XYZ data: media white at D50, sRGB primaries (PCS-adapted).
+        let xyz = |out: &mut Vec<u8>, x: f32, y: f32, z: f32| {
+            out.extend_from_slice(b"XYZ ");
+            out.extend_from_slice(&[0, 0, 0, 0]);
+            out.extend_from_slice(&s15f16(x));
+            out.extend_from_slice(&s15f16(y));
+            out.extend_from_slice(&s15f16(z));
+        };        xyz(&mut out, 0.9642, 1.0, 0.8249);
+        xyz(&mut out, 0.4360, 0.2225, 0.0139);
+        xyz(&mut out, 0.3851, 0.7169, 0.0971);
+        xyz(&mut out, 0.1431, 0.0606, 0.7141);
+        // curv data: reserved 4 bytes, count 1 means a u8Fixed8 gamma.
+        for _ in 0..3 {
+            out.extend_from_slice(b"curv");
+            out.extend_from_slice(&[0, 0, 0, 0]);
+            out.extend_from_slice(&be32(1));
+            out.extend_from_slice(&gamma.to_be_bytes());
+        }
+        assert_eq!(out.len(), size);
+        out
+    }
+
+    fn write_png_with_icc(dir: &std::path::Path, name: &str, icc: Option<Vec<u8>>) -> std::path::PathBuf {
+        use crate::app::metadata::{inject, MetadataBlocks};
+        use ::image::{ExtendedColorType, ImageEncoder, ImageFormat};
+        let mut png = Vec::new();
+        ::image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&[1, 2, 3, 255], 1, 1, ExtendedColorType::Rgba8)
+            .expect("encode png");
+        if let Some(icc) = icc {
+            inject(
+                &mut png,
+                ImageFormat::Png,
+                &MetadataBlocks {
+                    icc: Some(icc),
+                    ..Default::default()
+                },
+                1,
+                1,
+            );
+        }
+        let path = dir.join(name);
+        std::fs::write(&path, &png).expect("write png");
+        path
+    }
+
+    #[test]
+    fn lut_for_file_gates_on_format_and_color_space() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = write_png_with_icc(dir.path(), "profiled.png", Some(profile_bytes(0x0233)));
+        let mut cache = IccCache::default();
+        // BC and linear sources never take the display-space LUT, even with a
+        // profile present.
+        assert!(
+            cache
+                .lut_for_file(&path, DecodedFormat::Bc(BcKind::Bc1), ColorSpace::Srgb)
+                .is_none()
+        );
+        assert!(
+            cache
+                .lut_for_file(&path, DecodedFormat::Rgba8, ColorSpace::Linear)
+                .is_none()
+        );
+        assert!(cache.entries.is_empty(), "gate runs before any decode");
+        // A missing file is a quiet None.
+        assert!(
+            cache
+                .lut_for_file(&dir.path().join("gone.png"), DecodedFormat::Rgba8, ColorSpace::Srgb)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn lut_for_file_without_a_usable_profile_is_none() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let plain = write_png_with_icc(dir.path(), "plain.png", None);
+        let garbage = write_png_with_icc(dir.path(), "garbage.png", Some(b"not a profile".to_vec()));
+        let mut cache = IccCache::default();
+        assert!(cache.lut_for_file(&plain, DecodedFormat::Rgba8, ColorSpace::Srgb).is_none());
+        assert!(
+            cache
+                .lut_for_file(&garbage, DecodedFormat::Rgba8, ColorSpace::Srgb)
+                .is_none()
+        );
+        assert!(cache.entries.is_empty());
+    }
+
+    #[test]
+    fn lut_for_file_builds_a_lut_and_caches_it_per_profile() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = write_png_with_icc(dir.path(), "profiled.png", Some(profile_bytes(0x0233)));
+        let mut cache = IccCache::default();
+        let lut = cache
+            .lut_for_file(&path, DecodedFormat::Rgba8, ColorSpace::Srgb)
+            .expect("profiled PNG builds a LUT");
+        assert_eq!(lut.len(), (LUT_GRID * LUT_GRID * LUT_GRID * 4) as usize);
+        assert!(lut.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
+        assert_eq!(cache.entries.len(), 1);
+        // The second call is a cache hit: one entry, same bytes.
+        let again = cache
+            .lut_for_file(&path, DecodedFormat::Rgba8, ColorSpace::Srgb)
+            .expect("cache hit");
+        assert_eq!(again, lut);
+        assert_eq!(cache.entries.len(), 1);
+    }
+
+    #[test]
+    fn lut_cache_clears_everything_at_capacity() {
+        let mut cache = IccCache::default();
+        // CACHE_CAPACITY distinct profiles fit; the next one clears the map.
+        for gamma in 0..CACHE_CAPACITY as u16 {
+            cache
+                .lut(&profile_bytes(0x0100 + gamma))
+                .expect("distinct valid profiles");
+            assert_eq!(cache.entries.len(), gamma as usize + 1);
+        }
+        cache.lut(&profile_bytes(0x0100 + CACHE_CAPACITY as u16)).expect("ninth profile");
+        assert_eq!(cache.entries.len(), 1, "whole map cleared, not one evicted");
     }
 }

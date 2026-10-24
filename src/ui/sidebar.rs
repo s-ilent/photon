@@ -248,4 +248,17 @@ mod tests {
         assert_eq!(clamp_width(f32::INFINITY, 1024.0), 512.0);
         assert_eq!(clamp_width(300.0, f32::NAN), MIN_WIDTH);
     }
+
+    #[test]
+    fn file_type_icon_maps_extensions_and_lowercases() {
+        assert_eq!(file_type_icon(std::path::Path::new("a.png")), icons::FILE_PNG);
+        assert_eq!(file_type_icon(std::path::Path::new("a.PNG")), icons::FILE_PNG);
+        assert_eq!(file_type_icon(std::path::Path::new("a.jpg")), icons::FILE_JPG);
+        assert_eq!(file_type_icon(std::path::Path::new("a.JPEG")), icons::FILE_JPG);
+        assert_eq!(file_type_icon(std::path::Path::new("a.dds")), icons::CUBE);
+        assert_eq!(file_type_icon(std::path::Path::new("a.hdr")), icons::SUN_HORIZON);
+        assert_eq!(file_type_icon(std::path::Path::new("a.EXR")), icons::SUN_HORIZON);
+        assert_eq!(file_type_icon(std::path::Path::new("a.webp")), icons::FILE);
+        assert_eq!(file_type_icon(std::path::Path::new("noext")), icons::FILE);
+    }
 }
