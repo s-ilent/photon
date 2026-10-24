@@ -140,8 +140,10 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
       `Roadmap.md` §5b**),
       per-format save options, recipe import/export, and the "Convert…" UI
       dialog + progress.
-- [ ] **Content-based format detection** (`Roadmap.md` §5) — sniff bytes,
-      honour them when the extension lies.
+- [x] **Content-based format detection** (`Roadmap.md` §5) — DONE 2026-10-24:
+      `image_loader::detect_format` sniffs the magic bytes first and falls
+      back to the extension for magic-less formats (TGA); decode, probe and
+      the animation-worker gate all route by content. See the Done log.
 - [x] **Decode-error enum** (`Roadmap.md` §8) — DONE 2026-10-11: typed
       `DecodeError` in `image_loader.rs` (hand-rolled `Display`/`Error`, no new
       dep); `LoadResult::Failed.is_format_error` now derives from
@@ -398,6 +400,30 @@ the escalation path if a picked crate needs a fix upstream lacks.
   warning text centred, button hit-testable, empty chrome unchanged).
 - Tests 362 → 367 (four loader state-machine tests + the empty-state render
   check, with the overlays loop's new case). Build and clippy warning-free.
+
+### 2026-10-24 (content-based format detection, Roadmap §5)
+- **Semantics**: `image_loader::detect_format(path)` = magic-byte sniff
+  (`image`'s signature table, first 16 bytes) first, extension fallback for
+  magic-less formats — TGA is the one supported format with no header magic.
+  `load_image_opts` routes by the detected format: DDS content goes through
+  `image_dds` whatever the extension says (the `image` crate's own DDS
+  decoder is a strict subset), a lying `.dds` decodes by its real content,
+  and unknown bytes keep the existing `UnsupportedFormat` classification
+  (no string comparisons). The display colour space follows the sniffed
+  format, so a renamed EXR keeps its HDR range. `animation_path` gates the
+  animation worker by sniffed content (GIF/PNG/WebP), so a renamed GIF still
+  animates and a still's true format never tries. The probe (`app/image_info.rs`)
+  detects in parity. The directory walker stays an extension filter —
+  byte-sniffing a whole listing on every refresh is out of scope.
+- **Tests**: 362 → 373. New: lying JPEG/`.png`, content without an
+  extension, TGA via its extension, unknown bytes still failing as
+  unsupported, DDS content via a `.png` name, JPEG via a `.dds` name, EXR
+  content keeping `Float16`/linear under a lying name, a renamed GIF still
+  animating, `detect_format`/`sniff_format` mapping, probe parity, and the
+  animation-gate content routing (its fixture now writes a real GIF, since
+  the gate sniffs the file).
+- Offering to rename the incorrect extension: explicitly out of scope
+  (2026-10-24).
 
 ### 2026-10-19 (adaptive animation lookahead, folder-level preload policy)
 - **Clarified policy**: "no ahead-of-time caching" means folder-level — only

@@ -261,8 +261,12 @@ Cross-cutting:
       required, size not supported, can't get information). Replaces the brittle
       `"Failed to decode"` string-prefix classification; pair with the
       `thiserror` reintroduction in `Todo.md`.
-- [ ] **Content-based format detection** — sniff bytes, honour them when the
-      extension lies; offer to rename the incorrect extension.
+- [x] **Content-based format detection** — sniff bytes, honour them when the
+      extension lies. DONE 2026-10-24:
+      decode, probe and the animation gate route by sniffed magic bytes
+      (`image_loader::detect_format`, extension fallback for TGA) — see the
+      Todo.md Done log. The rename offer is explicitly out of scope
+      (2026-10-24).
 
 ## 9. Metadata & colour
 
