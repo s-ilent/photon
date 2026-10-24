@@ -396,8 +396,8 @@ the escalation path if a picked crate needs a fix upstream lacks.
   animating, `detect_format`/`sniff_format` mapping, probe parity, and the
   animation-gate content routing (its fixture now writes a real GIF, since
   the gate sniffs the file).
-- Deferred (Roadmap note): offering to rename the incorrect extension —
-  needs a UI decision.
+- Offering to rename the incorrect extension: explicitly out of scope
+  (2026-10-24).
 
 ### 2026-10-19 (adaptive animation lookahead, folder-level preload policy)
 - **Clarified policy**: "no ahead-of-time caching" means folder-level — only
