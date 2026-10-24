@@ -51,6 +51,9 @@ pub(crate) mod icc;
 // the encoded JPEG/PNG bytes (Roadmap §9).
 pub(crate) mod metadata;
 pub(crate) mod settings;
+// System dark/light detection on Linux, where winit reports no theme: the
+// XDG settings portal watcher (see `Appearance::System` / `sync_system_theme`).
+pub(crate) mod system_theme;
 // Texture inspection sidebar (cards for frames/faces/layers/mips/pages) —
 // state, header probe and the thumbnail/display worker.
 pub(crate) mod texture_sidebar;
@@ -397,6 +400,10 @@ pub struct PhotonApp {
     /// System theme the current palette was derived from, while
     /// `Appearance::System` is selected; `None` otherwise.
     pub(crate) last_system_theme: Option<egui::Theme>,
+    /// The XDG portal's dark/light report (Linux); fills in where winit
+    /// reports nothing. Drained from `portal_theme_rx` each frame.
+    pub(crate) portal_system_theme: Option<egui::Theme>,
+    pub(crate) portal_theme_rx: Option<std::sync::mpsc::Receiver<Option<egui::Theme>>>,
     pub(crate) settings_open: bool,
     pub(crate) is_pasted: bool,
     pub(crate) needs_fit: bool,
@@ -568,6 +575,8 @@ impl PhotonApp {
             settings: AppSettings::default(),
             last_font_size: 16.0,
             last_system_theme: None,
+            portal_system_theme: None,
+            portal_theme_rx: None,
             settings_open: false,
             is_pasted: false,
             needs_fit: false,

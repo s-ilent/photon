@@ -3086,6 +3086,7 @@ dependencies = [
  "tempfile",
  "walkdir",
  "wgpu",
+ "zbus",
 ]
 
 [[package]]

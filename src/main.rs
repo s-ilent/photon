@@ -270,6 +270,9 @@ fn main() -> eframe::Result<()> {
             app.bindings = commands::effective_bindings(&app.settings.shortcut_overrides);
             app.init_worker();
             app.init_texture_sidebar_worker();
+            // System dark/light on Linux arrives via the XDG settings portal
+            // (winit reports nothing there); a no-op elsewhere.
+            app.portal_theme_rx = app::system_theme::spawn_portal_watcher();
 
             // Apply the command-line launch. One path opens with its folder,
             // several file paths form a playlist in argument order; ops and

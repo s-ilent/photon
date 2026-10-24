@@ -38,6 +38,11 @@ flate2 = "1"
 # PNG pHYs physical resolution for the Image Information probe (Roadmap §9);
 # already a transitive `image` dependency, this only declares it.
 png = "0.18"
+# System dark/light on Linux (app/system_theme.rs): winit 0.30 reports no
+# theme there, so the XDG settings portal fills the gap. Already a transitive
+# dependency (accesskit → zbus), this only declares it.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
 # Display-side ICC transforms (Roadmap §9). Pure Rust; the 33³ LUT build is a
 # single RGB8 transform on the loader thread.
 qcms = { version = "0.3", default-features = false, features = ["iccv4-enabled"] }
