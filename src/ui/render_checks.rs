@@ -580,7 +580,7 @@ fn render_info_window() {
 }
 
 // ==== Theme palettes ====
-// All eight colour variants at the main window size, in the one standard
+// All ten colour variants at the main window size, in the one standard
 // chrome. Preferences → General shows the two theme combos.
 #[test]
 fn render_theme_variants() {
@@ -593,6 +593,8 @@ fn render_theme_variants() {
         ("nord_dark.png", Palette::nord_dark()),
         ("system_light.png", Palette::system_light()),
         ("system_dark.png", Palette::system_dark()),
+        ("fluent_light.png", Palette::light(crate::app::PaletteFamily::Fluent)),
+        ("fluent_dark.png", Palette::dark(crate::app::PaletteFamily::Fluent)),
     ] {
         let mut app = main_window_app();
         render_with(name, [960.0, 560.0], palette, move |ui| {
@@ -615,6 +617,8 @@ fn render_theme_menus() {
         ("nord_dark", Palette::nord_dark()),
         ("system_light", Palette::system_light()),
         ("system_dark", Palette::system_dark()),
+        ("fluent_light", Palette::light(crate::app::PaletteFamily::Fluent)),
+        ("fluent_dark", Palette::dark(crate::app::PaletteFamily::Fluent)),
     ];
     for (name, palette) in variants {
         let mut app = main_window_app();
