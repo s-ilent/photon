@@ -223,10 +223,12 @@ impl std::error::Error for DecodeError {}
 
 /// Load an image and return its layers as RGBA pixels with dimensions.
 ///
+/// The format is detected from the file's magic bytes (`detect_format`), so a
+/// lying extension (`.png` that is really a JPEG) decodes by its content.
 /// `.dds` files are routed through `image_dds` (which wraps `ddsfile` for
-/// header parsing and decodes BC1–BC7 + uncompressed variants). All other
-/// supported formats go through the `image` crate as before and produce a
-/// single layer.
+/// header parsing and decodes BC1–BC7 + uncompressed variants) whenever the
+/// detected format is DDS; all other formats go through the `image` crate and
+/// produce a single layer.
 ///
 /// The `image`-crate path applies the image's Exif orientation before handing
 /// back pixels, so phone photos with a rotated sensor load upright and the
@@ -241,25 +243,65 @@ pub fn load_image(path: &Path) -> Result<DecodedImage, DecodeError> {
 /// compressed ([`DecodedFormat::Bc`]) for a direct GPU upload. Every other path
 /// (and all non-DDS formats) yields RGBA8 exactly as [`load_image`] does.
 pub fn load_image_opts(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeError> {
-    let extension = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase());
+    let detected = detect_format(path);
 
-    if extension.as_deref() == Some("dds") {
+    // DDS takes the `image_dds` route whenever the content or (when the magic
+    // bytes are silent, e.g. a corrupt header) the extension says DDS: the
+    // `image` crate's own DDS decoder is a strict subset (DXT1–DXT5 only).
+    if detected == Some(ImageFormat::Dds) {
         return load_dds(path, opts);
     }
 
+    load_generic(path, detected, opts)
+}
+
+/// The format a file is decoded/probed as: the sniffed magic bytes when they
+/// identify one, else the extension (TGA carries no header magic, so only the
+/// extension can name it). `None` when neither decides — the generic path then
+/// fails with today's unsupported-format classification.
+pub fn detect_format(path: &Path) -> Option<ImageFormat> {
+    if let Some(format) = sniff_format(path) {
+        return Some(format);
+    }
+    let extension = path.extension().and_then(|e| e.to_str())?;
+    ImageFormat::from_extension(extension)
+}
+
+/// Sniff a file's format from its first bytes (`image`'s magic-byte table,
+/// which covers every format Photon reads except TGA). `None` when the file
+/// cannot be opened or carries no recognised signature.
+pub fn sniff_format(path: &Path) -> Option<ImageFormat> {
+    let file = std::fs::File::open(path).ok()?;
+    let reader = std::io::BufReader::new(file);
+    ::image::ImageReader::new(reader)
+        .with_guessed_format()
+        .ok()?
+        .format()
+}
+
+/// Decode a non-DDS file through the `image` crate. `format` is the detected
+/// format (see [`detect_format`]); `None` falls back to an in-stream guess,
+/// which leaves the format unset and fails the decoder — the unsupported-
+/// format classification for genuinely unknown bytes.
+fn load_generic(
+    path: &Path,
+    format: Option<ImageFormat>,
+    opts: DecodeOptions,
+) -> Result<DecodedImage, DecodeError> {
     let file = std::fs::File::open(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
     let reader = std::io::BufReader::new(file);
 
-    let img_reader = ::image::ImageReader::new(reader)
-        .with_guessed_format()
-        .map_err(|e| DecodeError::UnknownFormat(e.to_string()))?;
+    let img_reader = match format {
+        Some(format) => ::image::ImageReader::with_format(reader, format),
+        None => ::image::ImageReader::new(reader)
+            .with_guessed_format()
+            .map_err(|e| DecodeError::UnknownFormat(e.to_string()))?,
+    };
 
     // A failed animation parse falls back to the still path below, which also
     // keeps 16-bit APNG and other still-only PNG variants working.
-    if let Some(decoded) = load_animation(path, img_reader.format(), opts) {
+    let detected = img_reader.format();
+    if let Some(decoded) = load_animation(path, detected, opts) {
         return Ok(decoded);
     }
 
@@ -277,7 +319,7 @@ pub fn load_image_opts(path: &Path, opts: DecodeOptions) -> Result<DecodedImage,
     img.apply_orientation(orientation);
 
     let (w, h) = (img.width(), img.height());
-    let color_space = color_space_for_extension(extension.as_deref());
+    let color_space = color_space_for_format(detected);
 
     // Linear-light sources (EXR/HDR) decode to f32; keep the HDR range as
     // half-float rather than clamping it through 8-bit.
@@ -679,9 +721,11 @@ fn pack_f16_rgba(pixels: &[f32]) -> Vec<u8> {
 
 /// The colour space an `image`-crate format carries. Radiance HDR and OpenEXR
 /// are linear-light; every other format Photon reads is display-encoded sRGB.
-fn color_space_for_extension(extension: Option<&str>) -> ColorSpace {
-    match extension {
-        Some("exr") | Some("hdr") => ColorSpace::Linear,
+/// The sniffed format decides, not the file name, so a renamed EXR keeps its
+/// HDR range.
+fn color_space_for_format(format: Option<ImageFormat>) -> ColorSpace {
+    match format {
+        Some(ImageFormat::OpenExr | ImageFormat::Hdr) => ColorSpace::Linear,
         _ => ColorSpace::Srgb,
     }
 }
@@ -1176,13 +1220,13 @@ mod tests {
 
     #[test]
     fn color_space_is_srgb_except_hdr_formats() {
-        assert_eq!(color_space_for_extension(Some("png")), ColorSpace::Srgb);
-        assert_eq!(color_space_for_extension(Some("jpg")), ColorSpace::Srgb);
-        assert_eq!(color_space_for_extension(Some("jpeg")), ColorSpace::Srgb);
-        assert_eq!(color_space_for_extension(Some("dds")), ColorSpace::Srgb);
-        assert_eq!(color_space_for_extension(Some("exr")), ColorSpace::Linear);
-        assert_eq!(color_space_for_extension(Some("hdr")), ColorSpace::Linear);
-        assert_eq!(color_space_for_extension(None), ColorSpace::Srgb);
+        use ::image::ImageFormat as F;
+        assert_eq!(color_space_for_format(Some(F::Png)), ColorSpace::Srgb);
+        assert_eq!(color_space_for_format(Some(F::Jpeg)), ColorSpace::Srgb);
+        assert_eq!(color_space_for_format(Some(F::Dds)), ColorSpace::Srgb);
+        assert_eq!(color_space_for_format(Some(F::OpenExr)), ColorSpace::Linear);
+        assert_eq!(color_space_for_format(Some(F::Hdr)), ColorSpace::Linear);
+        assert_eq!(color_space_for_format(None), ColorSpace::Srgb);
     }
 
     #[test]
@@ -1826,5 +1870,207 @@ mod tests {
         assert!(matches!(err, DecodeError::InvalidData(_)));
         let msg = err.to_string();
         assert!(msg.contains("frame 99 not found"));
+    }
+
+    // --- Content-based format detection (Roadmap §5) ---
+
+    /// Encode RGB pixels to a JPEG in memory.
+    fn encode_rgb_jpeg(pixels: &[u8], w: u32, h: u32) -> Vec<u8> {
+        use ::image::codecs::jpeg::JpegEncoder;
+        use ::image::{ExtendedColorType, ImageEncoder};
+        let mut out = Vec::new();
+        JpegEncoder::new(&mut out)
+            .write_image(pixels, w, h, ExtendedColorType::Rgb8)
+            .expect("encode jpeg");
+        out
+    }
+
+    /// Encode RGBA pixels to a TGA in memory (the format the magic-byte
+    /// sniffer cannot recognise).
+    fn encode_rgba_tga(pixels: &[u8], w: u32, h: u32) -> Vec<u8> {
+        use ::image::codecs::tga::TgaEncoder;
+        use ::image::{ExtendedColorType, ImageEncoder};
+        let mut out = Vec::new();
+        TgaEncoder::new(&mut out)
+            .write_image(pixels, w, h, ExtendedColorType::Rgba8)
+            .expect("encode tga");
+        out
+    }
+
+    /// A JPEG named `.png` decodes by its content: correct dimensions and
+    /// approximately the encoded pixels.
+    #[test]
+    fn jpeg_content_decodes_despite_a_lying_png_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("photo.png");
+        let pixels: Vec<u8> = [200, 10, 30, 5, 100, 250].repeat(2); // 2x2 RGB
+        std::fs::write(&path, encode_rgb_jpeg(&pixels, 2, 2)).expect("write");
+
+        let decoded = load_image(&path).expect("lying extension must still decode");
+        assert_eq!((decoded.width, decoded.height), (2, 2));
+        assert!(matches!(decoded.format, DecodedFormat::Rgba8));
+        // JPEG is lossy; the tint must survive, not the exact bytes.
+        assert!(
+            (decoded.frames[0].layers[0][0] as i32 - 200).abs() <= 8
+                && (decoded.frames[0].layers[0][2] as i32 - 30).abs() <= 8,
+            "decoded as JPEG pixels, got {:?}",
+            &decoded.frames[0].layers[0][..4]
+        );
+    }
+
+    /// A file with no (or an unknown) extension still decodes when the magic
+    /// bytes identify it.
+    #[test]
+    fn content_decodes_without_any_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pixels: Vec<u8> = [10, 20, 30, 255].repeat(4);
+        for name in ["noext", "odd.txt"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, encode_rgba_png(&pixels, 2, 2, None)).expect("write");
+            let decoded = load_image(&path).expect("content decides, not the extension");
+            assert_eq!((decoded.width, decoded.height), (2, 2), "{name}");
+        }
+    }
+
+    /// A TGA (no header magic) still decodes via its extension — the fallback
+    /// when the sniff is silent.
+    #[test]
+    fn tga_decodes_through_its_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("still.tga");
+        let pixels: Vec<u8> = [10, 20, 30, 255, 40, 50, 60, 255].repeat(2);
+        std::fs::write(&path, encode_rgba_tga(&pixels, 2, 2)).expect("write");
+
+        assert_eq!(sniff_format(&path), None, "TGA carries no magic bytes");
+        let decoded = load_image(&path).expect("extension fallback must decode TGA");
+        assert_eq!((decoded.width, decoded.height), (2, 2));
+        assert_eq!(decoded.frames[0].layers[0], pixels);
+    }
+
+    /// Unknown bytes keep today's failure and classification: the decoder runs
+    /// with no format and fails as an unsupported-format error.
+    #[test]
+    fn unknown_bytes_still_fail_as_unsupported_format() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for name in ["blob.png", "blob"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"this is not an image format at all").expect("write");
+            let err = match load_image(&path) {
+                Ok(_) => panic!("{name} must fail"),
+                Err(e) => e,
+            };
+            assert!(
+                matches!(err, DecodeError::UnsupportedFormat(_)),
+                "{name}: {err:?}"
+            );
+            assert!(err.is_unsupported_format(), "{name}: {err:?}");
+        }
+    }
+
+    /// A real DDS named `.png` routes to the `image_dds` path: the BC blocks
+    /// stay compressed when allowed, exactly as for a `.dds` file.
+    #[test]
+    fn dds_content_routes_to_the_dds_path_regardless_of_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("tex.png");
+        let blocks: Vec<u8> = (0..32u8).collect();
+        let dds = new_dxgi_dds(8, 8, image_dds::ddsfile::DxgiFormat::BC1_UNorm);
+        write_dds_with_data(&path, dds, blocks);
+
+        let decoded = load_image_opts(
+            &path,
+            DecodeOptions {
+                allow_bc: true,
+                max_dim: 16384,
+                animation: AnimationMode::AllFrames,
+            },
+        )
+        .expect("load_image_opts ok");
+        assert_eq!(decoded.format, DecodedFormat::Bc(BcKind::Bc1));
+        assert_eq!(decoded.color_space, ColorSpace::Linear);
+    }
+
+    /// A JPEG named `.dds` falls back to its content instead of failing the
+    /// DDS header parse.
+    #[test]
+    fn lying_dds_extension_decodes_the_real_format() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("photo.dds");
+        std::fs::write(&path, encode_rgb_jpeg(&[9, 9, 9], 1, 1)).expect("write");
+
+        let decoded = load_image(&path).expect("lying .dds must decode by content");
+        assert_eq!((decoded.width, decoded.height), (1, 1));
+    }
+
+    /// An EXR named `.png` keeps its linear colour space and HDR range: the
+    /// sniffed format, not the file name, picks the colour space.
+    #[test]
+    fn hdr_content_keeps_linear_despite_a_lying_extension() {
+        use ::image::codecs::openexr::OpenExrEncoder;
+        use ::image::{ExtendedColorType, ImageEncoder};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scene.png");
+        let pixels: [f32; 3] = [2.0, 0.5, 0.25];
+        // f32 pixels as the byte buffer `write_image` expects (Rgb32F, 1x1).
+        let bytes: Vec<u8> = pixels.iter().flat_map(|f| f.to_le_bytes()).collect();
+        let mut out = std::io::Cursor::new(Vec::new());
+        OpenExrEncoder::new(&mut out)
+            .write_image(&bytes, 1, 1, ExtendedColorType::Rgb32F)
+            .expect("encode exr");
+        std::fs::write(&path, out.into_inner()).expect("write");
+
+        assert_eq!(sniff_format(&path), Some(ImageFormat::OpenExr));
+        let decoded = load_image(&path).expect("lying extension must still decode");
+        assert_eq!(decoded.color_space, ColorSpace::Linear);
+        assert_eq!(decoded.format, DecodedFormat::Float16);
+        // The >1.0 value survives the f16 HDR path.
+        let value =
+            half::f16::from_le_bytes(decoded.frames[0].layers[0][0..2].try_into().expect("f16"))
+                .to_f32();
+        assert_eq!(value, 2.0);
+    }
+
+    /// A renamed GIF still animates: the frame stream sniffs the content, not
+    /// the extension.
+    #[test]
+    fn renamed_gif_still_animates() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("anim.jpg");
+        let gif = encode_animated_gif(
+            &[[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]],
+            2,
+            2,
+            40,
+        );
+        std::fs::write(&path, gif).expect("write");
+
+        assert_eq!(sniff_format(&path), Some(ImageFormat::Gif));
+        let decoded = load_image_opts(&path, all_frames()).expect("load_image_opts ok");
+        assert_eq!(decoded.frames.len(), 3);
+        assert!(decoded.animation.is_some());
+    }
+
+    /// `detect_format`: content first, extension fallback, `None` when both
+    /// are silent.
+    #[test]
+    fn detect_format_sniffs_then_falls_back_to_the_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let path = dir.path().join("lying.png");
+        std::fs::write(&path, encode_rgb_jpeg(&[1, 2, 3], 1, 1)).expect("write");
+        assert_eq!(detect_format(&path), Some(ImageFormat::Jpeg));
+
+        let path = dir.path().join("plain.tga");
+        std::fs::write(&path, encode_rgba_tga(&[1, 2, 3, 255], 1, 1)).expect("write");
+        assert_eq!(detect_format(&path), Some(ImageFormat::Tga));
+
+        let path = dir.path().join("garbage");
+        std::fs::write(&path, b"not an image").expect("write");
+        assert_eq!(detect_format(&path), None);
+
+        let path = dir.path().join("garbage.png");
+        std::fs::write(&path, b"not an image").expect("write");
+        assert_eq!(detect_format(&path), Some(ImageFormat::Png));
     }
 }

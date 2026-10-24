@@ -4,6 +4,11 @@ use walkdir::WalkDir;
 /// Every file extension Photon recognises, as the single source of truth for the
 /// directory walker (and reusable by the Open dialog). All entries must be
 /// lowercase; `is_supported_image` lowercases the extension before matching.
+///
+/// Listing filter only: decode and probe sniff the file's magic bytes instead
+/// (`image_loader::detect_format`), so a lying extension still displays. The
+/// walk stays extension-only on purpose — byte-sniffing tens of thousands of
+/// files on every refresh would read every file's head each pass.
 pub(crate) const SUPPORTED_EXTENSIONS: &[&str] = &[
     "png", "apng", "jpg", "jpeg", "gif", "bmp", "tiff", "tif", "webp", "dds", "exr", "tga", "pnm",
     "pbm", "pgm", "ppm", "ico", "cur", "hdr",

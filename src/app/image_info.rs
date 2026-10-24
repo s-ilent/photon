@@ -2,7 +2,8 @@
 //!
 //! [`probe`] opens the file, parses headers and metadata chunks, and never
 //! decodes pixels — the window must stay cheap even on a 4×100-megapixel
-//! directory. DDS files take their own branch: the `image` crate's DDS decoder
+//! directory. The format is detected from the bytes in parity with the decode
+//! path; DDS content takes its own branch: the `image` crate's DDS decoder
 //! cannot read BC4/BC5/BC7, so the header is parsed with `image_dds` instead.
 
 use std::io::BufReader;
@@ -45,11 +46,11 @@ pub(crate) fn probe(path: &Path) -> Result<ImageInfo, String> {
     let file_size = meta.len();
     let modified = meta.modified().ok();
 
-    let is_dds = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("dds"));
-    if is_dds {
+    // The format is detected from the bytes, in parity with the decode path
+    // (`image_loader::detect_format`): a lying `.dds` probes as its real
+    // format, and DDS content takes the `image_dds` header branch whatever
+    // the extension says.
+    if crate::image_loader::detect_format(path) == Some(::image::ImageFormat::Dds) {
         return probe_dds(path, file_size, modified);
     }
 
@@ -409,6 +410,49 @@ mod tests {
         assert!(!info.alpha);
         assert!(info.metadata.exif.is_none());
         assert!(info.file_size > 0);
+    }
+
+    /// The probe sniffs like the decode path: a JPEG named `.png` reports
+    /// Jpeg, and DDS content reports the DDS branch whatever the extension.
+    #[test]
+    fn probe_follows_content_over_extension() {
+        use ::image::codecs::jpeg::JpegEncoder;
+        use ::image::{ExtendedColorType, ImageEncoder};
+        use image_dds::ddsfile::{D3D10ResourceDimension, DxgiFormat, NewDxgiParams};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let path = dir.path().join("shot.png");
+        let mut bytes = Vec::new();
+        JpegEncoder::new(&mut bytes)
+            .write_image(&[9, 8, 7], 1, 1, ExtendedColorType::Rgb8)
+            .expect("encode jpeg");
+        std::fs::write(&path, bytes).expect("write");
+        let info = probe(&path).expect("probe ok");
+        assert_eq!(info.format, "Jpeg", "lying .png probes as its content");
+        assert_eq!(info.dds_compression, None);
+
+        let path = dir.path().join("tex.png");
+        let mut dds = image_dds::ddsfile::Dds::new_dxgi(NewDxgiParams {
+            height: 8,
+            width: 8,
+            depth: None,
+            format: DxgiFormat::BC3_UNorm,
+            mipmap_levels: Some(1),
+            array_layers: None,
+            caps2: None,
+            is_cubemap: false,
+            resource_dimension: D3D10ResourceDimension::Texture2D,
+            alpha_mode: image_dds::ddsfile::AlphaMode::Unknown,
+        })
+        .expect("build dds");
+        dds.data = vec![0; 8 * 2 * 16];
+        let mut file = std::fs::File::create(&path).expect("create");
+        dds.write(&mut file).expect("write dds");
+        drop(file);
+        let info = probe(&path).expect("probe ok");
+        assert_eq!(info.format, "Dds", "DDS content keeps the DDS branch");
+        assert_eq!(info.dds_compression.as_deref(), Some("BC3 (DXT5)"));
     }
 
     /// The DDS branch across the compression families the renderer supports.

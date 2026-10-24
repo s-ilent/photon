@@ -1372,13 +1372,14 @@ fn open_animation_session(
     true
 }
 
-/// Whether this extension routes to the animation worker.
+/// Whether this file routes to the animation worker: its sniffed content can
+/// carry animation (GIF, APNG/PNG, animated WebP), whatever the extension says.
+/// A still's real format never gets here, and a renamed GIF does.
 fn animation_path(path: &Path) -> bool {
-    let extension = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase());
-    matches!(extension.as_deref(), Some("gif" | "apng" | "webp" | "png"))
+    matches!(
+        crate::image_loader::sniff_format(path),
+        Some(::image::ImageFormat::Gif | ::image::ImageFormat::Png | ::image::ImageFormat::WebP)
+    )
 }
 
 #[cfg(test)]
@@ -1752,11 +1753,32 @@ mod tests {
 
     #[test]
     fn cached_first_frames_start_the_animation_on_the_animation_queue() {
+        // The routing gate sniffs the file, so a real animation must exist.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("a.gif");
+        {
+            use ::image::codecs::gif::GifEncoder;
+            use ::image::{Delay, Frame as ImageFrame, RgbaImage};
+            let mut gif = Vec::new();
+            let frames = [[255u8, 0, 0, 255], [0, 255, 0, 255]].map(|color| {
+                ImageFrame::from_parts(
+                    RgbaImage::from_pixel(2, 2, ::image::Rgba(color)),
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(40, 1),
+                )
+            });
+            GifEncoder::new(&mut gif)
+                .encode_frames(frames)
+                .expect("encode gif");
+            std::fs::write(&path, gif).expect("write");
+        }
+
         let mut app = PhotonApp::new();
         app.settings.scale_to_fit = false;
         app.texture_cache
-            .put(PathBuf::from("a.gif"), incomplete_frame_image(0));
-        app.images = vec![PathBuf::from("a.gif")];
+            .put(path.clone(), incomplete_frame_image(0));
+        app.images = vec![path];
         let (tx, rx) = std::sync::mpsc::channel();
         app.animation_sender = Some(tx);
 
@@ -1791,5 +1813,46 @@ mod tests {
 
         assert_eq!(app.animation_total, Some(480));
         assert!(app.animation_in_flight.is_empty());
+    }
+
+    /// The animation-worker gate follows the sniffed content, not the
+    /// extension: a renamed GIF routes there, JPEG content does not.
+    #[test]
+    fn animation_path_follows_sniffed_content() {
+        use ::image::codecs::gif::GifEncoder;
+        use ::image::codecs::jpeg::JpegEncoder;
+        use ::image::{Delay, ExtendedColorType, Frame as ImageFrame, ImageEncoder, RgbaImage};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let path = dir.path().join("anim.jpg");
+        let mut gif = Vec::new();
+        let frames = [[255, 0, 0, 255], [0, 255, 0, 255]].map(|color| {
+            ImageFrame::from_parts(
+                RgbaImage::from_pixel(2, 2, ::image::Rgba(color)),
+                0,
+                0,
+                Delay::from_numer_denom_ms(40, 1),
+            )
+        });
+        GifEncoder::new(&mut gif)
+            .encode_frames(frames)
+            .expect("encode gif");
+        std::fs::write(&path, gif).expect("write");
+        assert!(
+            animation_path(&path),
+            "renamed GIF routes to the animation worker"
+        );
+
+        let path = dir.path().join("photo.png");
+        let mut jpeg = Vec::new();
+        JpegEncoder::new(&mut jpeg)
+            .write_image(&[9, 8, 7], 1, 1, ExtendedColorType::Rgb8)
+            .expect("encode jpeg");
+        std::fs::write(&path, jpeg).expect("write");
+        assert!(
+            !animation_path(&path),
+            "JPEG content routes to the loader queue"
+        );
     }
 }
