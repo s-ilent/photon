@@ -73,6 +73,7 @@ impl eframe::App for app::PhotonApp {
         }
 
         self.check_load_complete(&ctx);
+        self.check_texture_sidebar(&ctx);
         self.check_dir_load_complete();
         self.check_dir_watch();
         // Advance the displayed animation and schedule the next frame deadline.
@@ -110,6 +111,33 @@ impl eframe::App for app::PhotonApp {
                 .is_some_and(|response| response.drag_stopped());
             if resize_done {
                 self.settings.sidebar_width = ui::sidebar::clamp_width(
+                    shown.response.rect.width(),
+                    ctx.content_rect().width(),
+                );
+            }
+        }
+
+        if self.texture_sidebar_open {
+            let panel = match self.settings.texture_sidebar_side {
+                app::Side::Right => egui::Panel::right(ui::texture_sidebar::PANEL_ID),
+                app::Side::Left => egui::Panel::left(ui::texture_sidebar::PANEL_ID),
+            };
+            // Same persistence pattern as the file sidebar: the saved width
+            // seeds the panel, a drag is committed on drag end only.
+            let width = ui::sidebar::clamp_width(
+                self.settings.texture_sidebar_width,
+                ctx.content_rect().width(),
+            );
+            let shown = panel
+                .resizable(true)
+                .min_size(ui::sidebar::MIN_WIDTH)
+                .default_size(width)
+                .show(ui, |ui| self.ui_texture_sidebar(ui));
+            let resize_done = ctx
+                .read_response(egui::Id::unique(ui::texture_sidebar::PANEL_ID).with("__resize"))
+                .is_some_and(|response| response.drag_stopped());
+            if resize_done {
+                self.settings.texture_sidebar_width = ui::sidebar::clamp_width(
                     shown.response.rect.width(),
                     ctx.content_rect().width(),
                 );
@@ -225,6 +253,7 @@ fn main() -> eframe::Result<()> {
             app.load_config();
             app.bindings = commands::effective_bindings(&app.settings.shortcut_overrides);
             app.init_worker();
+            app.init_texture_sidebar_worker();
 
             // Apply the command-line launch. One path opens with its folder,
             // several file paths form a playlist in argument order; ops and
