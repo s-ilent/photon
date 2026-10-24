@@ -4,17 +4,61 @@ use egui::{
 };
 
 use super::{
-    AccentButton, FluentButton, FluentIcon, FluentTheme, icon_font_id, palette,
+    AccentButton, FluentButton, FluentIcon, FluentPalette, FluentTheme, icon_font_id, palette,
 };
 
 const TEXT_Y_NUDGE: f32 = -0.5;
 
-fn ui_palette(ui: &Ui) -> super::FluentPalette {
-    palette(if ui.visuals().dark_mode {
+fn mix(a: egui::Color32, b: egui::Color32, amount: f32) -> egui::Color32 {
+    let amount = amount.clamp(0.0, 1.0);
+    let [ar, ag, ab, aa] = a.to_srgba_unmultiplied();
+    let [br, bg, bb, ba] = b.to_srgba_unmultiplied();
+    let c = |x: u8, y: u8| ((x as f32 * (1.0 - amount)) + (y as f32 * amount)) as u8;
+    egui::Color32::from_rgba_unmultiplied(c(ar, br), c(ag, bg), c(ab, bb), c(aa, ba))
+}
+
+fn ui_palette(ui: &Ui) -> FluentPalette {
+    // Photon delta: derive from the live egui Visuals so Fluent widgets
+    // follow the host application's palette instead of the Fluent constants.
+    // The host sets every field read below ( Photon `apply_theme` maps its
+    // tokens onto Visuals ); fields no Visual carries keep the Fluent
+    // per-mode defaults.
+    let v = ui.visuals();
+    let mut p = palette(if v.dark_mode {
         FluentTheme::Dark
     } else {
         FluentTheme::Light
-    })
+    });
+    let accent = v.hyperlink_color;
+    if accent != p.accent {
+        p.accent = accent;
+        p.accent_hover = mix(accent, Color32::WHITE, 0.10);
+        p.accent_pressed = mix(accent, Color32::BLACK, 0.12);
+        p.selection = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 42);
+    }
+    p.text_primary = v.widgets.inactive.fg_stroke.color;
+    if let Some(weak) = v.weak_text_color {
+        p.text_secondary = weak;
+    }
+    p.text_disabled = mix(p.text_secondary, p.text_primary, 0.5);
+    p.on_accent = v.selection.stroke.color;
+    p.app_bg = v.panel_fill;
+    p.card_bg = v.window_fill;
+    p.control_bg = v.widgets.inactive.bg_fill;
+    p.control_hover = v.widgets.hovered.bg_fill;
+    p.control_pressed = v.widgets.active.bg_fill;
+    p.control_border = v.widgets.noninteractive.bg_stroke.color;
+    p.slider_thumb = p.accent;
+    p.slider_thumb_border = p.control_border;
+    p.progress_track = p.control_bg;
+    p.subtle_hover = if v.dark_mode {
+        mix(p.control_bg, Color32::WHITE, 0.035)
+    } else {
+        mix(p.control_bg, Color32::BLACK, 0.025)
+    };
+    p.warning = v.warn_fg_color;
+    p.danger = v.error_fg_color;
+    p
 }
 
 /// A button rendered as WinUI hyperlink text without forcing URL navigation.
@@ -200,7 +244,11 @@ impl SplitButton {
     ) -> SplitButtonResponse<R> {
         let p = ui_palette(ui);
         let font = TextStyle::Button.resolve(ui.style());
-        let text_color = if self.is_checked { p.on_accent } else { p.text_primary };
+        let text_color = if self.is_checked {
+            p.on_accent
+        } else {
+            p.text_primary
+        };
         let galley = ui
             .painter()
             .layout_no_wrap(self.text.clone(), font, text_color);
@@ -214,8 +262,16 @@ impl SplitButton {
             egui::Rect::from_min_max(pos2(rect.right() - 32.0, rect.top()), rect.right_bottom());
         let primary_rect = egui::Rect::from_min_max(rect.left_top(), menu_rect.left_bottom());
         let base_id = self.id_salt.unwrap_or_else(|| ui.next_auto_id());
-        let primary = ui.interact(primary_rect, base_id.with(("split_primary", &self.text)), Sense::click());
-        let menu = ui.interact(menu_rect, base_id.with(("split_menu", &self.text)), Sense::click());
+        let primary = ui.interact(
+            primary_rect,
+            base_id.with(("split_primary", &self.text)),
+            Sense::click(),
+        );
+        let menu = ui.interact(
+            menu_rect,
+            base_id.with(("split_menu", &self.text)),
+            Sense::click(),
+        );
         let enabled = ui.is_enabled();
         let primary_pressed = enabled && primary.is_pointer_button_down_on();
         let menu_pressed = enabled && menu.is_pointer_button_down_on();
@@ -234,13 +290,8 @@ impl SplitButton {
         } else {
             Stroke::new(1.0, p.control_border)
         };
-        ui.painter().rect(
-            rect,
-            4,
-            fill,
-            border_stroke,
-            StrokeKind::Inside,
-        );
+        ui.painter()
+            .rect(rect, 4, fill, border_stroke, StrokeKind::Inside);
         if self.is_checked && enabled {
             let primary_fill = if primary_pressed {
                 p.accent_pressed
@@ -251,7 +302,12 @@ impl SplitButton {
             };
             ui.painter().rect(
                 primary_rect,
-                egui::CornerRadius { nw: 4, sw: 4, ne: 0, se: 0 },
+                egui::CornerRadius {
+                    nw: 4,
+                    sw: 4,
+                    ne: 0,
+                    se: 0,
+                },
                 primary_fill,
                 Stroke::NONE,
                 StrokeKind::Inside,
@@ -265,7 +321,12 @@ impl SplitButton {
             };
             ui.painter().rect(
                 menu_rect,
-                egui::CornerRadius { nw: 0, sw: 0, ne: 4, se: 4 },
+                egui::CornerRadius {
+                    nw: 0,
+                    sw: 0,
+                    ne: 4,
+                    se: 4,
+                },
                 menu_fill,
                 Stroke::NONE,
                 StrokeKind::Inside,
@@ -294,8 +355,9 @@ impl SplitButton {
         let menu_nudge = if menu_pressed { 1.0 } else { 0.0 };
         let content_width = galley.size().x + icon_width;
         let mut x = primary_rect.center().x - content_width * 0.5;
-        let primary_painter =
-            ui.painter().with_clip_rect(primary_rect.intersect(ui.clip_rect()));
+        let primary_painter = ui
+            .painter()
+            .with_clip_rect(primary_rect.intersect(ui.clip_rect()));
         if let Some(icon) = self.icon {
             primary_painter.text(
                 pos2(x + 7.0, rect.center().y + TEXT_Y_NUDGE + primary_nudge),
@@ -307,7 +369,10 @@ impl SplitButton {
             x += icon_width;
         }
         primary_painter.galley(
-            pos2(x, rect.center().y - galley.size().y * 0.5 + TEXT_Y_NUDGE + primary_nudge),
+            pos2(
+                x,
+                rect.center().y - galley.size().y * 0.5 + TEXT_Y_NUDGE + primary_nudge,
+            ),
             galley,
             text_color,
         );
@@ -467,7 +532,10 @@ impl<'a> ColorSplitButton<'a> {
         let mut selected = None;
         let default_w = if swatch_only { 72.0 } else { 132.0 };
         let button_w = self.width.unwrap_or(default_w);
-        let base_id = self.id_salt.unwrap_or_else(|| ui.next_auto_id().with(self.color as *const Color32 as usize));
+        let base_id = self.id_salt.unwrap_or_else(|| {
+            ui.next_auto_id()
+                .with(self.color as *const Color32 as usize)
+        });
         let result = super::SplitButton::new(label)
             .width(button_w)
             .id_salt(base_id)
@@ -508,7 +576,9 @@ impl<'a> ColorSplitButton<'a> {
             let pad_y = 3.0f32.min((r.height() - 2.0).max(0.0) * 0.5);
             let swatch_rect = r.shrink2(vec2(pad_x, pad_y));
             if swatch_rect.is_positive() {
-                let radius = 4.0f32.min(swatch_rect.width() * 0.5).min(swatch_rect.height() * 0.5);
+                let radius = 4.0f32
+                    .min(swatch_rect.width() * 0.5)
+                    .min(swatch_rect.height() * 0.5);
                 ui.painter().rect_filled(swatch_rect, radius, *self.color);
             }
         } else {
@@ -842,11 +912,12 @@ impl Widget for RepeatButton {
                             repeated: false,
                         });
                 let elapsed = now - state.pressed_at;
-                let repeats_per_second = if self.repeats_per_second.is_finite() && self.repeats_per_second > 0.0 {
-                    self.repeats_per_second
-                } else {
-                    1.0
-                };
+                let repeats_per_second =
+                    if self.repeats_per_second.is_finite() && self.repeats_per_second > 0.0 {
+                        self.repeats_per_second
+                    } else {
+                        1.0
+                    };
                 let tick = ((elapsed - 0.4).max(0.0) * repeats_per_second) as i64;
                 let should_repeat = elapsed >= 0.4 && tick != state.last_tick;
                 if should_repeat {
@@ -977,13 +1048,15 @@ impl Widget for RatingControl<'_> {
             response.mark_changed();
         }
         if !self.read_only && ui.is_enabled() && response.has_focus() {
-            if (ui.input(|i| i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::ArrowUp)))
-                && *self.value < max
+            if (ui.input(|i| {
+                i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::ArrowUp)
+            })) && *self.value < max
             {
                 *self.value += 1;
                 response.mark_changed();
-            } else if (ui.input(|i| i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowDown)))
-                && *self.value > 0
+            } else if (ui.input(|i| {
+                i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowDown)
+            })) && *self.value > 0
             {
                 *self.value -= 1;
                 response.mark_changed();
@@ -1189,7 +1262,10 @@ impl Widget for NumberBox<'_> {
         let edit_rect = if step_width > 0.0 {
             egui::Rect::from_min_max(
                 rect.min,
-                pos2((rect.right() - step_width - 2.0).max(rect.min.x), rect.bottom()),
+                pos2(
+                    (rect.right() - step_width - 2.0).max(rect.min.x),
+                    rect.bottom(),
+                ),
             )
         } else {
             rect
@@ -1210,10 +1286,14 @@ impl Widget for NumberBox<'_> {
                 .speed(step),
         );
 
-        let is_focused = response.has_focus() || ui.memory(|m| m.has_focus(base.id)) || ui.memory(|m| m.has_focus(response.id));
+        let is_focused = response.has_focus()
+            || ui.memory(|m| m.has_focus(base.id))
+            || ui.memory(|m| m.has_focus(response.id));
         let show_spin_buttons = match self.spin_button_placement {
             NumberBoxSpinButtonPlacement::Inline => true,
-            NumberBoxSpinButtonPlacement::Compact => base.hovered() || is_focused || base.clicked() || response.clicked(),
+            NumberBoxSpinButtonPlacement::Compact => {
+                base.hovered() || is_focused || base.clicked() || response.clicked()
+            }
             NumberBoxSpinButtonPlacement::Hidden => false,
         };
 
@@ -1635,7 +1715,11 @@ impl Widget for PipsPager<'_> {
             let back = ui.interact(
                 back_rect,
                 response.id.with("back"),
-                if can_back { Sense::click() } else { Sense::hover() },
+                if can_back {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                },
             );
             if can_back && back.clicked() {
                 *self.selected -= 1;
@@ -1646,7 +1730,11 @@ impl Widget for PipsPager<'_> {
                 Align2::CENTER_CENTER,
                 FluentIcon::ChevronLeft.glyph(),
                 icon_font_id(11.0),
-                if can_back { ui.visuals().text_color() } else { ui.visuals().weak_text_color() },
+                if can_back {
+                    ui.visuals().text_color()
+                } else {
+                    ui.visuals().weak_text_color()
+                },
             );
             if can_back {
                 response |= back;
@@ -1686,7 +1774,11 @@ impl Widget for PipsPager<'_> {
             let next = ui.interact(
                 next_rect,
                 response.id.with("next"),
-                if can_next { Sense::click() } else { Sense::hover() },
+                if can_next {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                },
             );
             if can_next && next.clicked() {
                 *self.selected += 1;
@@ -1697,7 +1789,11 @@ impl Widget for PipsPager<'_> {
                 Align2::CENTER_CENTER,
                 FluentIcon::ChevronRight.glyph(),
                 icon_font_id(11.0),
-                if can_next { ui.visuals().text_color() } else { ui.visuals().weak_text_color() },
+                if can_next {
+                    ui.visuals().text_color()
+                } else {
+                    ui.visuals().weak_text_color()
+                },
             );
             if can_next {
                 response |= next;
@@ -1781,8 +1877,7 @@ impl BreadcrumbBar {
                     clicked = Some(0);
                 }
                 ui.label(
-                    egui::RichText::new(FluentIcon::ChevronRight.glyph())
-                        .font(icon_font_id(11.0)),
+                    egui::RichText::new(FluentIcon::ChevronRight.glyph()).font(icon_font_id(11.0)),
                 );
 
                 // Show collapsed ellipsis popup for intermediate items
@@ -1808,8 +1903,7 @@ impl BreadcrumbBar {
                     });
                 let _ = popup;
                 ui.label(
-                    egui::RichText::new(FluentIcon::ChevronRight.glyph())
-                        .font(icon_font_id(11.0)),
+                    egui::RichText::new(FluentIcon::ChevronRight.glyph()).font(icon_font_id(11.0)),
                 );
 
                 // Show penultimate item
@@ -1821,8 +1915,7 @@ impl BreadcrumbBar {
                     clicked = Some(total - 2);
                 }
                 ui.label(
-                    egui::RichText::new(FluentIcon::ChevronRight.glyph())
-                        .font(icon_font_id(11.0)),
+                    egui::RichText::new(FluentIcon::ChevronRight.glyph()).font(icon_font_id(11.0)),
                 );
 
                 // Show current/last item
@@ -2155,7 +2248,7 @@ impl<'a> TabView<'a> {
                         .add(
                             egui::Button::new(
                                 egui::RichText::new(FluentIcon::Add.glyph())
-                                        .font(icon_font_id(12.0)),
+                                    .font(icon_font_id(12.0)),
                             )
                             .frame(false),
                         )
@@ -2464,8 +2557,12 @@ impl TeachingTip {
             320.0
         };
         let area = egui::Area::new(self.id).order(egui::Order::Foreground);
-        let area = if let Some(target) = self.target_rect.filter(|r| r.is_positive() && r.is_finite()) {
-            let left_x = (target.center().x - max_tip_w * 0.5).clamp(12.0, (screen_w - max_tip_w - 24.0).max(12.0));
+        let area = if let Some(target) = self
+            .target_rect
+            .filter(|r| r.is_positive() && r.is_finite())
+        {
+            let left_x = (target.center().x - max_tip_w * 0.5)
+                .clamp(12.0, (screen_w - max_tip_w - 24.0).max(12.0));
             area.fixed_pos(pos2(left_x, target.bottom() + 8.0))
         } else {
             area.anchor(Align2::CENTER_TOP, vec2(0.0, 84.0))
@@ -2484,8 +2581,14 @@ impl TeachingTip {
                 .inner_margin(Margin::same(16))
                 .show(ui, |ui| {
                     ui.set_width(max_tip_w);
-                    ui.add(egui::Label::new(egui::RichText::new(self.title).size(18.0).strong()).wrap());
-                    ui.add(egui::Label::new(egui::RichText::new(self.message).color(p.text_secondary)).wrap());
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(self.title).size(18.0).strong())
+                            .wrap(),
+                    );
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(self.message).color(p.text_secondary))
+                            .wrap(),
+                    );
                     ui.add_space(10.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if let Some(primary_text) = self.primary_text
@@ -2613,7 +2716,11 @@ mod tests {
                 assert!(rating_resp.changed());
 
                 let mut num_val = 999.0;
-                let num_resp = ui.add(super::NumberBox::new(&mut num_val).range(0.0..=100.0).step(0.0));
+                let num_resp = ui.add(
+                    super::NumberBox::new(&mut num_val)
+                        .range(0.0..=100.0)
+                        .step(0.0),
+                );
                 assert_eq!(num_val, 100.0);
                 assert!(num_resp.changed());
             });
@@ -2715,7 +2822,8 @@ mod tests {
 
                 // In narrow UI container, it clamps to available width
                 ui.allocate_ui(egui::vec2(48.0, 32.0), |ui| {
-                    let resp_narrow = ui.add(super::RepeatButton::new("Longer text").min_width(96.0));
+                    let resp_narrow =
+                        ui.add(super::RepeatButton::new("Longer text").min_width(96.0));
                     assert!(
                         resp_narrow.rect.width() <= 48.0,
                         "Expected RepeatButton in narrow container to clamp to <= 48, got {}",
@@ -2777,6 +2885,3 @@ mod tests {
         });
     }
 }
-
-
-

@@ -13,18 +13,46 @@ use super::{FluentIcon, FluentPalette, FluentTheme, card_frame, icon_font_id, pa
 const TEXT_Y_NUDGE: f32 = -0.5;
 
 fn ui_palette(ui: &Ui) -> FluentPalette {
-    let mut p = palette(if ui.visuals().dark_mode {
+    // Photon delta: derive from the live egui Visuals so Fluent widgets
+    // follow the host application's palette instead of the Fluent constants.
+    // The host sets every field read below ( Photon `apply_theme` maps its
+    // tokens onto Visuals ); fields no Visual carries keep the Fluent
+    // per-mode defaults.
+    let v = ui.visuals();
+    let mut p = palette(if v.dark_mode {
         FluentTheme::Dark
     } else {
         FluentTheme::Light
     });
-    let accent = ui.visuals().hyperlink_color;
+    let accent = v.hyperlink_color;
     if accent != p.accent {
         p.accent = accent;
         p.accent_hover = mix(accent, Color32::WHITE, 0.10);
         p.accent_pressed = mix(accent, Color32::BLACK, 0.12);
         p.selection = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 42);
     }
+    p.text_primary = v.widgets.inactive.fg_stroke.color;
+    if let Some(weak) = v.weak_text_color {
+        p.text_secondary = weak;
+    }
+    p.text_disabled = mix(p.text_secondary, p.text_primary, 0.5);
+    p.on_accent = v.selection.stroke.color;
+    p.app_bg = v.panel_fill;
+    p.card_bg = v.window_fill;
+    p.control_bg = v.widgets.inactive.bg_fill;
+    p.control_hover = v.widgets.hovered.bg_fill;
+    p.control_pressed = v.widgets.active.bg_fill;
+    p.control_border = v.widgets.noninteractive.bg_stroke.color;
+    p.slider_thumb = p.accent;
+    p.slider_thumb_border = p.control_border;
+    p.progress_track = p.control_bg;
+    p.subtle_hover = if v.dark_mode {
+        mix(p.control_bg, Color32::WHITE, 0.035)
+    } else {
+        mix(p.control_bg, Color32::BLACK, 0.025)
+    };
+    p.warning = v.warn_fg_color;
+    p.danger = v.error_fg_color;
     p
 }
 
@@ -176,13 +204,23 @@ impl Widget for FluentTextEdit<'_> {
             text_edit.ui(ui)
         };
 
-        if is_empty && !self.hint_text.is_empty() && response.rect.width() >= 12.0 && response.rect.height() >= 4.0 {
+        if is_empty
+            && !self.hint_text.is_empty()
+            && response.rect.width() >= 12.0
+            && response.rect.height() >= 4.0
+        {
             let pad_x = 8.0f32.min((response.rect.width() - 4.0).max(0.0) * 0.5);
             let pad_y = 2.0f32.min((response.rect.height() - 2.0).max(0.0) * 0.5);
-            let clip = response.rect.shrink2(vec2(pad_x, pad_y)).intersect(ui.clip_rect());
+            let clip = response
+                .rect
+                .shrink2(vec2(pad_x, pad_y))
+                .intersect(ui.clip_rect());
             if clip.width() > 2.0 {
                 ui.painter().with_clip_rect(clip).text(
-                    pos2(response.rect.left() + pad_x + 1.0, response.rect.center().y + 0.5),
+                    pos2(
+                        response.rect.left() + pad_x + 1.0,
+                        response.rect.center().y + 0.5,
+                    ),
                     Align2::LEFT_CENTER,
                     self.hint_text,
                     TextStyle::Body.resolve(ui.style()),
@@ -251,9 +289,9 @@ pub enum ButtonKind {
 ///
 /// # Examples
 ///
-    /// ```
-    /// let button = fluent_egui::winui::FluentButton::accent("Save");
-    /// ```
+/// ```
+/// let button = fluent_egui::winui::FluentButton::accent("Save");
+/// ```
 pub struct FluentButton {
     text: String,
     icon: Option<FluentIcon>,
@@ -358,7 +396,11 @@ impl Widget for FluentButton {
         let icon_width = if self.icon.is_some() { 24.0 } else { 0.0 };
         let avail_w = ui.available_width();
         let raw_w = self.min_width.max(galley.size().x + icon_width + 24.0);
-        let width = if avail_w > 0.0 { raw_w.min(avail_w) } else { raw_w };
+        let width = if avail_w > 0.0 {
+            raw_w.min(avail_w)
+        } else {
+            raw_w
+        };
         let desired = vec2(width, 32.0);
         let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
 
@@ -435,9 +477,10 @@ impl Widget for FluentButton {
             let mut x = rect.center().x - content_width * 0.5;
             let shrink_x = 4.0f32.min((rect.width() - 2.0).max(0.0) * 0.5);
             let shrink_y = 2.0f32.min((rect.height() - 2.0).max(0.0) * 0.5);
-            let painter = ui
-                .painter()
-                .with_clip_rect(rect.shrink2(vec2(shrink_x, shrink_y)).intersect(ui.clip_rect()));
+            let painter = ui.painter().with_clip_rect(
+                rect.shrink2(vec2(shrink_x, shrink_y))
+                    .intersect(ui.clip_rect()),
+            );
             let y_nudge = if pressed { 1.0 } else { 0.0 };
             if let Some(icon) = self.icon {
                 painter.text(
@@ -450,7 +493,10 @@ impl Widget for FluentButton {
                 x += icon_width;
             }
             painter.galley(
-                pos2(x, rect.center().y - galley.size().y * 0.5 + TEXT_Y_NUDGE + y_nudge),
+                pos2(
+                    x,
+                    rect.center().y - galley.size().y * 0.5 + TEXT_Y_NUDGE + y_nudge,
+                ),
                 galley,
                 text_color,
             );
@@ -572,11 +618,7 @@ impl FluentContentButton {
             )
             .inner;
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::Role::Button,
-                ui.is_enabled(),
-                &self.accessible_name,
-            )
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &self.accessible_name)
         });
         InnerResponse { inner, response }
     }
@@ -827,16 +869,14 @@ impl Widget for ToggleSwitch<'_> {
             let label_clip = Rect::from_min_max(rect.left_top(), pos2(right_x, rect.bottom()))
                 .intersect(ui.clip_rect());
             if label_clip.is_positive() {
-                ui.painter()
-                    .with_clip_rect(label_clip)
-                    .galley(
-                        pos2(
-                            rect.left(),
-                            rect.center().y - galley.size().y * 0.5 + TEXT_Y_NUDGE,
-                        ),
-                        galley,
-                        p.text_primary,
-                    );
+                ui.painter().with_clip_rect(label_clip).galley(
+                    pos2(
+                        rect.left(),
+                        rect.center().y - galley.size().y * 0.5 + TEXT_Y_NUDGE,
+                    ),
+                    galley,
+                    p.text_primary,
+                );
             }
         }
         response.widget_info(|| {
@@ -911,9 +951,17 @@ impl Widget for SegmentedControl<'_> {
         };
         let normalized_changed = !self.labels.is_empty() && initial_selected != normalized;
         *self.selected = normalized;
-        let desired_w = if self.width.is_finite() && self.width > 0.0 { self.width } else { 0.0 };
+        let desired_w = if self.width.is_finite() && self.width > 0.0 {
+            self.width
+        } else {
+            0.0
+        };
         let avail_w = ui.available_width().max(0.0);
-        let width = if avail_w > 0.0 { desired_w.min(avail_w) } else { desired_w };
+        let width = if avail_w > 0.0 {
+            desired_w.min(avail_w)
+        } else {
+            desired_w
+        };
         let (rect, mut response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
         if normalized_changed {
             response.mark_changed();
@@ -954,7 +1002,10 @@ impl Widget for SegmentedControl<'_> {
                     rect.left() + animated_index * segment_width + 3.0,
                     rect.top() + 3.0,
                 ),
-                vec2((segment_width - 6.0).max(0.0), (rect.height() - 6.0).max(0.0)),
+                vec2(
+                    (segment_width - 6.0).max(0.0),
+                    (rect.height() - 6.0).max(0.0),
+                ),
             );
             ui.painter().rect(
                 selected_rect,
@@ -1105,11 +1156,23 @@ impl Widget for FluentSlider<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let p = ui_palette(ui);
         if let Some(height) = self.vertical_height {
-            let safe_height = if height.is_finite() { height.max(72.0) } else { 72.0 };
+            let safe_height = if height.is_finite() {
+                height.max(72.0)
+            } else {
+                72.0
+            };
             let (rect, mut response) =
                 ui.allocate_exact_size(vec2(42.0, safe_height), Sense::click_and_drag());
-            let raw_start = if self.range.start().is_finite() { *self.range.start() } else { 0.0 };
-            let raw_end = if self.range.end().is_finite() { *self.range.end() } else { 1.0 };
+            let raw_start = if self.range.start().is_finite() {
+                *self.range.start()
+            } else {
+                0.0
+            };
+            let raw_end = if self.range.end().is_finite() {
+                *self.range.end()
+            } else {
+                1.0
+            };
             let (start, end) = if raw_start <= raw_end {
                 (raw_start, raw_end)
             } else {
@@ -1178,15 +1241,31 @@ impl Widget for FluentSlider<'_> {
             return response;
         }
         let label_width = if self.show_value { 44.0 } else { 0.0 };
-        let raw_width = if self.width.is_finite() { self.width.max(0.0) } else { 0.0 };
+        let raw_width = if self.width.is_finite() {
+            self.width.max(0.0)
+        } else {
+            0.0
+        };
         let avail_w = ui.available_width().max(0.0);
         let desired_w = raw_width.max(label_width + 32.0);
-        let width = if avail_w > 0.0 { desired_w.min(avail_w) } else { desired_w };
+        let width = if avail_w > 0.0 {
+            desired_w.min(avail_w)
+        } else {
+            desired_w
+        };
         let width = width.max(label_width + 24.0);
         let (rect, mut response) =
             ui.allocate_exact_size(vec2(width, 32.0), Sense::click_and_drag());
-        let raw_start = if self.range.start().is_finite() { *self.range.start() } else { 0.0 };
-        let raw_end = if self.range.end().is_finite() { *self.range.end() } else { 1.0 };
+        let raw_start = if self.range.start().is_finite() {
+            *self.range.start()
+        } else {
+            0.0
+        };
+        let raw_end = if self.range.end().is_finite() {
+            *self.range.end()
+        } else {
+            1.0
+        };
         let (start, end) = if raw_start <= raw_end {
             (raw_start, raw_end)
         } else {
@@ -1222,10 +1301,14 @@ impl Widget for FluentSlider<'_> {
         if ui.is_enabled() && response.has_focus() {
             let step = self.step.unwrap_or((end - start) * 0.05).max(f32::EPSILON);
             let mut delta = 0.0;
-            if ui.input(|i| i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::ArrowUp)) {
+            if ui.input(|i| {
+                i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::ArrowUp)
+            }) {
                 delta += step;
             }
-            if ui.input(|i| i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowDown)) {
+            if ui.input(|i| {
+                i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowDown)
+            }) {
                 delta -= step;
             }
             if delta != 0.0 {
@@ -1277,11 +1360,8 @@ impl Widget for FluentSlider<'_> {
         ui.painter()
             .circle_filled(thumb_center, inner_radius, p.accent);
         if response.has_focus() {
-            ui.painter().circle_stroke(
-                thumb_center,
-                13.0,
-                Stroke::new(2.0, p.accent),
-            );
+            ui.painter()
+                .circle_stroke(thumb_center, 13.0, Stroke::new(2.0, p.accent));
         }
 
         if self.show_value {
@@ -1367,10 +1447,22 @@ impl FluentProgressBar {
 impl Widget for FluentProgressBar {
     fn ui(self, ui: &mut Ui) -> Response {
         let p = ui_palette(ui);
-        let raw_width = if self.width.is_finite() { self.width.max(0.0) } else { 0.0 };
+        let raw_width = if self.width.is_finite() {
+            self.width.max(0.0)
+        } else {
+            0.0
+        };
         let avail_w = ui.available_width().max(0.0);
-        let width = if avail_w > 0.0 { raw_width.min(avail_w) } else { raw_width };
-        let label_width = if self.show_percentage { (width * 0.35).clamp(24.0, 46.0) } else { 0.0 };
+        let width = if avail_w > 0.0 {
+            raw_width.min(avail_w)
+        } else {
+            raw_width
+        };
+        let label_width = if self.show_percentage {
+            (width * 0.35).clamp(24.0, 46.0)
+        } else {
+            0.0
+        };
         let width = width.max(label_width + 16.0);
         let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
         let track_spacing = if self.show_percentage { 8.0 } else { 0.0 };
@@ -1513,12 +1605,7 @@ pub fn combo_option(ui: &mut Ui, label: impl Into<String>, selected: bool) -> Re
             p.text_primary,
         );
     response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::Role::Button,
-            ui.is_enabled(),
-            selected,
-            &label,
-        )
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &label)
     });
     response
 }
@@ -1635,14 +1722,24 @@ impl FlyoutButton {
             p.text_primary,
         );
         let avail_w = rect.width();
-        let icon_space = if avail_w < 88.0 { (avail_w * 0.25).max(14.0) } else { 52.0 };
-        let chevron_space = if avail_w < 88.0 { (avail_w * 0.2).max(12.0) } else { 36.0 };
+        let icon_space = if avail_w < 88.0 {
+            (avail_w * 0.25).max(14.0)
+        } else {
+            52.0
+        };
+        let chevron_space = if avail_w < 88.0 {
+            (avail_w * 0.2).max(12.0)
+        } else {
+            36.0
+        };
         let text_left = rect.left() + icon_space;
         let text_right = (rect.right() - chevron_space).max(text_left);
         let text_clip =
             egui::Rect::from_min_max(pos2(text_left, rect.top()), pos2(text_right, rect.bottom()));
         if text_clip.width() > 2.0 {
-            let text_painter = ui.painter().with_clip_rect(text_clip.intersect(ui.clip_rect()));
+            let text_painter = ui
+                .painter()
+                .with_clip_rect(text_clip.intersect(ui.clip_rect()));
             text_painter.text(
                 pos2(text_left, rect.center().y - 10.0 + TEXT_Y_NUDGE),
                 Align2::LEFT_CENTER,
@@ -1806,7 +1903,9 @@ impl Widget for FlyoutOption {
         let text_right = (rect.right() - if has_both { 56.0 } else { 36.0 }).max(text_left);
         let text_clip =
             egui::Rect::from_min_max(pos2(text_left, rect.top()), pos2(text_right, rect.bottom()));
-        let text_painter = ui.painter().with_clip_rect(text_clip.intersect(ui.clip_rect()));
+        let text_painter = ui
+            .painter()
+            .with_clip_rect(text_clip.intersect(ui.clip_rect()));
         text_painter.text(
             pos2(text_left, rect.center().y - 9.0 + TEXT_Y_NUDGE),
             Align2::LEFT_CENTER,
@@ -2001,7 +2100,9 @@ impl SettingsNavigationRow {
         let text_right = (control_left - 8.0).max(text_left);
         let text_clip =
             egui::Rect::from_min_max(pos2(text_left, rect.top()), pos2(text_right, rect.bottom()));
-        let text_painter = ui.painter().with_clip_rect(text_clip.intersect(ui.clip_rect()));
+        let text_painter = ui
+            .painter()
+            .with_clip_rect(text_clip.intersect(ui.clip_rect()));
         text_painter.text(
             pos2(text_left, rect.center().y - 9.0 + TEXT_Y_NUDGE),
             Align2::LEFT_CENTER,
@@ -2227,11 +2328,11 @@ impl SettingsChoiceRow {
 
         let text_left = rect.left() + 88.0;
         let text_right = (rect.right() - navigation_width - 8.0).max(text_left);
-        let text_clip = Rect::from_min_max(
-            pos2(text_left, rect.top()),
-            pos2(text_right, rect.bottom()),
-        );
-        let text_painter = ui.painter().with_clip_rect(text_clip.intersect(ui.clip_rect()));
+        let text_clip =
+            Rect::from_min_max(pos2(text_left, rect.top()), pos2(text_right, rect.bottom()));
+        let text_painter = ui
+            .painter()
+            .with_clip_rect(text_clip.intersect(ui.clip_rect()));
         let title_y = if self.status.is_some() { -17.0 } else { -9.0 };
         text_painter.text(
             pos2(text_left, rect.center().y + title_y + TEXT_Y_NUDGE),
@@ -2447,12 +2548,20 @@ impl<'a> SettingsExpander<'a> {
                     p.text_primary,
                 );
                 let text_left = rect.left() + 58.0;
-                let text_right = (rect.right() - if self.trailing.is_empty() { 40.0 } else { 120.0 }).max(text_left);
+                let text_right = (rect.right()
+                    - if self.trailing.is_empty() {
+                        40.0
+                    } else {
+                        120.0
+                    })
+                .max(text_left);
                 let text_clip = egui::Rect::from_min_max(
                     pos2(text_left, rect.top()),
                     pos2(text_right, rect.bottom()),
                 );
-                let text_painter = ui.painter().with_clip_rect(text_clip.intersect(ui.clip_rect()));
+                let text_painter = ui
+                    .painter()
+                    .with_clip_rect(text_clip.intersect(ui.clip_rect()));
                 text_painter.text(
                     pos2(text_left, rect.center().y - 9.0 + TEXT_Y_NUDGE),
                     Align2::LEFT_CENTER,
@@ -2736,7 +2845,11 @@ impl ContentDialog {
         let p = palette(theme);
         let max_w = (ctx.content_rect().width() - 32.0).max(120.0);
         let min_w = 120.0_f32.min(max_w);
-        let requested_w = if self.width.is_finite() { self.width } else { 380.0 };
+        let requested_w = if self.width.is_finite() {
+            self.width
+        } else {
+            380.0
+        };
         let width = requested_w.clamp(min_w, max_w);
         let mut action = None;
         let frame = egui::Frame::new()
@@ -2759,15 +2872,12 @@ impl ContentDialog {
             .frame(frame)
             .show(ctx, |ui| {
                 ui.set_width(width);
-                let (header_rect, header_response) = ui.allocate_exact_size(vec2(width, 54.0), Sense::hover());
+                let (header_rect, header_response) =
+                    ui.allocate_exact_size(vec2(width, 54.0), Sense::hover());
                 let title_info = dialog_title.clone();
                 let enabled = ui.is_enabled();
                 header_response.widget_info(move || {
-                    egui::WidgetInfo::labeled(
-                        egui::Role::Window,
-                        enabled,
-                        title_info.clone(),
-                    )
+                    egui::WidgetInfo::labeled(egui::Role::Window, enabled, title_info.clone())
                 });
                 let close_rect = egui::Rect::from_center_size(
                     pos2(header_rect.right() - 22.0, header_rect.center().y),
@@ -2779,13 +2889,15 @@ impl ContentDialog {
                     pos2(title_left, header_rect.top()),
                     pos2(title_right, header_rect.bottom()),
                 );
-                ui.painter().with_clip_rect(title_clip.intersect(ui.clip_rect())).text(
-                    pos2(title_left, header_rect.center().y + TEXT_Y_NUDGE),
-                    Align2::LEFT_CENTER,
-                    &dialog_title,
-                    FontId::proportional(20.0),
-                    p.text_primary,
-                );
+                ui.painter()
+                    .with_clip_rect(title_clip.intersect(ui.clip_rect()))
+                    .text(
+                        pos2(title_left, header_rect.center().y + TEXT_Y_NUDGE),
+                        Align2::LEFT_CENTER,
+                        &dialog_title,
+                        FontId::proportional(20.0),
+                        p.text_primary,
+                    );
                 let close_response =
                     ui.interact(close_rect, self.id.with("close_icon"), Sense::click());
                 close_response.widget_info(|| {
@@ -2815,7 +2927,9 @@ impl ContentDialog {
                     .inner_margin(Margin::symmetric(20, 12))
                     .show(ui, |ui| {
                         ui.set_min_width((width - 40.0).max(0.0));
-                        ui.add(egui::Label::new(egui::RichText::new(self.content).size(14.0)).wrap());
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(self.content).size(14.0)).wrap(),
+                        );
                         ui.add_space(12.0);
                     });
                 ui.painter().line_segment(
@@ -2891,7 +3005,6 @@ impl ContentDialogResponse {
     }
 }
 
-
 /// Determinate (`Some`) or indeterminate (`None`) circular progress indicator.
 ///
 /// # Examples
@@ -2953,8 +3066,11 @@ impl Widget for ProgressRing {
             (2.4, 2.0)
         };
         let radius = (self.size * 0.5 - stroke_w * 0.75).max(1.0);
-        ui.painter()
-            .circle_stroke(rect.center(), radius, Stroke::new(track_w, p.control_border));
+        ui.painter().circle_stroke(
+            rect.center(),
+            radius,
+            Stroke::new(track_w, p.control_border),
+        );
         let points = (0..=28)
             .map(|i| {
                 let angle = start + sweep * (i as f32 / 28.0);
@@ -3002,9 +3118,11 @@ pub fn navigation_item(
     } else {
         Color32::TRANSPARENT
     };
-    let shrink_pad = vec2(4.0f32.min(rect.width() * 0.5), 2.0f32.min(rect.height() * 0.5));
-    ui.painter()
-        .rect_filled(rect.shrink2(shrink_pad), 4, fill);
+    let shrink_pad = vec2(
+        4.0f32.min(rect.width() * 0.5),
+        2.0f32.min(rect.height() * 0.5),
+    );
+    ui.painter().rect_filled(rect.shrink2(shrink_pad), 4, fill);
     let selection_t = ui
         .ctx()
         .animate_bool_responsive(response.id.with("selected"), selected);
@@ -3036,12 +3154,7 @@ pub fn navigation_item(
         );
     }
     response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::Role::Button,
-            ui.is_enabled(),
-            selected,
-            &label,
-        )
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &label)
     });
     response
 }
@@ -3139,7 +3252,11 @@ impl Widget for TriStateCheckBox<'_> {
                 .size()
                 .x
         };
-        let width = if self.label.is_empty() { 24.0 } else { 28.0 + text_w + 4.0 };
+        let width = if self.label.is_empty() {
+            24.0
+        } else {
+            28.0 + text_w + 4.0
+        };
         let (rect, mut response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
         if response.clicked() {
             *self.value = match *self.value {
@@ -3244,15 +3361,22 @@ impl Widget for FluentCheckBox<'_> {
                 .size()
                 .x
         };
-        let width = if self.label.is_empty() { 32.0 } else { 28.0 + text_w + 4.0 };
+        let width = if self.label.is_empty() {
+            32.0
+        } else {
+            28.0 + text_w + 4.0
+        };
         let (rect, mut response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
         if response.clicked() {
             *self.checked = !*self.checked;
             response.mark_changed();
         }
-        let box_center = if self.label.is_empty() { rect.center() } else { pos2(rect.left() + 10.0, rect.center().y) };
-        let box_rect =
-            Rect::from_center_size(box_center, vec2(20.0, 20.0));
+        let box_center = if self.label.is_empty() {
+            rect.center()
+        } else {
+            pos2(rect.left() + 10.0, rect.center().y)
+        };
+        let box_rect = Rect::from_center_size(box_center, vec2(20.0, 20.0));
         let selected = *self.checked;
         ui.painter().rect(
             box_rect,
@@ -3278,12 +3402,7 @@ impl Widget for FluentCheckBox<'_> {
             p.text_primary,
         );
         response.widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::Role::CheckBox,
-                ui.is_enabled(),
-                selected,
-                &self.label,
-            )
+            egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), selected, &self.label)
         });
         response
     }
@@ -3333,14 +3452,22 @@ impl<T: PartialEq + Clone> Widget for FluentRadioButton<'_, T> {
                 .size()
                 .x
         };
-        let width = if self.label.is_empty() { 32.0 } else { 28.0 + text_w + 4.0 };
+        let width = if self.label.is_empty() {
+            32.0
+        } else {
+            28.0 + text_w + 4.0
+        };
         let (rect, mut response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
         let selected = *self.current == self.value;
         if response.clicked() && !selected {
             *self.current = self.value.clone();
             response.mark_changed();
         }
-        let radio_center = if self.label.is_empty() { rect.center() } else { pos2(rect.left() + 10.0, rect.center().y) };
+        let radio_center = if self.label.is_empty() {
+            rect.center()
+        } else {
+            pos2(rect.left() + 10.0, rect.center().y)
+        };
         let radius = 10.0;
         ui.painter().circle(
             radio_center,
@@ -3498,12 +3625,12 @@ impl<'a> InfoBar<'a> {
         }
         let text_left = rect.left() + if self.icon_visible { 48.0 } else { 16.0 };
         let text_right = (rect.right() - if self.closable { 42.0 } else { 16.0 }).max(text_left);
-        let text_clip = egui::Rect::from_min_max(
-            pos2(text_left, rect.top()),
-            pos2(text_right, rect.bottom()),
-        );
+        let text_clip =
+            egui::Rect::from_min_max(pos2(text_left, rect.top()), pos2(text_right, rect.bottom()));
         let info_text = format!("{}: {}", self.title, self.message);
-        let text_painter = ui.painter().with_clip_rect(text_clip.intersect(ui.clip_rect()));
+        let text_painter = ui
+            .painter()
+            .with_clip_rect(text_clip.intersect(ui.clip_rect()));
         text_painter.text(
             pos2(text_left, rect.top() + 19.0),
             Align2::LEFT_CENTER,
@@ -3521,11 +3648,7 @@ impl<'a> InfoBar<'a> {
         let mut response = response;
         let enabled = ui.is_enabled();
         response.widget_info(move || {
-            egui::WidgetInfo::labeled(
-                egui::Role::Unknown,
-                enabled,
-                info_text.clone(),
-            )
+            egui::WidgetInfo::labeled(egui::Role::Unknown, enabled, info_text.clone())
         });
         let mut close_clicked = false;
         if self.closable {
@@ -3676,9 +3799,11 @@ pub fn navigation_child_item(ui: &mut Ui, label: impl Into<String>, selected: bo
     } else {
         Color32::TRANSPARENT
     };
-    let shrink_pad = vec2(4.0f32.min(rect.width() * 0.5), 2.0f32.min(rect.height() * 0.5));
-    ui.painter()
-        .rect_filled(rect.shrink2(shrink_pad), 4, fill);
+    let shrink_pad = vec2(
+        4.0f32.min(rect.width() * 0.5),
+        2.0f32.min(rect.height() * 0.5),
+    );
+    ui.painter().rect_filled(rect.shrink2(shrink_pad), 4, fill);
     let selection_t = ui
         .ctx()
         .animate_bool_responsive(response.id.with("selected"), selected);
@@ -3692,10 +3817,8 @@ pub fn navigation_child_item(ui: &mut Ui, label: impl Into<String>, selected: bo
     let text_left = rect.left() + 52.0;
     let text_right = (rect.right() - 14.0).max(text_left);
     if text_right > text_left {
-        let text_clip = Rect::from_min_max(
-            pos2(text_left, rect.top()),
-            pos2(text_right, rect.bottom()),
-        );
+        let text_clip =
+            Rect::from_min_max(pos2(text_left, rect.top()), pos2(text_right, rect.bottom()));
         ui.painter().with_clip_rect(text_clip).text(
             pos2(text_left, rect.center().y + TEXT_Y_NUDGE),
             Align2::LEFT_CENTER,
@@ -3739,9 +3862,11 @@ pub fn navigation_branch_item(
     } else {
         Color32::TRANSPARENT
     };
-    let shrink_pad = vec2(4.0f32.min(rect.width() * 0.5), 2.0f32.min(rect.height() * 0.5));
-    ui.painter()
-        .rect_filled(rect.shrink2(shrink_pad), 4, fill);
+    let shrink_pad = vec2(
+        4.0f32.min(rect.width() * 0.5),
+        2.0f32.min(rect.height() * 0.5),
+    );
+    ui.painter().rect_filled(rect.shrink2(shrink_pad), 4, fill);
     let selection_t = ui
         .ctx()
         .animate_bool_responsive(response.id.with("selected"), selected);
@@ -3755,10 +3880,8 @@ pub fn navigation_branch_item(
     let text_left = rect.left() + 52.0;
     let text_right = (rect.right() - 32.0).max(text_left);
     if text_right > text_left {
-        let text_clip = Rect::from_min_max(
-            pos2(text_left, rect.top()),
-            pos2(text_right, rect.bottom()),
-        );
+        let text_clip =
+            Rect::from_min_max(pos2(text_left, rect.top()), pos2(text_right, rect.bottom()));
         ui.painter().with_clip_rect(text_clip).text(
             pos2(text_left, rect.center().y + TEXT_Y_NUDGE),
             Align2::LEFT_CENTER,
@@ -3965,7 +4088,9 @@ pub fn setting_row(
                         let text_w = (width - 370.0).clamp(180.0, (width - 200.0).max(180.0));
                         let (text_rect, _) =
                             ui.allocate_exact_size(vec2(text_w, 68.0), Sense::hover());
-                        let text_painter = ui.painter().with_clip_rect(text_rect.intersect(ui.clip_rect()));
+                        let text_painter = ui
+                            .painter()
+                            .with_clip_rect(text_rect.intersect(ui.clip_rect()));
                         text_painter.text(
                             pos2(text_rect.left(), text_rect.center().y - 9.0 + TEXT_Y_NUDGE),
                             Align2::LEFT_CENTER,
@@ -4021,9 +4146,9 @@ pub fn animated_page<R>(
         ui.ctx().animate_value_with_time(id, 0.0, 0.0);
     }
     ui.data_mut(|d| d.insert_temp(rev_id, revision));
-    let progress =
-        ui.ctx()
-            .animate_value_with_time(id, 1.0, ui.style().animation_time.max(0.001));
+    let progress = ui
+        .ctx()
+        .animate_value_with_time(id, 1.0, ui.style().animation_time.max(0.001));
     let distance = (1.0 - progress).clamp(0.0, 1.0);
     ui.scope(|ui| {
         ui.multiply_opacity(1.0 - distance * 0.35);
@@ -4093,7 +4218,9 @@ impl Toast {
     /// assert!(matches!(theme, fluent_egui::winui::FluentTheme::Light));
     /// ```
     pub fn show(self, ctx: &egui::Context, theme: FluentTheme, visible: bool) -> Option<Response> {
-        let base_id = self.id_salt.unwrap_or_else(|| egui::Id::unique("fluent_toast"));
+        let base_id = self
+            .id_salt
+            .unwrap_or_else(|| egui::Id::unique("fluent_toast"));
         let id = base_id.with((&self.title, &self.message));
         let t = ctx.animate_bool_with_time(id, visible, 0.20);
         if t <= 0.001 {
@@ -4124,7 +4251,10 @@ impl Toast {
                                     .color(ui_palette(ui).accent),
                             );
                             ui.vertical(|ui| {
-                                ui.add(egui::Label::new(egui::RichText::new(&self.title).strong()).wrap());
+                                ui.add(
+                                    egui::Label::new(egui::RichText::new(&self.title).strong())
+                                        .wrap(),
+                                );
                                 ui.add(
                                     egui::Label::new(
                                         egui::RichText::new(&self.message)
@@ -4136,15 +4266,14 @@ impl Toast {
                             });
                         });
                     });
-                let toast_resp =
-                    ui.interact(frame_response.response.rect, id.with("toast_card"), Sense::click());
+                let toast_resp = ui.interact(
+                    frame_response.response.rect,
+                    id.with("toast_card"),
+                    Sense::click(),
+                );
                 let info_label = toast_info_text.clone();
                 toast_resp.widget_info(move || {
-                    egui::WidgetInfo::labeled(
-                        egui::Role::Unknown,
-                        true,
-                        info_label.clone(),
-                    )
+                    egui::WidgetInfo::labeled(egui::Role::Unknown, true, info_label.clone())
                 });
                 toast_resp
             });
@@ -4320,7 +4449,8 @@ mod tests {
         let mut open = false;
         let _ = ctx.run_ui(Default::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let group = NavigationGroup::new("test_nav", &mut open, FluentIcon::Folder, "Folder");
+                let group =
+                    NavigationGroup::new("test_nav", &mut open, FluentIcon::Folder, "Folder");
                 let resp = group.show(ui, |ui| {
                     ui.label("Child");
                 });
@@ -4433,9 +4563,12 @@ mod tests {
                 ui.add_sized(vec2(10.0, 10.0), ToggleSwitch::new(&mut toggle_val));
 
                 // 3. Flyout with 40px width
-                FlyoutButton::new("T", "S").icon(FluentIcon::Add).width(40.0).show(ui, |ui| {
-                    ui.label("Content");
-                });
+                FlyoutButton::new("T", "S")
+                    .icon(FluentIcon::Add)
+                    .width(40.0)
+                    .show(ui, |ui| {
+                        ui.label("Content");
+                    });
 
                 // 4. setting_row with 680px width
                 ui.set_width(680.0);
@@ -4516,4 +4649,3 @@ mod tests {
         });
     }
 }
-
