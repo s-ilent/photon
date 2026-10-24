@@ -130,13 +130,27 @@ impl app::PhotonApp {
         };
         let galley = ui
             .painter()
-            .layout_no_wrap(card.caption.clone(), font, text_color);
+            .layout_no_wrap(card.caption.clone(), font.clone(), text_color);
         let pos = egui::pos2(
             rect.right() - CARD_PADDING - galley.size().x,
             rect.top() + 6.0,
         );
         ui.painter()
             .galley(pos, galley, egui::Color32::TRANSPARENT);
+
+        // The sub-image's resolution, bottom-left, same treatment as the
+        // caption (mirrored offsets).
+        let size_galley = ui.painter().layout_no_wrap(
+            format!("{}x{}", card.size.0, card.size.1),
+            font,
+            text_color,
+        );
+        let size_pos = egui::pos2(
+            rect.left() + CARD_PADDING,
+            rect.bottom() - 6.0 - size_galley.size().y,
+        );
+        ui.painter()
+            .galley(size_pos, size_galley, egui::Color32::TRANSPARENT);
 
         if response.clicked() {
             self.card_clicked(card);

@@ -65,6 +65,10 @@ pub(crate) struct SubImageCard {
     pub kind: SubImageKind,
     pub index: usize,
     pub caption: String,
+    /// The sub-image's pixel dimensions, drawn in the card's bottom-left
+    /// corner: mip levels and ICO pages shrink per entry, frames and layers
+    /// carry the image's own size.
+    pub size: (u32, u32),
 }
 
 /// The caption in a card's top-right corner; wording per the design brief.
@@ -84,14 +88,17 @@ pub(crate) fn caption(kind: SubImageKind, index: usize, is_cubemap: bool) -> Str
 }
 
 /// The card list for the displayed image. Families appear only when they hold
-/// more than one sub-image, so a still shows no cards at all. Pure; tested.
+/// more than one sub-image, so a still shows no cards at all. `dims` is the
+/// mip-0 / frame size the mip and frame/layer cards derive theirs from. Pure;
+/// tested.
 pub(crate) fn build_cards(
     is_animation: bool,
     frames: usize,
     layers: usize,
     is_cubemap: bool,
     mips: Option<usize>,
-    pages: usize,
+    pages: &[ico::IcoEntry],
+    dims: (u32, u32),
 ) -> Vec<SubImageCard> {
     let mut cards = Vec::new();
     if is_animation && frames > 1 {
@@ -100,6 +107,7 @@ pub(crate) fn build_cards(
                 kind: SubImageKind::Frame,
                 index,
                 caption: caption(SubImageKind::Frame, index, false),
+                size: dims,
             });
         }
     }
@@ -109,6 +117,7 @@ pub(crate) fn build_cards(
                 kind: SubImageKind::Layer,
                 index,
                 caption: caption(SubImageKind::Layer, index, is_cubemap),
+                size: dims,
             });
         }
     }
@@ -118,15 +127,17 @@ pub(crate) fn build_cards(
                 kind: SubImageKind::Mip,
                 index,
                 caption: caption(SubImageKind::Mip, index, false),
+                size: ((dims.0 >> index).max(1), (dims.1 >> index).max(1)),
             });
         }
     }
-    if pages > 1 {
-        for index in 0..pages {
+    if pages.len() > 1 {
+        for (index, entry) in pages.iter().enumerate() {
             cards.push(SubImageCard {
                 kind: SubImageKind::Page,
                 index,
                 caption: caption(SubImageKind::Page, index, false),
+                size: (entry.width, entry.height),
             });
         }
     }
@@ -232,8 +243,9 @@ impl PhotonApp {
             frames,
             layers,
             image.is_cubemap,
-            info.and_then(|(m, _)| m),
-            info.map(|(_, p)| p).unwrap_or(0),
+            info.and_then(|info| info.mips),
+            info.map(|info| info.pages.as_slice()).unwrap_or(&[]),
+            image.dims(),
         )
     }
 
@@ -252,14 +264,14 @@ impl PhotonApp {
             })
     }
 
-    /// `(mip count, page count)` for the current target, `None` while the
-    /// probe has not reported (or reports for another path).
-    fn current_subimage_info(&self) -> Option<(Option<usize>, usize)> {
+    /// The sub-image probe for the current target, `None` while the probe has
+    /// not reported (or reports for another path).
+    fn current_subimage_info(&self) -> Option<&SubimageInfo> {
         let (path, info) = self.subimage_info.as_ref()?;
         if self.target_path.as_ref() != Some(path) {
             return None;
         }
-        Some((info.mips, info.pages.len()))
+        Some(info)
     }
 
     /// Drop every sidebar card/thumb state; called when the target changes
@@ -674,15 +686,24 @@ mod tests {
         assert_eq!(caption(SubImageKind::Page, 9, false), "[page] 10");
     }
 
+    /// A three-entry page directory, as the ICO probe reports it.
+    fn sample_pages() -> Vec<ico::IcoEntry> {
+        vec![
+            ico::IcoEntry { width: 16, height: 16, bpp: 32, length: 1, offset: 1 },
+            ico::IcoEntry { width: 32, height: 32, bpp: 32, length: 1, offset: 1 },
+            ico::IcoEntry { width: 256, height: 256, bpp: 32, length: 1, offset: 1 },
+        ]
+    }
+
     #[test]
     fn a_still_single_image_has_no_cards() {
-        assert!(build_cards(false, 1, 1, false, None, 1).is_empty());
-        assert!(build_cards(false, 1, 1, false, Some(1), 1).is_empty());
+        assert!(build_cards(false, 1, 1, false, None, &[], (64, 64)).is_empty());
+        assert!(build_cards(false, 1, 1, false, Some(1), &[], (64, 64)).is_empty());
     }
 
     #[test]
     fn animation_frames_make_frame_cards() {
-        let cards = build_cards(true, 4, 1, false, None, 1);
+        let cards = build_cards(true, 4, 1, false, None, &[], (128, 64));
         assert_eq!(
             cards,
             (0..4)
@@ -690,6 +711,7 @@ mod tests {
                     kind: SubImageKind::Frame,
                     index,
                     caption: caption(SubImageKind::Frame, index, false),
+                    size: (128, 64),
                 })
                 .collect::<Vec<_>>()
         );
@@ -697,17 +719,17 @@ mod tests {
 
     #[test]
     fn cubemap_faces_and_array_layers_make_layer_cards() {
-        let cards = build_cards(false, 1, 6, true, None, 1);
+        let cards = build_cards(false, 1, 6, true, None, &[], (512, 512));
         assert_eq!(cards.len(), 6);
         assert_eq!(cards[1].caption, "[cubemap orientation] -X");
-        let cards = build_cards(false, 1, 3, false, None, 1);
+        let cards = build_cards(false, 1, 3, false, None, &[], (512, 512));
         assert_eq!(cards.len(), 3);
         assert_eq!(cards[2].caption, "[array layer] 03");
     }
 
     #[test]
     fn dds_layers_and_mips_both_become_cards() {
-        let cards = build_cards(false, 1, 2, true, Some(4), 1);
+        let cards = build_cards(false, 1, 2, true, Some(4), &[], (512, 256));
         assert_eq!(cards.len(), 6);
         assert_eq!(cards[0].kind, SubImageKind::Layer);
         assert_eq!(cards[2].kind, SubImageKind::Mip);
@@ -715,8 +737,32 @@ mod tests {
     }
 
     #[test]
+    fn card_sizes_follow_their_family() {
+        // Frames and layers carry the image's own size.
+        let cards = build_cards(true, 2, 2, false, None, &[], (128, 64));
+        assert_eq!(cards[0].size, (128, 64));
+        assert_eq!(cards[2].size, (128, 64));
+        // Mip levels halve, never below 1x1.
+        let cards = build_cards(false, 1, 1, false, Some(4), &[], (512, 256));
+        assert_eq!(cards[0].size, (512, 256));
+        assert_eq!(cards[1].size, (256, 128));
+        assert_eq!(cards[2].size, (128, 64));
+        assert_eq!(cards[3].size, (64, 32));
+        // A 1x1 base image keeps every mip at 1x1.
+        let cards = build_cards(false, 1, 1, false, Some(3), &[], (1, 1));
+        assert!(cards.iter().all(|card| card.size == (1, 1)));
+        // ICO pages carry their entry's directory size.
+        let pages = sample_pages();
+        let cards = build_cards(false, 1, 1, false, None, &pages, (256, 256));
+        assert_eq!(cards[0].size, (16, 16));
+        assert_eq!(cards[1].size, (32, 32));
+        assert_eq!(cards[2].size, (256, 256));
+    }
+
+    #[test]
     fn ico_pages_make_page_cards() {
-        let cards = build_cards(false, 1, 1, false, None, 3);
+        let pages = sample_pages();
+        let cards = build_cards(false, 1, 1, false, None, &pages, (256, 256));
         assert_eq!(cards.len(), 3);
         assert_eq!(cards[0].caption, "[page] 01");
     }
@@ -724,8 +770,10 @@ mod tests {
     #[test]
     fn a_single_sub_image_family_stays_cardless() {
         // A still animation-less image with one layer, mip and page.
-        assert!(build_cards(true, 1, 1, false, None, 1).is_empty());
-        assert!(build_cards(false, 1, 1, false, Some(1), 1).is_empty());
+        assert!(build_cards(true, 1, 1, false, None, &[], (64, 64)).is_empty());
+        assert!(build_cards(false, 1, 1, false, Some(1), &[], (64, 64)).is_empty());
+        let one = [ico::IcoEntry { width: 32, height: 32, bpp: 32, length: 1, offset: 1 }];
+        assert!(build_cards(false, 1, 1, false, None, &one, (64, 64)).is_empty());
     }
 
     #[test]
@@ -810,6 +858,7 @@ mod tests {
             kind: SubImageKind::Frame,
             index: 1,
             caption: String::new(),
+            size: (0, 0),
         });
         match rx.try_recv() {
             Ok(crate::app::WorkerMessage::AnimationFetch { target, .. }) => assert_eq!(target, 1),
@@ -831,6 +880,7 @@ mod tests {
             kind: SubImageKind::Mip,
             index: 3,
             caption: String::new(),
+            size: (0, 0),
         });
         assert_eq!(app.current_mip, 3);
         assert_eq!(app.display_request, Some((SubImageKind::Mip, 3)));
@@ -844,6 +894,7 @@ mod tests {
             kind: SubImageKind::Mip,
             index: 3,
             caption: String::new(),
+            size: (0, 0),
         });
         assert!(rx.try_recv().is_err());
 
@@ -868,6 +919,7 @@ mod tests {
             kind: SubImageKind::Mip,
             index: 0,
             caption: String::new(),
+            size: (0, 0),
         });
         assert_eq!(app.current_mip, 0);
         assert!(app.display_request.is_none());
@@ -884,6 +936,7 @@ mod tests {
             kind: SubImageKind::Page,
             index: 1,
             caption: String::new(),
+            size: (0, 0),
         });
         assert_eq!(app.current_page, Some(1));
         match rx.try_recv() {
@@ -913,6 +966,7 @@ mod tests {
                 kind: SubImageKind::Page,
                 index,
                 caption: String::new(),
+            size: (0, 0),
             })
         };
         assert!(selected(&app, 2), "the decoder's best entry is highlighted");
@@ -993,11 +1047,13 @@ mod tests {
             kind: SubImageKind::Layer,
             index: 3,
             caption: String::new(),
+            size: (0, 0),
         }));
         assert!(!app.card_selected(&SubImageCard {
             kind: SubImageKind::Layer,
             index: 0,
             caption: String::new(),
+            size: (0, 0),
         }));
     }
 }
