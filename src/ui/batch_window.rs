@@ -149,6 +149,22 @@ fn operation_label(op: &ImageOp) -> String {
 
 /// Plain-text status for one row: Success / Skipped / Failed, uncoloured, as
 /// the rest of the project keeps status text.
+/// What the per-file status cell draws: a font glyph by name, or the
+/// token-drawn minus for "skipped" (the font's minus codepoints are
+/// scrambled).
+enum StatusMark {
+    Glyph(&'static str),
+    Minus,
+}
+
+fn status_mark(status: &Option<FileStatus>) -> StatusMark {
+    match status {
+        Some(FileStatus::Success) => StatusMark::Glyph("CheckMark"),
+        Some(FileStatus::Failed(_)) => StatusMark::Glyph("ChromeClose"),
+        _ => StatusMark::Minus,
+    }
+}
+
 fn status_label(status: &Option<FileStatus>) -> String {
     match status {
         None => "-".to_string(),
@@ -566,12 +582,23 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
                         });
                         row.col(|ui| {
                             let status = batch.statuses.get(index).unwrap_or(&None);
-                            let (icon, color) = status_icon(&theme::palette(ui.ctx()), status);
+                            let palette = theme::palette(ui.ctx());
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.label(egui::RichText::new(icon).color(color))
-                                        .on_hover_text(status_label(status));
+                                    match status_mark(status) {
+                                        StatusMark::Glyph(name) => {
+                                            ui.label(
+                                                egui::RichText::new(icons::text(name))
+                                                    .color(if matches!(status, Some(FileStatus::Failed(_))) { palette.error } else { palette.fg }),
+                                            )
+                                            .on_hover_text(status_label(status));
+                                        }
+                                        StatusMark::Minus => {
+                                            crate::ui::widgets::minus_line(ui, palette.subdued)
+                                                .on_hover_text(status_label(status));
+                                        }
+                                    }
                                 },
                             );
                         });
@@ -670,11 +697,11 @@ fn rename_status_cell(ui: &mut egui::Ui, status: Option<&RenameStatus>) {
                 .on_hover_text("Renamed");
         }
         Some(RenameStatus::Unchanged) => {
-            ui.label(egui::RichText::new(icons::text("SubtractBold")).color(palette.subdued))
+            crate::ui::widgets::minus_line(ui, palette.subdued)
                 .on_hover_text("Unchanged");
         }
         Some(RenameStatus::Failed(error)) => {
-            ui.label(egui::RichText::new(icons::text("ErrorBadge")).color(palette.error))
+            ui.label(egui::RichText::new(icons::text("ChromeClose")).color(palette.error))
                 .on_hover_text(error);
         }
     }
@@ -1218,19 +1245,6 @@ fn add_step_dialog(ctx: &egui::Context, batch: &mut BatchState) {
         batch.add_step_open = false;
     }
 }
-/// The per-file outcome as a status-bar icon (text on hover).
-fn status_icon(
-    palette: &theme::Palette,
-    status: &Option<FileStatus>,
-) -> (&'static str, egui::Color32) {
-    match status {
-        None => ("SubtractBold", palette.subdued),
-        Some(FileStatus::Success) => ("CheckMark", palette.fg),
-        Some(FileStatus::Skipped(_)) => ("SubtractBold", palette.subdued),
-        Some(FileStatus::Failed(_)) => ("ErrorBadge", palette.error),
-    }
-}
-
 /// The operation chain as editable recipe text — the same serialisation the
 /// command line takes. Edits re-parse into the chain live; a parse error is
 /// shown and leaves the chain untouched. Ctrl+C/V belong to the field (the
@@ -1494,25 +1508,23 @@ mod tests {
     }
 
     #[test]
-    fn status_icon_glyph_and_color_for_all_four_states() {
-        let palette = theme::Palette::dracula_dark();
-        let (icon_none, color_none) = status_icon(&palette, &None);
-        assert_eq!(icon_none, "SubtractBold");
-        assert_eq!(color_none, palette.subdued);
-
-        let (icon_ok, color_ok) = status_icon(&palette, &Some(FileStatus::Success));
-        assert_eq!(icon_ok, "CheckMark");
-        assert_eq!(color_ok, palette.fg);
-
-        let (icon_skip, color_skip) =
-            status_icon(&palette, &Some(FileStatus::Skipped("exists".to_string())));
-        assert_eq!(icon_skip, "SubtractBold");
-        assert_eq!(color_skip, palette.subdued);
-
-        let (icon_fail, color_fail) =
-            status_icon(&palette, &Some(FileStatus::Failed("boom".to_string())));
-        assert_eq!(icon_fail, "ErrorBadge");
-        assert_eq!(color_fail, palette.error);
+    fn status_mark_matches_all_four_states() {
+        assert!(matches!(
+            status_mark(&None),
+            StatusMark::Minus
+        ));
+        assert!(matches!(
+            status_mark(&Some(FileStatus::Skipped("exists".to_string()))),
+            StatusMark::Minus
+        ));
+        assert!(matches!(
+            status_mark(&Some(FileStatus::Success)),
+            StatusMark::Glyph("CheckMark")
+        ));
+        assert!(matches!(
+            status_mark(&Some(FileStatus::Failed("boom".to_string()))),
+            StatusMark::Glyph("ChromeClose")
+        ));
     }
 
     #[test]

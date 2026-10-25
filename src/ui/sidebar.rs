@@ -199,8 +199,7 @@ fn file_type_icon(path: &std::path::Path) -> &'static str {
         .map(|e| e.to_ascii_lowercase())
         .as_deref()
     {
-        Some("png") => "Picture",
-        Some("jpg") | Some("jpeg") => "Photo",
+        Some("png") | Some("jpg") | Some("jpeg") => "Picture",
         Some("dds") => "Library",
         Some("hdr") | Some("exr") => "Brightness",
         _ => "Document",

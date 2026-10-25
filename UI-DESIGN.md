@@ -180,9 +180,13 @@ cannot honour Photon's rules below, a token-drawn equivalent in
 - Keycaps show shortcut chords (one cap per `+` part); chips show compact
   state readouts. Both draw only tokens.
 - Icons are Fluent catalog glyphs resolved **by name** (`app::icons`,
-  `widgets::icon_button`) — never the `FluentIcon` enum, whose non-Windows
-  codepoint arms draw different shapes for several names. A change of icon
-  is judged on the `icon_sheet.png` render check.
+  `widgets::icon_button`) and restricted to names **visually verified** on
+  the `icon_sheet.png` render check — the CrossPlatform icon font fills many
+  codepoints with unrelated glyphs, so cmap membership proves nothing. There
+  is no working left-pointing or warning/question glyph: left chevrons are
+  mirrored `ChevronRight`s, and the "?" (unsupported format) and "−"
+  (skipped) marks are token-drawn (`widgets::question_badge`, `minus_line`).
+  Icon-pick changes are judged by reading the sheet, not by name.
 - Font size changes go through Settings, which re-applies the active theme.
 
 ## 8. Verification

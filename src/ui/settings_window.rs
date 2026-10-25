@@ -115,64 +115,85 @@ impl app::PhotonApp {
     /// Theme, fonts, and the sidebar's placement.
     fn general_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         crate::ui::widgets::settings_card(ui, "Theme", |ui| {
-            let rows = [
-                ("Appearance", "Light or dark chrome."),
-                ("Palette", "The colour family; System reads the OS theme."),
-                ("Font size", "Chrome text size."),
-            ];
-            for (index, (title, desc)) in rows.iter().enumerate() {
-                if index > 0 {
-                    crate::ui::widgets::settings_separator(ui);
-                }
-                match index {
-                    0 => {
-                        crate::ui::widgets::setting_row(ui, title, Some(desc), 180.0, |ui| {
-                            let before = self.settings.appearance;
-                            fluent_combo_box("appearance", self.settings.appearance.label())
-                                .show_ui(ui, |ui| {
-                                    for appearance in app::Appearance::ALL {
-                                        crate::ui::widgets::combo_row(
-                                            ui,
-                                            &mut self.settings.appearance,
-                                            appearance,
-                                            appearance.label(),
-                                        );
-                                    }
-                                });
-                            if self.settings.appearance != before {
-                                self.apply_current_theme(ctx);
+            crate::ui::widgets::setting_row(
+                ui,
+                "Appearance",
+                Some("Light or dark chrome."),
+                180.0,
+                |ui| {
+                    let before = self.settings.appearance;
+                    fluent_combo_box("appearance", self.settings.appearance.label()).show_ui(
+                        ui, |ui| {
+                            for appearance in app::Appearance::ALL {
+                                crate::ui::widgets::combo_row(
+                                    ui,
+                                    &mut self.settings.appearance,
+                                    appearance,
+                                    appearance.label(),
+                                );
                             }
-                        })
+                        },
+                    );
+                    if self.settings.appearance != before {
+                        self.apply_current_theme(ctx);
                     }
-                    1 => crate::ui::widgets::setting_row(ui, title, Some(desc), 180.0, |ui| {
-                        let before = self.settings.palette;
-                        fluent_combo_box("palette", self.settings.palette.label()).show_ui(
-                            ui,
-                            |ui| {
-                                for palette in app::PaletteFamily::ALL {
-                                    crate::ui::widgets::combo_row(
-                                        ui,
-                                        &mut self.settings.palette,
-                                        palette,
-                                        palette.label(),
-                                    );
-                                }
-                            },
-                        );
-                        if self.settings.palette != before {
-                            self.apply_current_theme(ctx);
-                        }
-                    }),
-                    _ => crate::ui::widgets::setting_row(ui, title, Some(desc), 180.0, |ui| {
-                        let font_size =
-                            ui.add(egui::Slider::new(&mut self.settings.font_size, 10.0..=60.0));
-                        if font_size.changed() && self.settings.font_size != self.last_font_size {
-                            self.last_font_size = self.settings.font_size;
-                            self.apply_current_theme(ctx);
-                        }
-                    }),
+                },
+            );
+            crate::ui::widgets::settings_separator(ui);
+            crate::ui::widgets::setting_row(
+                ui,
+                "Palette",
+                Some("The colour family; System reads the OS theme."),
+                180.0,
+                |ui| {
+                    let before = self.settings.palette;
+                    fluent_combo_box("palette", self.settings.palette.label()).show_ui(
+                        ui, |ui| {
+                            for palette in app::PaletteFamily::ALL {
+                                crate::ui::widgets::combo_row(
+                                    ui,
+                                    &mut self.settings.palette,
+                                    palette,
+                                    palette.label(),
+                                );
+                            }
+                        },
+                    );
+                    if self.settings.palette != before {
+                        self.apply_current_theme(ctx);
+                    }
+                },
+            );
+            crate::ui::widgets::settings_separator(ui);
+            // Full-width block: a side column clips the slider once the value
+            // box and the bar no longer fit at the user's font size.
+            crate::ui::widgets::setting_block(ui, "Font size", Some("Chrome text size."), |ui| {
+                // Explicit bar width: the default slider_width minus the
+                // value box goes negative at large fonts and the track
+                // disappears. The rail paints in inactive.bg_fill, which the
+                // palette sets to `surface` — the card's own fill — so scope
+                // it to `well` here or the track is invisible on cards.
+                let palette = crate::app::theme::palette(ui.ctx());
+                ui.spacing_mut().slider_width = (ui.available_width() - 88.0).max(60.0);
+                let font_size = ui
+                    .scope(|ui| {
+                        ui.visuals_mut().widgets.inactive.bg_fill = palette.well;
+                        ui.add(egui::Slider::new(
+                            &mut self.settings.font_size,
+                            10.0..=60.0,
+                        ))
+                    })
+                    .inner;
+                // Apply on release, not per drag tick: the re-layout under a
+                // held pointer moves the slider and the value runs away. A
+                // typed value (no drag) applies directly.
+                let released =
+                    font_size.drag_stopped() || (font_size.changed() && !font_size.dragged());
+                if released && self.settings.font_size != self.last_font_size {
+                    self.last_font_size = self.settings.font_size;
+                    self.apply_current_theme(ctx);
                 }
-            }
+            });
         });
         ui.add_space(10.0);
         crate::ui::widgets::settings_card(ui, "File list", |ui| {
@@ -234,7 +255,6 @@ impl app::PhotonApp {
 
     /// How images meet the viewport.
     fn view_page(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
         crate::ui::widgets::settings_card(ui, "Opening images", |ui| {
             let rows = [
                 (
@@ -372,20 +392,24 @@ impl app::PhotonApp {
         });
         ui.add_space(10.0);
         crate::ui::widgets::settings_card(ui, "HDR", |ui| {
+            // The rail needs a contrast fill on cards (see General → Font size).
+            let palette = crate::app::theme::palette(ui.ctx());
             crate::ui::widgets::setting_row(
                 ui,
                 "Exposure (EV)",
                 Some("Applied to float sources before the tonemap."),
                 220.0,
                 |ui| {
-                    let _ = &ctx;
-                    ui.add(
-                        egui::Slider::new(
-                            &mut self.settings.exposure,
-                            crate::app::EXPOSURE_RANGE.clone(),
-                        )
-                        .fixed_decimals(2),
-                    );
+                    ui.scope(|ui| {
+                        ui.visuals_mut().widgets.inactive.bg_fill = palette.well;
+                        ui.add(
+                            egui::Slider::new(
+                                &mut self.settings.exposure,
+                                crate::app::EXPOSURE_RANGE.clone(),
+                            )
+                            .fixed_decimals(2),
+                        );
+                    });
                 },
             );
         });
@@ -462,116 +486,153 @@ impl app::PhotonApp {
         }
     }
 
-    /// The per-command shortcut table with its capture flow.
+    /// The per-command shortcut table with its capture flow, as a settings
+    /// card: command title left, keycaps and the edit pair right. While a
+    /// capture is armed it owns the input: main.rs pauses command dispatch
+    /// until the capture resolves. egui-winit rewrites Ctrl+C/X/V into
+    /// clipboard command events, so those keys are only observable here.
     fn shortcuts_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        // Wrap explicitly: the hint must never widen the scroll content and
-        // clip at the window edge. Left-aligned: it is a paragraph, so its
-        // wrapped lines flush left even though the column itself is centred.
-        ui.add(
-            egui::Label::new(
-                "Copy and Paste always answer Ctrl+C/V; rebinding adds or removes an extra key.",
-            )
-            .halign(egui::Align::Min)
-            .wrap(),
-        );
+        crate::ui::widgets::settings_card(ui, "Keyboard", |ui| {
+            let body = egui::TextStyle::Body.resolve(ui.style()).size;
+            let small = egui::TextStyle::Small.resolve(ui.style()).size;
+            let palette = crate::app::theme::palette(ui.ctx());
+            ui.label(
+                egui::RichText::new(
+                    "Copy and Paste always answer Ctrl+C/V; rebinding adds or removes an extra key.",
+                )
+                .size(small)
+                .color(palette.subdued),
+            );
+            ui.add_space(6.0);
 
-        // While a capture is armed, it owns the input: main.rs pauses
-        // command dispatch until the capture resolves. egui-winit
-        // rewrites Ctrl+C/X/V into clipboard command events, so those
-        // keys are only observable as Copy/Cut/Paste here.
-        if let Some(capture) = self.binding_capture {
-            let mut captured = None;
-            let mut cancelled = false;
-            ctx.input(|i| {
-                for event in &i.events {
-                    match *event {
-                        egui::Event::Key {
-                            key: egui::Key::Escape,
-                            pressed: true,
-                            ..
-                        } => {
-                            cancelled = true;
-                            break;
-                        }
-                        egui::Event::Key {
-                            key,
-                            modifiers,
-                            pressed: true,
-                            repeat: false,
-                            ..
-                        } => {
-                            captured = Some(egui::KeyboardShortcut {
+            if let Some(capture) = self.binding_capture {
+                let mut captured = None;
+                let mut cancelled = false;
+                ctx.input(|i| {
+                    for event in &i.events {
+                        match *event {
+                            egui::Event::Key {
+                                key: egui::Key::Escape,
+                                pressed: true,
+                                ..
+                            } => {
+                                cancelled = true;
+                                break;
+                            }
+                            egui::Event::Key {
+                                key,
                                 modifiers,
-                                logical_key: key,
-                            });
-                            break;
+                                pressed: true,
+                                repeat: false,
+                                ..
+                            } => {
+                                captured = Some(egui::KeyboardShortcut {
+                                    modifiers,
+                                    logical_key: key,
+                                });
+                                break;
+                            }
+                            egui::Event::Copy => {
+                                captured = Some(egui::KeyboardShortcut::new(
+                                    egui::Modifiers::COMMAND,
+                                    egui::Key::C,
+                                ));
+                                break;
+                            }
+                            egui::Event::Cut => {
+                                captured = Some(egui::KeyboardShortcut::new(
+                                    egui::Modifiers::COMMAND,
+                                    egui::Key::X,
+                                ));
+                                break;
+                            }
+                            egui::Event::Paste(_) => {
+                                captured = Some(egui::KeyboardShortcut::new(
+                                    egui::Modifiers::COMMAND,
+                                    egui::Key::V,
+                                ));
+                                break;
+                            }
+                            _ => {}
                         }
-                        egui::Event::Copy => {
-                            captured = Some(egui::KeyboardShortcut::new(
-                                egui::Modifiers::COMMAND,
-                                egui::Key::C,
-                            ));
-                            break;
-                        }
-                        egui::Event::Cut => {
-                            captured = Some(egui::KeyboardShortcut::new(
-                                egui::Modifiers::COMMAND,
-                                egui::Key::X,
-                            ));
-                            break;
-                        }
-                        egui::Event::Paste(_) => {
-                            captured = Some(egui::KeyboardShortcut::new(
-                                egui::Modifiers::COMMAND,
-                                egui::Key::V,
-                            ));
-                            break;
-                        }
-                        _ => {}
                     }
+                });
+                if cancelled {
+                    self.binding_capture = None;
+                } else if let Some(shortcut) = captured {
+                    commands::apply_binding_change(&mut self.bindings, capture, Some(shortcut));
+                    self.settings.shortcut_overrides =
+                        commands::binding_overrides(&self.bindings);
+                    self.binding_capture = None;
                 }
-            });
-            if cancelled {
-                self.binding_capture = None;
-            } else if let Some(shortcut) = captured {
-                commands::apply_binding_change(&mut self.bindings, capture, Some(shortcut));
-                self.settings.shortcut_overrides = commands::binding_overrides(&self.bindings);
-                self.binding_capture = None;
             }
-        }
 
-        egui::Grid::new("shortcuts").num_columns(4).show(ui, |ui| {
+            let row_height = (body * 1.6).max(28.0);
             for &command in Command::all() {
-                ui.label(command.label());
-                if self.binding_capture == Some(command) {
-                    ui.label("press a key… (Esc cancels)");
-                } else {
-                    let binding = self
-                        .bindings
-                        .iter()
-                        .find_map(|(c, s)| if *c == command { *s } else { None });
-                    match binding.map(commands::shortcut_to_text) {
-                        Some(text) => crate::ui::widgets::keycap_row(ui, &text),
-                        None => {
-                            ui.label("unbound");
-                        }
-                    }
-                    if ui.add(FluentButton::subtle("Change")).clicked() {
-                        self.binding_capture = Some(command);
-                    }
-                    if ui.add(FluentButton::subtle("Clear")).clicked() {
-                        commands::apply_binding_change(&mut self.bindings, command, None);
-                        self.settings.shortcut_overrides =
-                            commands::binding_overrides(&self.bindings);
-                    }
-                }
-                ui.end_row();
+                crate::ui::widgets::setting_row(
+                    ui,
+                    command.label(),
+                    None,
+                    190.0,
+                    |ui| {
+                        ui.set_min_width(190.0);
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.set_min_height(row_height);
+                                if self.binding_capture == Some(command) {
+                                    ui.label(
+                                        egui::RichText::new("press a key… (Esc cancels)")
+                                            .size(small)
+                                            .color(palette.subdued),
+                                    );
+                                } else {
+                                    let binding = self
+                                        .bindings
+                                        .iter()
+                                        .find_map(|(c, s)| if *c == command { *s } else { None });
+                                    match binding.map(commands::shortcut_to_text) {
+                                        Some(text) => {
+                                            crate::ui::widgets::keycap_row(ui, &text)
+                                        }
+                                        None => {
+                                            ui.label(
+                                                egui::RichText::new("unbound")
+                                                    .size(small)
+                                                    .color(palette.subdued),
+                                            );
+                                        }
+                                    }
+                                    if ui
+                                        .add(FluentButton::subtle("Change"))
+                                        .clicked()
+                                    {
+                                        self.binding_capture = Some(command);
+                                    }
+                                    if ui
+                                        .add(FluentButton::subtle("Clear"))
+                                        .clicked()
+                                    {
+                                        commands::apply_binding_change(
+                                            &mut self.bindings,
+                                            command,
+                                            None,
+                                        );
+                                        self.settings.shortcut_overrides =
+                                            commands::binding_overrides(&self.bindings);
+                                    }
+                                }
+                            },
+                        );
+                    },
+                );
+                crate::ui::widgets::settings_separator(ui);
+            }
+            if ui.add(FluentButton::subtle("Reset All")).clicked() {
+                self.bindings = commands::effective_bindings(&[]);
+                self.settings.shortcut_overrides = Vec::new();
             }
         });
-        if ui.add(FluentButton::new("Reset All")).clicked() {
-            self.bindings = commands::effective_bindings(&[]);
-            self.settings.shortcut_overrides = Vec::new();
-        }
     }
 }
 

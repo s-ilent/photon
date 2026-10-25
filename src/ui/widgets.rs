@@ -262,6 +262,27 @@ pub(crate) fn combo_row<T: PartialEq + Copy>(
 /// arms draw different shapes for some names) and honours the live font
 /// size for its glyph.
 pub(crate) fn icon_button(ui: &mut egui::Ui, icon: &str, enabled: bool) -> egui::Response {
+    icon_button_inner(ui, icon, enabled, false)
+}
+
+/// The same button with the glyph mirrored (180° rotation about its centre —
+/// exact for chevrons). The CrossPlatform icon font's `ChevronLeft` codepoint
+/// is a hole filled with junk, so the left-pointing glyphs are mirrored
+/// `ChevronRight`s.
+pub(crate) fn icon_button_mirrored(
+    ui: &mut egui::Ui,
+    icon: &str,
+    enabled: bool,
+) -> egui::Response {
+    icon_button_inner(ui, icon, enabled, true)
+}
+
+fn icon_button_inner(
+    ui: &mut egui::Ui,
+    icon: &str,
+    enabled: bool,
+    mirror: bool,
+) -> egui::Response {
     let palette = theme::palette(ui.ctx());
     let body = egui::TextStyle::Body.resolve(ui.style()).size;
     let glyph_size = (body * 0.875).max(12.0);
@@ -292,13 +313,29 @@ pub(crate) fn icon_button(ui: &mut egui::Ui, icon: &str, enabled: bool) -> egui:
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::same(4), fill);
     }
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        glyph,
-        fluent_egui::winui::icon_font_id(glyph_size),
-        color,
-    );
+    let font = fluent_egui::winui::icon_font_id(glyph_size);
+    if mirror {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(glyph.to_string(), font, color);
+        let pos = rect.center() - galley.size() / 2.0;
+        let mut text =
+            egui::epaint::TextShape::new(pos, galley, egui::Color32::TRANSPARENT);
+        let center = rect.center();
+        text.transform(egui::emath::TSTransform {
+            translation: 2.0 * center.to_vec2(),
+            scaling: -1.0,
+        });
+        ui.painter().add(text);
+    } else {
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            glyph,
+            font,
+            color,
+        );
+    }
     response
 }
 
@@ -375,4 +412,58 @@ pub(crate) fn settings_separator(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 0, palette.stroke);
     ui.add_space(ui.spacing().item_spacing.y);
+}
+
+
+/// A "?" badge for the unsupported-format overlay: a stroked circle with the
+/// body-font question mark. The icon font's question/help codepoints are
+/// scrambled, so this is drawn with tokens instead.
+pub(crate) fn question_badge(ui: &mut egui::Ui, color: egui::Color32) {
+    let size = 36.0;
+    let (rect, _) = ui
+        .allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    ui.painter()
+        .circle_stroke(rect.center(), size / 2.0, egui::Stroke::new(2.0, color));
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "?",
+        egui::FontId::proportional(body.size * 1.2),
+        color,
+    );
+}
+
+/// A short horizontal minus for the batch "skipped" cell (the icon font's
+/// minus codepoints are scrambled).
+pub(crate) fn minus_line(ui: &mut egui::Ui, color: egui::Color32) -> egui::Response {
+    let size = ui.spacing().interact_size.y;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let y = rect.center().y;
+    ui.painter().line_segment(
+        [egui::pos2(rect.center().x - 5.0, y), egui::pos2(rect.center().x + 5.0, y)],
+        egui::Stroke::new(2.0, color),
+    );
+    response
+}
+
+
+/// A setting block: title + optional description, then the control full-width
+/// beneath (the WinUI pattern for sliders and other wide controls — a fixed
+/// side column clips them once the user's font size grows).
+pub(crate) fn setting_block<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    description: Option<&str>,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let palette = theme::palette(ui.ctx());
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
+    let small = egui::TextStyle::Small.resolve(ui.style()).size;
+    ui.label(egui::RichText::new(title).size(body).color(palette.fg));
+    if let Some(desc) = description {
+        ui.label(egui::RichText::new(desc).size(small).color(palette.subdued));
+    }
+    control(ui)
 }

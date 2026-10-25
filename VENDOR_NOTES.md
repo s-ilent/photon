@@ -48,6 +48,12 @@ manifest drops eframe/glow/wgpu/winit entirely — deps are `egui 0.37`
    The full enum (all 65 variants, both arms) was verified against the
    decompressed font's cmap on 2026-10-25 (fontTools) — every codepoint is
    drawable; a Photon test keeps the added variants catalog-coded.
+   CAVEAT (2026-10-25, visual): cmap membership does not mean correct shape —
+   the CrossPlatform font fills many codepoints with unrelated glyphs
+   (ChevronLeft draws a dotted line, FolderOpen a "1.8x", Warning a shield).
+   Photon therefore resolves icons by catalog NAME and only uses names whose
+   shapes were visually verified on the `icon_sheet` render check; left-
+   pointing chevrons are mirrored `ChevronRight`s (TSTransform, scale −1).
 
 **Upgrading.** Diff a new upstream `src/winui` against the vendored copy,
 re-apply deltas 1–8, and re-run `env cargo test` inside `vendor/fluent-egui`

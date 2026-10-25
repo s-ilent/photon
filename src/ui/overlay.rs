@@ -22,7 +22,7 @@ impl PhotonApp {
                     }
                     StatusOverlay::Error(err) => {
                         ui.label(
-                            egui::RichText::new(icons::text("ErrorBadge"))
+                            egui::RichText::new(icons::text("ChromeClose"))
                                 .size(32.0)
                                 .color(palette.error),
                         );
@@ -30,11 +30,7 @@ impl PhotonApp {
                         ui.add(overlay_label(&format!("Error: {}", err), palette.error));
                     }
                     StatusOverlay::UnsupportedFormat(filename) => {
-                        ui.label(
-                            egui::RichText::new(icons::text("Help"))
-                                .size(32.0)
-                                .color(palette.warning),
-                        );
+                        crate::ui::widgets::question_badge(ui, palette.warning);
                         ui.add_space(8.0);
                         ui.add(overlay_label(
                             &format!("Unsupported format: {}", filename),

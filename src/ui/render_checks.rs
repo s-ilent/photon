@@ -122,6 +122,26 @@ fn render_preferences() {
             crate::ui::settings_window::render_check_preferences_body(&mut app, ui);
         });
     }
+    // Large font: spacing must survive the user's font-size setting.
+    {
+        let mut app = PhotonApp::new();
+        app.settings_open = true;
+        app.preferences_page = 0;
+        let font_size = 26.0;
+        render_with(
+            "preferences_large_font.png",
+            [660.0, 430.0],
+            Palette::dracula_dark(),
+            move |ui| {
+                crate::app::PhotonApp::apply_theme(
+                    &ui.ctx().clone(),
+                    &Palette::dracula_dark(),
+                    font_size,
+                );
+                crate::ui::settings_window::render_check_preferences_body(&mut app, ui);
+            },
+        );
+    }
     // Cramped size, to catch clipping: General and the widest form (View).
     for (name, page) in [
         ("preferences_small.png", 0usize),
@@ -584,44 +604,29 @@ fn render_info_window() {
 /// each glyph. A change here is judged by reading this image.
 #[test]
 fn render_icon_sheet() {
-    let mut harness = harness_with([720.0, 620.0], Palette::dracula_dark(), |ui| {
-        egui::Grid::new("icons").num_columns(6).show(ui, |ui| {
+    let mut harness = harness_with([720.0, 980.0], Palette::dracula_dark(), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
             for name in [
-                "FolderOpen",
-                "Save",
-                "Copy",
-                "Paste",
-                "CopyTo",
-                "Cut",
-                "OpenPane",
-                "ChevronLeft",
-                "ChevronRight",
-                "FullScreen",
-                "Zoom",
-                "Mouse",
-                "Info",
-                "Settings",
-                "Play",
-                "Pause",
-                "ErrorBadge",
-                "Warning",
-                "Document",
-                "Picture",
-                "Photo",
-                "Library",
-                "Brightness",
-                "CheckMark",
-                "SubtractBold",
-                "ChromeClose",
+                "OpenFile", "Save", "Copy", "Paste", "Switch", "Cut",
+                "OpenPane", "ChevronRight", "FullScreen", "Zoom", "Mouse", "Info",
+                "Settings", "Play", "Pause", "ChromeClose", "Picture", "Document",
+                "Library", "Brightness", "CheckMark", "Sort",
             ] {
-                ui.vertical_centered(|ui| {
-                    ui.label(egui::RichText::new(crate::app::icons::text(name)).size(28.0));
-                    ui.label(egui::RichText::new(name).small());
+                let g = crate::app::icons::glyph(name);
+                let glyph_text = g.map(|c| c.to_string()).unwrap_or_else(|| "—".to_owned());
+                let code = g.map(|c| format!("U+{:04X}", c as u32)).unwrap_or_default();
+                ui.allocate_ui(egui::vec2(66.0, 52.0), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(egui::RichText::new(glyph_text).size(20.0));
+                        ui.label(egui::RichText::new(name).size(8.5));
+                        ui.label(egui::RichText::new(code).size(8.0).weak());
+                    });
                 });
             }
         });
     });
-    harness.run();
+    harness.run_steps(3);
     save(harness, "icon_sheet.png");
 }
 
