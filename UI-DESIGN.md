@@ -96,7 +96,11 @@ cannot honour Photon's rules below, a token-drawn equivalent in
   left-aligned, one spacing vocabulary — **except Preferences**, whose pages
   are WinUI settings cards (`widgets::settings_card`/`setting_row`: title and
   description left, control in a reserved right-hand column, hairline row
-  separators) after the gallery example; Batch Convert keeps the Grid idiom. Each surface fixes one label width
+  separators) after the gallery example; Batch Convert keeps the Grid idiom.
+  The Shortcuts page's rows size their control column at runtime from the
+  widest chord plus the edit pair — a fixed width clips three-key chords —
+  and hold three stable columns: label, Change/Clear (Clear disabled on
+  unbound rows), keycaps right-aligned in the chord column. Each surface fixes one label width
   (`settings_window::LABEL_WIDTH`, `batch_window::LABEL_WIDTH`), so the field
   column starts at the same x everywhere on it — a page switch never moves the
   form and the two Batch Convert grids line up. The Preferences detail pane

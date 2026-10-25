@@ -123,7 +123,8 @@ impl app::PhotonApp {
                 |ui| {
                     let before = self.settings.appearance;
                     fluent_combo_box("appearance", self.settings.appearance.label()).show_ui(
-                        ui, |ui| {
+                        ui,
+                        |ui| {
                             for appearance in app::Appearance::ALL {
                                 crate::ui::widgets::combo_row(
                                     ui,
@@ -147,18 +148,16 @@ impl app::PhotonApp {
                 180.0,
                 |ui| {
                     let before = self.settings.palette;
-                    fluent_combo_box("palette", self.settings.palette.label()).show_ui(
-                        ui, |ui| {
-                            for palette in app::PaletteFamily::ALL {
-                                crate::ui::widgets::combo_row(
-                                    ui,
-                                    &mut self.settings.palette,
-                                    palette,
-                                    palette.label(),
-                                );
-                            }
-                        },
-                    );
+                    fluent_combo_box("palette", self.settings.palette.label()).show_ui(ui, |ui| {
+                        for palette in app::PaletteFamily::ALL {
+                            crate::ui::widgets::combo_row(
+                                ui,
+                                &mut self.settings.palette,
+                                palette,
+                                palette.label(),
+                            );
+                        }
+                    });
                     if self.settings.palette != before {
                         self.apply_current_theme(ctx);
                     }
@@ -178,10 +177,7 @@ impl app::PhotonApp {
                 let font_size = ui
                     .scope(|ui| {
                         ui.visuals_mut().widgets.inactive.bg_fill = palette.well;
-                        ui.add(egui::Slider::new(
-                            &mut self.settings.font_size,
-                            10.0..=60.0,
-                        ))
+                        ui.add(egui::Slider::new(&mut self.settings.font_size, 10.0..=60.0))
                     })
                     .inner;
                 // Apply on release, not per drag tick: the re-layout under a
@@ -561,39 +557,63 @@ impl app::PhotonApp {
                     self.binding_capture = None;
                 } else if let Some(shortcut) = captured {
                     commands::apply_binding_change(&mut self.bindings, capture, Some(shortcut));
-                    self.settings.shortcut_overrides =
-                        commands::binding_overrides(&self.bindings);
+                    self.settings.shortcut_overrides = commands::binding_overrides(&self.bindings);
                     self.binding_capture = None;
                 }
             }
 
+            // The control column must hold the widest chord plus the edit
+            // pair: a fixed width clipped three-key chords into fragments.
+            let widest_chord = Command::all()
+                .iter()
+                .filter_map(|&command| {
+                    self.bindings
+                        .iter()
+                        .find_map(|(c, s)| if *c == command { *s } else { None })
+                        .map(commands::shortcut_to_text)
+                })
+                .map(|text| crate::ui::widgets::keycap_row_size(ui, &text).x)
+                .fold(0.0_f32, f32::max);
+            // FluentButton sizes its text plus 24 px of padding.
+            let button_font = egui::TextStyle::Button.resolve(ui.style());
+            let button_w = |text: &str| {
+                ui.painter()
+                    .layout_no_wrap(text.to_owned(), button_font.clone(), palette.fg)
+                    .size()
+                    .x
+                    + 24.0
+            };
+            let buttons = button_w("Change") + button_w("Clear");
+            let control = widest_chord + buttons + 4.0 * ui.spacing().item_spacing.x + 24.0;
             let row_height = (body * 1.6).max(28.0);
             for &command in Command::all() {
-                crate::ui::widgets::setting_row(
-                    ui,
-                    command.label(),
-                    None,
-                    190.0,
-                    |ui| {
-                        ui.set_min_width(190.0);
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                ui.set_min_height(row_height);
-                                if self.binding_capture == Some(command) {
-                                    ui.label(
-                                        egui::RichText::new("press a key… (Esc cancels)")
-                                            .size(small)
-                                            .color(palette.subdued),
-                                    );
-                                } else {
-                                    let binding = self
-                                        .bindings
-                                        .iter()
-                                        .find_map(|(c, s)| if *c == command { *s } else { None });
+                let binding = self
+                    .bindings
+                    .iter()
+                    .find_map(|(c, s)| if *c == command { *s } else { None });
+                let capturing = self.binding_capture == Some(command);
+                crate::ui::widgets::setting_row(ui, command.label(), None, control, |ui| {
+                    ui.set_min_width(control);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.set_min_height(row_height);
+                        if capturing {
+                            ui.label(
+                                egui::RichText::new("press a key… (Esc cancels)")
+                                    .size(small)
+                                    .color(palette.subdued),
+                            );
+                        } else {
+                            // Fixed keycap column (rightmost), so the chords
+                            // right-align and the buttons keep one x across
+                            // rows whatever the chord length.
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(widest_chord + 8.0, row_height),
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.set_min_width(widest_chord + 8.0);
                                     match binding.map(commands::shortcut_to_text) {
                                         Some(text) => {
-                                            crate::ui::widgets::keycap_row(ui, &text)
+                                            crate::ui::widgets::keycap_row(ui, &text);
                                         }
                                         None => {
                                             ui.label(
@@ -603,29 +623,24 @@ impl app::PhotonApp {
                                             );
                                         }
                                     }
-                                    if ui
-                                        .add(FluentButton::subtle("Change"))
-                                        .clicked()
-                                    {
-                                        self.binding_capture = Some(command);
-                                    }
-                                    if ui
-                                        .add(FluentButton::subtle("Clear"))
-                                        .clicked()
-                                    {
-                                        commands::apply_binding_change(
-                                            &mut self.bindings,
-                                            command,
-                                            None,
-                                        );
-                                        self.settings.shortcut_overrides =
-                                            commands::binding_overrides(&self.bindings);
-                                    }
-                                }
-                            },
-                        );
-                    },
-                );
+                                },
+                            );
+                            if ui.add(FluentButton::subtle("Change")).clicked() {
+                                self.binding_capture = Some(command);
+                            }
+                            // An unbound row has nothing to clear; the button
+                            // stays visible but disabled.
+                            if ui
+                                .add_enabled(binding.is_some(), FluentButton::subtle("Clear"))
+                                .clicked()
+                            {
+                                commands::apply_binding_change(&mut self.bindings, command, None);
+                                self.settings.shortcut_overrides =
+                                    commands::binding_overrides(&self.bindings);
+                            }
+                        }
+                    });
+                });
                 crate::ui::widgets::settings_separator(ui);
             }
             if ui.add(FluentButton::subtle("Reset All")).clicked() {

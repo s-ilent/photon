@@ -142,6 +142,26 @@ fn render_preferences() {
             },
         );
     }
+    // Large font, Shortcuts: the three-column rows must hold too.
+    {
+        let mut app = PhotonApp::new();
+        app.settings_open = true;
+        app.preferences_page = 3;
+        let font_size = 24.0;
+        render_with(
+            "preferences_shortcuts_large_font.png",
+            [660.0, 430.0],
+            Palette::dracula_dark(),
+            move |ui| {
+                crate::app::PhotonApp::apply_theme(
+                    &ui.ctx().clone(),
+                    &Palette::dracula_dark(),
+                    font_size,
+                );
+                crate::ui::settings_window::render_check_preferences_body(&mut app, ui);
+            },
+        );
+    }
     // Cramped size, to catch clipping: General and the widest form (View).
     for (name, page) in [
         ("preferences_small.png", 0usize),
@@ -608,10 +628,28 @@ fn render_icon_sheet() {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
             for name in [
-                "OpenFile", "Save", "Copy", "Paste", "Switch", "Cut",
-                "OpenPane", "ChevronRight", "FullScreen", "Zoom", "Mouse", "Info",
-                "Settings", "Play", "Pause", "ChromeClose", "Picture", "Document",
-                "Library", "Brightness", "CheckMark", "Sort",
+                "OpenFile",
+                "Save",
+                "Copy",
+                "Paste",
+                "Switch",
+                "Cut",
+                "OpenPane",
+                "ChevronRight",
+                "FullScreen",
+                "Zoom",
+                "Mouse",
+                "Info",
+                "Settings",
+                "Play",
+                "Pause",
+                "ChromeClose",
+                "Picture",
+                "Document",
+                "Library",
+                "Brightness",
+                "CheckMark",
+                "Sort",
             ] {
                 let g = crate::app::icons::glyph(name);
                 let glyph_text = g.map(|c| c.to_string()).unwrap_or_else(|| "—".to_owned());
