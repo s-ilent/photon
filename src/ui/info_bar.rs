@@ -1,6 +1,5 @@
 use crate::app;
 use eframe::egui;
-use fluent_egui::winui::FluentIcon as icon;
 
 impl app::PhotonApp {
     pub(crate) fn ui_info_bar(&mut self, ui: &mut egui::Ui) {
@@ -78,33 +77,24 @@ impl app::PhotonApp {
                 if incomplete {
                     ui.label("loading…");
                 }
-                if ui
-                    .add_enabled(
-                        playable,
-                        egui::Button::new(icon::ChevronRight.text()).small(),
-                    )
+                if crate::ui::widgets::icon_button(ui, "ChevronRight", playable)
                     .on_hover_text("Next frame")
                     .clicked()
                 {
                     self.step_frame(1);
                 }
                 let (icon, tooltip) = if self.animation_playing {
-                    (icon::Pause.text(), "Pause animation")
+                    ("Pause", "Pause animation")
                 } else {
-                    (icon::Play.text(), "Play animation")
+                    ("Play", "Play animation")
                 };
-                if ui
-                    .add_enabled(playable, egui::Button::new(icon).small())
+                if crate::ui::widgets::icon_button(ui, icon, playable)
                     .on_hover_text(tooltip)
                     .clicked()
                 {
                     self.toggle_animation();
                 }
-                if ui
-                    .add_enabled(
-                        playable,
-                        egui::Button::new(icon::ChevronLeft.text()).small(),
-                    )
+                if crate::ui::widgets::icon_button(ui, "ChevronLeft", playable)
                     .on_hover_text("Previous frame")
                     .clicked()
                 {

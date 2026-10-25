@@ -93,7 +93,10 @@ cannot honour Photon's rules below, a token-drawn equivalent in
 ## 4. Forms and dialogs
 
 - Forms use `egui::Grid`: two columns, labels right-aligned with colon, fields
-  left-aligned, one spacing vocabulary. Each surface fixes one label width
+  left-aligned, one spacing vocabulary — **except Preferences**, whose pages
+  are WinUI settings cards (`widgets::settings_card`/`setting_row`: title and
+  description left, control in a reserved right-hand column, hairline row
+  separators) after the gallery example; Batch Convert keeps the Grid idiom. Each surface fixes one label width
   (`settings_window::LABEL_WIDTH`, `batch_window::LABEL_WIDTH`), so the field
   column starts at the same x everywhere on it — a page switch never moves the
   form and the two Batch Convert grids line up. The Preferences detail pane
@@ -176,6 +179,10 @@ cannot honour Photon's rules below, a token-drawn equivalent in
   roles are used for short labels and icons.
 - Keycaps show shortcut chords (one cap per `+` part); chips show compact
   state readouts. Both draw only tokens.
+- Icons are Fluent catalog glyphs resolved **by name** (`app::icons`,
+  `widgets::icon_button`) — never the `FluentIcon` enum, whose non-Windows
+  codepoint arms draw different shapes for several names. A change of icon
+  is judged on the `icon_sheet.png` render check.
 - Font size changes go through Settings, which re-applies the active theme.
 
 ## 8. Verification

@@ -49,6 +49,8 @@ pub(crate) mod icc;
 // the encoded JPEG/PNG bytes (Roadmap §9).
 pub(crate) mod metadata;
 pub(crate) mod settings;
+// Fluent icon glyphs by catalog name — the verified name→shape mapping.
+pub(crate) mod icons;
 // Live OS theme reading behind the System palette family and the UI font
 // (native-theme platform readers).
 mod system_theme;

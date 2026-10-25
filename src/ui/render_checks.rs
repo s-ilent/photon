@@ -470,7 +470,7 @@ fn drag_batch_file_column_divider() {
         after >= before + 20.0,
         "divider drag widened the Filename column: New name x {before} -> {after}"
     );
-    let close = fluent_egui::winui::FluentIcon::Close.glyph().to_string();
+    let close = crate::app::icons::text("ChromeClose");
     for node in harness.get_all_by_label(&close) {
         assert!(
             node.rect().right() <= 420.0,
@@ -578,6 +578,51 @@ fn render_info_window() {
     // screen leaves room for the window frame, whose margins are outside the
     // width egui constrains.
     render_info("info_window_narrow.png", [336.0, 940.0], sample_info_app());
+}
+
+/// Contact sheet of every catalog icon the chrome uses, with the name under
+/// each glyph. A change here is judged by reading this image.
+#[test]
+fn render_icon_sheet() {
+    let mut harness = harness_with([720.0, 620.0], Palette::dracula_dark(), |ui| {
+        egui::Grid::new("icons").num_columns(6).show(ui, |ui| {
+            for name in [
+                "FolderOpen",
+                "Save",
+                "Copy",
+                "Paste",
+                "CopyTo",
+                "Cut",
+                "OpenPane",
+                "ChevronLeft",
+                "ChevronRight",
+                "FullScreen",
+                "Zoom",
+                "Mouse",
+                "Info",
+                "Settings",
+                "Play",
+                "Pause",
+                "ErrorBadge",
+                "Warning",
+                "Document",
+                "Picture",
+                "Photo",
+                "Library",
+                "Brightness",
+                "CheckMark",
+                "SubtractBold",
+                "ChromeClose",
+            ] {
+                ui.vertical_centered(|ui| {
+                    ui.label(egui::RichText::new(crate::app::icons::text(name)).size(28.0));
+                    ui.label(egui::RichText::new(name).small());
+                });
+            }
+        });
+    });
+    harness.run();
+    save(harness, "icon_sheet.png");
 }
 
 // ==== Theme palettes ====

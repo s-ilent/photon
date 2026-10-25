@@ -36,7 +36,11 @@ manifest drops eframe/glow/wgpu/winit entirely — deps are `egui 0.37`
    Fluent widgets follow the host application's palette; fields no Visual
    carries keep the Fluent per-mode defaults. Without this every Fluent
    widget rendered Fluent-constant grays regardless of theme.
-7. `icons.rs` (Photon additions): ten `FluentIcon` variants Photon's chrome
+7. `widgets.rs` `combo_option` (Photon delta): popup rows size to their
+   content (never filling the popup) and follow the host's interact height
+   instead of a fixed 32 px, so Fluent popup menus read like the host's
+   other menus.
+8. `icons.rs` (Photon additions): ten `FluentIcon` variants Photon's chrome
    uses and the enum lacked — `Crop, FitPage, Mouse, OpenPane, Document,
    Picture, Photo, ErrorBadge, Subtract, Library` — named/coded from
    IconsData.json, same code in both cfg arms, plus `pub fn text(self) ->
@@ -46,7 +50,7 @@ manifest drops eframe/glow/wgpu/winit entirely — deps are `egui 0.37`
    drawable; a Photon test keeps the added variants catalog-coded.
 
 **Upgrading.** Diff a new upstream `src/winui` against the vendored copy,
-re-apply deltas 1–7, and re-run `env cargo test` inside `vendor/fluent-egui`
+re-apply deltas 1–8, and re-run `env cargo test` inside `vendor/fluent-egui`
 plus the root `env cargo test --release`. Upstream's own tests fail in
 debug builds (epaint's dropped-TexturesDelta debug assertion in their
 ctx-drawing tests); release — this repo's test mode — is green.

@@ -1572,14 +1572,13 @@ pub fn combo_option(ui: &mut Ui, label: impl Into<String>, selected: bool) -> Re
         TextStyle::Button.resolve(ui.style()),
         p.text_primary,
     );
-    let avail = ui.available_width();
+    // Photon delta: rows size to their content (never filling the popup) and
+    // follow the host's interact height instead of a fixed 32 px, so popup
+    // menus read like the host's other menus.
     let content_w = galley.size().x + 28.0;
-    let width = if avail > 0.0 && avail < 360.0 {
-        avail.max(content_w)
-    } else {
-        content_w.clamp(120.0, 360.0)
-    };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    let width = content_w.clamp(120.0, 360.0);
+    let height = ui.spacing().interact_size.y.max(24.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let fill = if selected {
         settings_hover_fill(ui, p)
     } else if response.hovered() {
@@ -1590,8 +1589,10 @@ pub fn combo_option(ui: &mut Ui, label: impl Into<String>, selected: bool) -> Re
     ui.painter()
         .rect_filled(rect.shrink2(vec2(1.0, 1.0)), 4, fill);
     if selected {
-        let bar =
-            egui::Rect::from_center_size(pos2(rect.left() + 4.0, rect.center().y), vec2(3.0, 16.0));
+        let bar = egui::Rect::from_center_size(
+            pos2(rect.left() + 4.0, rect.center().y),
+            vec2(3.0, (rect.height() - 10.0).max(12.0)),
+        );
         ui.painter().rect_filled(bar, 1.5, p.accent);
     }
     ui.painter()

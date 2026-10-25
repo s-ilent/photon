@@ -1,13 +1,12 @@
 use crate::app;
 use crate::commands::{Command, MenuGroup};
 use eframe::egui;
-use fluent_egui::winui::FluentIcon;
 
 /// One registry-backed toolbar button: icon only, purpose on hover; the
 /// tooltip gets its shortcut hint from the binding table.
 struct ToolButton {
     command: Command,
-    icon: FluentIcon,
+    icon: &'static str,
     tooltip: &'static str,
 }
 
@@ -21,75 +20,76 @@ enum ToolSlot {
 const TOOLS_RIGHT: [ToolButton; 2] = [
     ToolButton {
         command: Command::ToggleSettings,
-        icon: FluentIcon::Settings,
+        icon: "Settings",
         tooltip: "Preferences",
     },
     ToolButton {
         command: Command::ImageInformation,
-        icon: FluentIcon::Info,
+        icon: "Info",
         tooltip: "Image Information",
     },
 ];
 
 /// Left-hand buttons, in display order.
-const TOOLS_LEFT: [ToolSlot; 15] = [
+const TOOLS_LEFT: [ToolSlot; 16] = [
     ToolSlot::Button(ToolButton {
         command: Command::Open,
-        icon: FluentIcon::OpenFile,
+        icon: "FolderOpen",
         tooltip: "Open a file or folder",
+    }),
+    ToolSlot::Button(ToolButton {
+        command: Command::SaveImageAs,
+        icon: "Save",
+        tooltip: "Save the image as a new file",
     }),
     ToolSlot::Separator,
     ToolSlot::Button(ToolButton {
         command: Command::Copy,
-        icon: FluentIcon::Copy,
+        icon: "Copy",
         tooltip: "Copy the image to the clipboard",
     }),
     ToolSlot::Button(ToolButton {
         command: Command::Paste,
-        icon: FluentIcon::Paste,
+        icon: "Paste",
         tooltip: "Paste an image from the clipboard",
     }),
-    ToolSlot::Button(ToolButton {
-        command: Command::SaveImageAs,
-        icon: FluentIcon::Save,
-        tooltip: "Save the image as a new file",
-    }),
+    ToolSlot::Separator,
     ToolSlot::Button(ToolButton {
         command: Command::OpenBatchConvert,
-        icon: FluentIcon::Refresh,
+        icon: "CopyTo",
         tooltip: "Batch convert files",
     }),
     ToolSlot::Button(ToolButton {
         command: Command::SaveSelectionAs,
-        icon: FluentIcon::Crop,
+        icon: "Cut",
         tooltip: "Save the selected region as a file",
     }),
     ToolSlot::Separator,
     ToolSlot::Button(ToolButton {
         command: Command::ToggleSidebar,
-        icon: FluentIcon::OpenPane,
+        icon: "OpenPane",
         tooltip: "Toggle the file list",
     }),
     ToolSlot::Separator,
     ToolSlot::Button(ToolButton {
         command: Command::PrevImage,
-        icon: FluentIcon::ChevronLeft,
+        icon: "ChevronLeft",
         tooltip: "Previous image",
     }),
     ToolSlot::Button(ToolButton {
         command: Command::NextImage,
-        icon: FluentIcon::ChevronRight,
+        icon: "ChevronRight",
         tooltip: "Next image",
     }),
     ToolSlot::Separator,
     ToolSlot::Button(ToolButton {
         command: Command::FitImage,
-        icon: FluentIcon::FitPage,
+        icon: "FullScreen",
         tooltip: "Fit to window",
     }),
     ToolSlot::Button(ToolButton {
         command: Command::ZoomActualSize,
-        icon: FluentIcon::Zoom,
+        icon: "Zoom",
         tooltip: "Actual size",
     }),
 ];
@@ -103,14 +103,11 @@ impl app::PhotonApp {
             button.tooltip,
             button.command.shortcut_hint(ctx, &self.bindings)
         );
-        if ui
-            .add_enabled(
-                self.command_enabled(button.command),
-                fluent_egui::winui::IconButton::new(button.icon).icon_size(16.0),
-            )
-            .on_hover_text(tooltip)
-            .clicked()
-        {
+        let enabled = self.command_enabled(button.command);
+        let response = crate::ui::widgets::icon_button(ui, button.icon, enabled)
+            .on_hover_text(&tooltip)
+            .on_disabled_hover_text(tooltip);
+        if enabled && response.clicked() {
             self.run_command(button.command, ctx);
         }
     }
@@ -212,13 +209,13 @@ impl app::PhotonApp {
             ui.separator();
             // The mouse-mode button is icon-only; the live mode name lives in
             // the tooltip, so it stays outside the static table.
-            if ui
-                .add(fluent_egui::winui::IconButton::new(FluentIcon::Mouse).icon_size(16.0))
-                .on_hover_text(format!(
-                    "Mouse mode: {}{}",
-                    self.mode.name(),
-                    Command::CycleMouseMode.shortcut_hint(ctx, &self.bindings)
-                ))
+            let tooltip = format!(
+                "Mouse mode: {}{}",
+                self.mode.name(),
+                Command::CycleMouseMode.shortcut_hint(ctx, &self.bindings)
+            );
+            if crate::ui::widgets::icon_button(ui, "Mouse", true)
+                .on_hover_text(&tooltip)
                 .clicked()
             {
                 self.run_command(Command::CycleMouseMode, ctx);
@@ -257,39 +254,6 @@ fn switch_open_menu_on_hover(ctx: &egui::Context, titles: &[(egui::Id, egui::Rec
     {
         // One popup is open at a time, so opening the hovered menu closes the open one.
         egui::Popup::open_id(ctx, *hovered);
-    }
-}
-
-/// The Photon-added enum variants carry codes taken from IconsData.json,
-/// which is generated from the shipped font. Guard hand-edits: an added or
-/// edited variant whose glyph left the catalog is a typo away from tofu.
-/// (The upstream 55 variants were verified against the font's cmap directly
-/// — 2026-10-25, fontTools over the decompressed TTF — not all of them are
-/// catalog entries, so they are not asserted here.)
-#[test]
-fn added_icon_variants_stay_catalog_coded() {
-    use fluent_egui::winui::{FluentIcon, fluent_icon_catalog};
-    let used = [
-        FluentIcon::Crop,
-        FluentIcon::OpenPane,
-        FluentIcon::FitPage,
-        FluentIcon::Mouse,
-        FluentIcon::Subtract,
-        FluentIcon::ErrorBadge,
-        FluentIcon::Picture,
-        FluentIcon::Photo,
-        FluentIcon::Library,
-        FluentIcon::Document,
-    ];
-    let catalog = fluent_icon_catalog();
-    for icon in used {
-        let g = icon.glyph();
-        assert!(
-            catalog.iter().any(|e| e.glyph == g),
-            "{:?} glyph U+{:04X} is not in the icon font catalog",
-            icon,
-            g as u32
-        );
     }
 }
 

@@ -255,3 +255,124 @@ pub(crate) fn combo_row<T: PartialEq + Copy>(
         ui.close();
     }
 }
+
+/// An icon-only button drawing a Fluent catalog glyph: token-coloured, the
+/// hover fill from `surface_hover`, the pressed fill the accent. Unlike the
+/// vendored `IconButton` it takes any catalog glyph (the enum's non-Windows
+/// arms draw different shapes for some names) and honours the live font
+/// size for its glyph.
+pub(crate) fn icon_button(ui: &mut egui::Ui, icon: &str, enabled: bool) -> egui::Response {
+    let palette = theme::palette(ui.ctx());
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
+    let glyph_size = (body * 0.875).max(12.0);
+    let cell = (glyph_size + 14.0).max(ui.spacing().interact_size.y);
+    let Some(glyph) = crate::app::icons::glyph(icon) else {
+        return ui.allocate_response(egui::vec2(cell, cell), egui::Sense::click());
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(cell, cell), egui::Sense::click());
+    let hovered = enabled && response.hovered();
+    let pressed = enabled && response.is_pointer_button_down_on();
+    let color = if !enabled {
+        palette.subdued
+    } else if pressed {
+        palette.on_accent
+    } else {
+        palette.fg
+    };
+    let fill = if !enabled {
+        egui::Color32::TRANSPARENT
+    } else if pressed {
+        palette.accent
+    } else if hovered {
+        palette.surface_hover
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    if fill != egui::Color32::TRANSPARENT {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(4), fill);
+    }
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        fluent_egui::winui::icon_font_id(glyph_size),
+        color,
+    );
+    response
+}
+
+/// A settings section card (the WinUI settings-page grouping): raised
+/// surface, hairline stroke, Photon's 6 px chrome radius, one section title.
+/// Rows inside separate with hairlines.
+pub(crate) fn settings_card<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let palette = theme::palette(ui.ctx());
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
+    egui::Frame::new()
+        .fill(palette.surface)
+        .stroke(egui::Stroke::new(1.0, palette.stroke))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(egui::RichText::new(title).strong().size(body));
+            ui.add_space(4.0);
+            add(ui)
+        })
+        .inner
+}
+
+/// One setting row: title (body) and optional description (small, subdued)
+/// on the left, the control in a reserved right-hand column of
+/// `control_width`, vertically centred against the text. The reserved width
+/// is the caller's, so every row's control column aligns.
+pub(crate) fn setting_row<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    description: Option<&str>,
+    control_width: f32,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let palette = theme::palette(ui.ctx());
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
+    let small = egui::TextStyle::Small.resolve(ui.style()).size;
+    let spacing = ui.spacing().item_spacing.x;
+    let mut inner = None;
+    ui.horizontal(|ui| {
+        let text_width = (ui.available_width() - control_width - spacing).max(80.0);
+        let text = ui.allocate_ui_with_layout(
+            egui::vec2(text_width, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_min_width(text_width);
+                ui.label(egui::RichText::new(title).size(body).color(palette.fg));
+                if let Some(desc) = description {
+                    ui.label(egui::RichText::new(desc).size(small).color(palette.subdued));
+                }
+            },
+        );
+        let control = ui.allocate_ui_with_layout(
+            egui::vec2(control_width, text.response.rect.height()),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(control_width);
+                control(ui)
+            },
+        );
+        inner = Some(control.inner);
+    });
+    inner.expect("control column ran")
+}
+
+/// The hairline between setting rows inside a card.
+pub(crate) fn settings_separator(ui: &mut egui::Ui) {
+    let palette = theme::palette(ui.ctx());
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0, palette.stroke);
+    ui.add_space(ui.spacing().item_spacing.y);
+}

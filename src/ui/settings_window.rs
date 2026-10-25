@@ -5,7 +5,6 @@
 use crate::app;
 use crate::app::settings::Side;
 use crate::commands::{self, Command};
-use crate::ui::{FORM_SPACING, form_cell, form_label};
 use eframe::egui;
 use fluent_egui::winui::{FluentButton, fluent_combo_box};
 
@@ -17,11 +16,6 @@ const PAGES: [&str; 4] = ["General", "View", "Mouse", "Shortcuts"];
 /// 520 pt gives the field column 328 pt, enough for the longest checkbox
 /// caption ("Checkerboard behind transparent images", 288 pt, plus the box).
 const CONTENT_WIDTH: f32 = 520.0;
-
-/// The label column: one width for every page, so the field column never
-/// moves when the page changes. 180 pt holds the longest label ("Resize window
-/// to image:", 171.6 pt at the default font).
-const LABEL_WIDTH: f32 = 180.0;
 
 impl app::PhotonApp {
     /// Render the Preferences surface while it is open: a native OS child
@@ -94,13 +88,6 @@ impl app::PhotonApp {
                 .show(ui, |ui| {
                     let avail = ui.available_width();
                     let column = CONTENT_WIDTH.min(avail);
-                    // The field column takes what the label column and the
-                    // spacing leave. A slider fills it: the bar plus the value
-                    // box after it (fixed at interact_size.x) equal the field.
-                    let field = (column - LABEL_WIDTH - FORM_SPACING).max(0.0);
-                    let value_box = ui.spacing().interact_size.x + ui.spacing().item_spacing.x;
-                    ui.spacing_mut().slider_width =
-                        (field - value_box).max(ui.spacing().interact_size.x);
                     // The scroll content inherits the master-detail row's
                     // horizontal layout; give the page a vertical one, and
                     // centre the column in it. The column must be a widget-like
@@ -113,9 +100,9 @@ impl app::PhotonApp {
                             |ui| {
                                 ui.set_min_width(column);
                                 match self.preferences_page {
-                                    0 => self.general_page(ui, &ctx, field),
-                                    1 => self.view_page(ui, field),
-                                    2 => self.mouse_page(ui, field),
+                                    0 => self.general_page(ui, &ctx),
+                                    1 => self.view_page(ui),
+                                    2 => self.mouse_page(ui),
                                     _ => self.shortcuts_page(ui, &ctx),
                                 }
                             },
@@ -126,269 +113,272 @@ impl app::PhotonApp {
     }
 
     /// Theme, fonts, and the sidebar's placement.
-    fn general_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, field: f32) {
-        egui::Grid::new("prefs_general")
-            .num_columns(2)
-            .spacing([FORM_SPACING, 6.0])
-            .show(ui, |ui| {
-                form_label(ui, LABEL_WIDTH, "Appearance:");
-                form_field(ui, field, |ui| {
-                    let before = self.settings.appearance;
-                    fluent_combo_box("appearance", self.settings.appearance.label()).show_ui(
-                        ui,
-                        |ui| {
-                            for appearance in app::Appearance::ALL {
-                                crate::ui::widgets::combo_row(
-                                    ui,
-                                    &mut self.settings.appearance,
-                                    appearance,
-                                    appearance.label(),
-                                );
+    fn general_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        crate::ui::widgets::settings_card(ui, "Theme", |ui| {
+            let rows = [
+                ("Appearance", "Light or dark chrome."),
+                ("Palette", "The colour family; System reads the OS theme."),
+                ("Font size", "Chrome text size."),
+            ];
+            for (index, (title, desc)) in rows.iter().enumerate() {
+                if index > 0 {
+                    crate::ui::widgets::settings_separator(ui);
+                }
+                match index {
+                    0 => {
+                        crate::ui::widgets::setting_row(ui, title, Some(desc), 180.0, |ui| {
+                            let before = self.settings.appearance;
+                            fluent_combo_box("appearance", self.settings.appearance.label())
+                                .show_ui(ui, |ui| {
+                                    for appearance in app::Appearance::ALL {
+                                        crate::ui::widgets::combo_row(
+                                            ui,
+                                            &mut self.settings.appearance,
+                                            appearance,
+                                            appearance.label(),
+                                        );
+                                    }
+                                });
+                            if self.settings.appearance != before {
+                                self.apply_current_theme(ctx);
                             }
-                        },
-                    );
-                    if self.settings.appearance != before {
-                        self.apply_current_theme(ctx);
+                        })
                     }
-                });
-                ui.end_row();
-
-                form_label(ui, LABEL_WIDTH, "Palette:");
-                form_field(ui, field, |ui| {
-                    let before = self.settings.palette;
-                    fluent_combo_box("palette", self.settings.palette.label()).show_ui(ui, |ui| {
-                        for palette in app::PaletteFamily::ALL {
-                            crate::ui::widgets::combo_row(
-                                ui,
-                                &mut self.settings.palette,
-                                palette,
-                                palette.label(),
-                            );
+                    1 => crate::ui::widgets::setting_row(ui, title, Some(desc), 180.0, |ui| {
+                        let before = self.settings.palette;
+                        fluent_combo_box("palette", self.settings.palette.label()).show_ui(
+                            ui,
+                            |ui| {
+                                for palette in app::PaletteFamily::ALL {
+                                    crate::ui::widgets::combo_row(
+                                        ui,
+                                        &mut self.settings.palette,
+                                        palette,
+                                        palette.label(),
+                                    );
+                                }
+                            },
+                        );
+                        if self.settings.palette != before {
+                            self.apply_current_theme(ctx);
                         }
-                    });
-                    if self.settings.palette != before {
-                        self.apply_current_theme(ctx);
-                    }
-                });
-                ui.end_row();
+                    }),
+                    _ => crate::ui::widgets::setting_row(ui, title, Some(desc), 180.0, |ui| {
+                        let font_size =
+                            ui.add(egui::Slider::new(&mut self.settings.font_size, 10.0..=60.0));
+                        if font_size.changed() && self.settings.font_size != self.last_font_size {
+                            self.last_font_size = self.settings.font_size;
+                            self.apply_current_theme(ctx);
+                        }
+                    }),
+                }
+            }
+        });
+        ui.add_space(10.0);
+        crate::ui::widgets::settings_card(ui, "File list", |ui| {
+            crate::ui::widgets::setting_row(
+                ui,
+                "Sidebar",
+                Some("Which edge the file list docks to."),
+                180.0,
+                |ui| self.sidebar_side_control(ui),
+            );
+            crate::ui::widgets::settings_separator(ui);
+            crate::ui::widgets::setting_row(
+                ui,
+                "Text alignment",
+                Some("Filename alignment in the list."),
+                180.0,
+                |ui| self.sidebar_align_control(ui),
+            );
+        });
+        ui.add_space(10.0);
+        crate::ui::widgets::settings_card(ui, "Metadata", |ui| {
+            crate::ui::widgets::setting_row(
+                ui,
+                "Preserve when saving",
+                Some("Exif, XMP, IPTC and ICC blocks are re-embedded in saved files."),
+                32.0,
+                |ui| {
+                    crate::ui::widgets::checkbox(ui, &mut self.settings.preserve_metadata, "");
+                },
+            );
+        });
+    }
 
-                form_label(ui, LABEL_WIDTH, "Font size:");
-                form_field(ui, field, |ui| {
-                    let font_size =
-                        ui.add(egui::Slider::new(&mut self.settings.font_size, 10.0..=60.0));
-                    if font_size.changed() && self.settings.font_size != self.last_font_size {
-                        self.last_font_size = self.settings.font_size;
-                        self.apply_current_theme(ctx);
-                    }
-                });
-                ui.end_row();
+    fn sidebar_side_control(&mut self, ui: &mut egui::Ui) {
+        fluent_combo_box("sidebar_side", self.settings.sidebar_side.label()).show_ui(ui, |ui| {
+            for side in [Side::Left, Side::Right] {
+                crate::ui::widgets::combo_row(
+                    ui,
+                    &mut self.settings.sidebar_side,
+                    side,
+                    side.label(),
+                );
+            }
+        });
+    }
 
-                form_label(ui, LABEL_WIDTH, "Sidebar:");
-                form_field(ui, field, |ui| {
-                    fluent_combo_box("sidebar_side", self.settings.sidebar_side.label()).show_ui(
-                        ui,
-                        |ui| {
-                            for side in [Side::Left, Side::Right] {
-                                crate::ui::widgets::combo_row(
-                                    ui,
-                                    &mut self.settings.sidebar_side,
-                                    side,
-                                    side.label(),
-                                );
-                            }
-                        },
-                    );
-                });
-                ui.end_row();
-
-                form_label(ui, LABEL_WIDTH, "Text alignment:");
-                form_field(ui, field, |ui| {
-                    fluent_combo_box("sidebar_align", self.settings.sidebar_align.label()).show_ui(
-                        ui,
-                        |ui| {
-                            for side in [Side::Left, Side::Right] {
-                                crate::ui::widgets::combo_row(
-                                    ui,
-                                    &mut self.settings.sidebar_align,
-                                    side,
-                                    side.label(),
-                                );
-                            }
-                        },
-                    );
-                });
-                ui.end_row();
-
-                form_label(ui, LABEL_WIDTH, "Metadata:");
-                form_field(ui, field, |ui| {
-                    crate::ui::widgets::checkbox(
-                        ui,
-                        &mut self.settings.preserve_metadata,
-                        "Preserve metadata when saving",
-                    );
-                });
-                ui.end_row();
-            });
+    fn sidebar_align_control(&mut self, ui: &mut egui::Ui) {
+        fluent_combo_box("sidebar_align", self.settings.sidebar_align.label()).show_ui(ui, |ui| {
+            for side in [Side::Left, Side::Right] {
+                crate::ui::widgets::combo_row(
+                    ui,
+                    &mut self.settings.sidebar_align,
+                    side,
+                    side.label(),
+                );
+            }
+        });
     }
 
     /// How images meet the viewport.
-    fn view_page(&mut self, ui: &mut egui::Ui, field: f32) {
-        egui::Grid::new("prefs_view")
-            .num_columns(2)
-            .spacing([FORM_SPACING, 6.0])
-            .show(ui, |ui| {
-                form_label(ui, LABEL_WIDTH, "On open:");
-                form_field(ui, field, |ui| {
-                    crate::ui::widgets::checkbox(
-                        ui,
-                        &mut self.settings.scale_to_fit,
-                        "Scale to fit when switching images",
-                    );
-                });
-                ui.end_row();
-
-                form_label(ui, LABEL_WIDTH, "Fit mode:");
-                form_field(ui, field, |ui| {
-                    fluent_combo_box("fit_mode", self.settings.fit_mode.label()).show_ui(
-                        ui,
-                        |ui| {
-                            for mode in [
-                                app::view::FitMode::DontFit,
-                                app::view::FitMode::ReduceOnly,
-                                app::view::FitMode::AlwaysFit,
-                            ] {
-                                crate::ui::widgets::combo_row(
-                                    ui,
-                                    &mut self.settings.fit_mode,
-                                    mode,
-                                    mode.label(),
-                                );
-                            }
-                        },
-                    );
-                });
-                ui.end_row();
-
-                form_label(ui, LABEL_WIDTH, "Resize window to image:");
-                form_field(ui, field, |ui| {
-                    fluent_combo_box("fit_window", self.settings.fit_window.label()).show_ui(
-                        ui,
-                        |ui| {
-                            for mode in [
-                                app::view::FitWindow::DontFit,
-                                app::view::FitWindow::EnlargeIfSmaller,
-                                app::view::FitWindow::AlwaysResize,
-                            ] {
-                                crate::ui::widgets::combo_row(
-                                    ui,
-                                    &mut self.settings.fit_window,
-                                    mode,
-                                    mode.label(),
-                                );
-                            }
-                        },
-                    );
-                });
-                ui.end_row();
-
-                form_label(ui, LABEL_WIDTH, "Reset zoom:");
-                form_field(ui, field, |ui| {
-                    fluent_combo_box("zoom_reset", self.settings.zoom_reset.label()).show_ui(
-                        ui,
-                        |ui| {
-                            for mode in [
-                                app::ZoomReset::Always,
-                                app::ZoomReset::DimensionChange,
-                                app::ZoomReset::Never,
-                            ] {
-                                crate::ui::widgets::combo_row(
-                                    ui,
-                                    &mut self.settings.zoom_reset,
-                                    mode,
-                                    mode.label(),
-                                );
-                            }
-                        },
-                    );
-                });
-                ui.end_row();
-
-                form_label(ui, LABEL_WIDTH, "Zoom:");
-                // Overrides the reset policy above.
-                form_field(ui, field, |ui| {
-                    let mut lock_zoom = self.settings.lock_zoom;
-                    if ui
-                        .checkbox(&mut lock_zoom, "Lock across navigation")
-                        .changed()
-                    {
-                        self.settings.lock_zoom = lock_zoom;
-                        if lock_zoom {
-                            self.zoom_lock.lock(self.zoom);
-                        } else {
-                            self.zoom_lock.unlock();
-                        }
+    fn view_page(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        crate::ui::widgets::settings_card(ui, "Opening images", |ui| {
+            let rows = [
+                (
+                    "Scale to fit",
+                    "Fit each image to the canvas when switching.",
+                ),
+                ("Fit mode", "How a smaller canvas treats a larger image."),
+                (
+                    "Resize window to image",
+                    "Grow or shrink the OS window to the image.",
+                ),
+            ];
+            for (index, (title, desc)) in rows.iter().enumerate() {
+                if index > 0 {
+                    crate::ui::widgets::settings_separator(ui);
+                }
+                match index {
+                    0 => crate::ui::widgets::setting_row(ui, title, Some(desc), 32.0, |ui| {
+                        crate::ui::widgets::checkbox(ui, &mut self.settings.scale_to_fit, "");
+                    }),
+                    1 => crate::ui::widgets::setting_row(ui, title, Some(desc), 220.0, |ui| {
+                        fluent_combo_box("fit_mode", self.settings.fit_mode.label()).show_ui(
+                            ui,
+                            |ui| {
+                                for mode in [
+                                    app::view::FitMode::DontFit,
+                                    app::view::FitMode::ReduceOnly,
+                                    app::view::FitMode::AlwaysFit,
+                                ] {
+                                    crate::ui::widgets::combo_row(
+                                        ui,
+                                        &mut self.settings.fit_mode,
+                                        mode,
+                                        mode.label(),
+                                    );
+                                }
+                            },
+                        );
+                    }),
+                    _ => {
+                        crate::ui::widgets::setting_row(ui, title, Some(desc), 220.0, |ui| {
+                            fluent_combo_box("fit_window", self.settings.fit_window.label())
+                                .show_ui(ui, |ui| {
+                                    for mode in [
+                                        app::view::FitWindow::DontFit,
+                                        app::view::FitWindow::EnlargeIfSmaller,
+                                        app::view::FitWindow::AlwaysResize,
+                                    ] {
+                                        crate::ui::widgets::combo_row(
+                                            ui,
+                                            &mut self.settings.fit_window,
+                                            mode,
+                                            mode.label(),
+                                        );
+                                    }
+                                });
+                        })
                     }
+                }
+            }
+        });
+        ui.add_space(10.0);
+        crate::ui::widgets::settings_card(ui, "Zoom and scaling", |ui| {
+            let mut lock_zoom = self.settings.lock_zoom;
+            let rows = [
+                ("Reset zoom", "When switching restores the fit."),
+                ("Lock zoom", "Keep the zoom level across navigation."),
+                ("Sharp scaling", "Nearest-neighbour pixels when magnified."),
+            ];
+            for (index, (title, desc)) in rows.iter().enumerate() {
+                if index > 0 {
+                    crate::ui::widgets::settings_separator(ui);
+                }
+                match index {
+                    0 => {
+                        crate::ui::widgets::setting_row(ui, title, Some(desc), 220.0, |ui| {
+                            fluent_combo_box("zoom_reset", self.settings.zoom_reset.label())
+                                .show_ui(ui, |ui| {
+                                    for mode in [
+                                        app::ZoomReset::Always,
+                                        app::ZoomReset::DimensionChange,
+                                        app::ZoomReset::Never,
+                                    ] {
+                                        crate::ui::widgets::combo_row(
+                                            ui,
+                                            &mut self.settings.zoom_reset,
+                                            mode,
+                                            mode.label(),
+                                        );
+                                    }
+                                });
+                        })
+                    }
+                    1 => crate::ui::widgets::setting_row(ui, title, Some(desc), 32.0, |ui| {
+                        if crate::ui::widgets::checkbox(ui, &mut lock_zoom, "").changed() {
+                            self.settings.lock_zoom = lock_zoom;
+                            if lock_zoom {
+                                self.zoom_lock.lock(self.zoom);
+                            } else {
+                                self.zoom_lock.unlock();
+                            }
+                        }
+                    }),
+                    _ => crate::ui::widgets::setting_row(ui, title, Some(desc), 32.0, |ui| {
+                        crate::ui::widgets::checkbox(ui, &mut self.settings.use_sharp_scaling, "");
+                    }),
+                }
+            }
+        });
+        ui.add_space(10.0);
+        crate::ui::widgets::settings_card(ui, "Canvas", |ui| {
+            let rows = [
+                ("Checkerboard", "Behind transparent images."),
+                ("Tile repeat", "Seamless repeat view."),
+                (
+                    "Colour management",
+                    "Apply embedded ICC profiles on screen.",
+                ),
+                ("Animation", "Play animated images automatically."),
+            ];
+            for (index, (title, desc)) in rows.iter().enumerate() {
+                if index > 0 {
+                    crate::ui::widgets::settings_separator(ui);
+                }
+                let value = match index {
+                    0 => &mut self.settings.checkerboard_bg,
+                    1 => &mut self.settings.tile_repeat,
+                    2 => &mut self.settings.apply_icc,
+                    _ => &mut self.settings.animate_images,
+                };
+                crate::ui::widgets::setting_row(ui, title, Some(desc), 32.0, |ui| {
+                    crate::ui::widgets::checkbox(ui, value, "");
                 });
-                ui.end_row();
-
-                form_label(ui, LABEL_WIDTH, "Scaling:");
-                form_field(ui, field, |ui| {
-                    crate::ui::widgets::checkbox(
-                        ui,
-                        &mut self.settings.use_sharp_scaling,
-                        "Sharp (pixel) scaling when magnified",
-                    );
-                });
-                ui.end_row();
-
-                form_label(ui, LABEL_WIDTH, "Background:");
-                form_field(ui, field, |ui| {
-                    crate::ui::widgets::checkbox(
-                        ui,
-                        &mut self.settings.checkerboard_bg,
-                        "Checkerboard behind transparent images",
-                    );
-                });
-                ui.end_row();
-
-                form_label(ui, LABEL_WIDTH, "Repeat:");
-                form_field(ui, field, |ui| {
-                    crate::ui::widgets::checkbox(
-                        ui,
-                        &mut self.settings.tile_repeat,
-                        "Tile-repeat (seamless) view",
-                    );
-                });
-                ui.end_row();
-
-                form_label(ui, LABEL_WIDTH, "Colour management:");
-                // Display-side ICC (Roadmap §9): the shader flag updates live;
-                // the loader already built the LUT when the file carries one.
-                form_field(ui, field, |ui| {
-                    crate::ui::widgets::checkbox(
-                        ui,
-                        &mut self.settings.apply_icc,
-                        "Apply embedded ICC profiles",
-                    );
-                });
-                ui.end_row();
-
-                form_label(ui, LABEL_WIDTH, "Animation:");
-                // Auto-play GIF/APNG/WebP (Roadmap §2); the info-bar transport
-                // still steps and plays manually when this is off.
-                form_field(ui, field, |ui| {
-                    crate::ui::widgets::checkbox(
-                        ui,
-                        &mut self.settings.animate_images,
-                        "Play animated images automatically",
-                    );
-                });
-                ui.end_row();
-
-                form_label(ui, LABEL_WIDTH, "HDR exposure (EV):");
-                // HDR exposure (shader M4): applied to float sources before
-                // the tonemap; ignored for non-HDR images.
-                form_field(ui, field, |ui| {
+            }
+        });
+        ui.add_space(10.0);
+        crate::ui::widgets::settings_card(ui, "HDR", |ui| {
+            crate::ui::widgets::setting_row(
+                ui,
+                "Exposure (EV)",
+                Some("Applied to float sources before the tonemap."),
+                220.0,
+                |ui| {
+                    let _ = &ctx;
                     ui.add(
                         egui::Slider::new(
                             &mut self.settings.exposure,
@@ -396,27 +386,28 @@ impl app::PhotonApp {
                         )
                         .fixed_decimals(2),
                     );
-                });
-                ui.end_row();
-            });
+                },
+            );
+        });
     }
 
     /// Gesture → action mapping for the active preset (Roadmap §10). The
     /// selector edits the preset that Tab cycles, so every row always shows
     /// the mapping in force on the canvas.
-    fn mouse_page(&mut self, ui: &mut egui::Ui, field: f32) {
+    fn mouse_page(&mut self, ui: &mut egui::Ui) {
         use crate::app::{MouseGesture, MouseMode, MousePreset};
 
         let mode = self.mode;
         let mut chosen = mode;
         {
             let preset = self.settings.mouse_presets.for_mode_mut(mode);
-            egui::Grid::new("prefs_mouse")
-                .num_columns(2)
-                .spacing([FORM_SPACING, 6.0])
-                .show(ui, |ui| {
-                    form_label(ui, LABEL_WIDTH, "Preset:");
-                    form_field(ui, field, |ui| {
+            crate::ui::widgets::settings_card(ui, "Preset", |ui| {
+                crate::ui::widgets::setting_row(
+                    ui,
+                    "Mouse preset",
+                    Some("The mapping Tab cycles through."),
+                    220.0,
+                    |ui| {
                         fluent_combo_box("mouse_preset", chosen.name()).show_ui(ui, |ui| {
                             for candidate in
                                 [MouseMode::Browse, MouseMode::Navigate, MouseMode::Select]
@@ -429,39 +420,38 @@ impl app::PhotonApp {
                                 );
                             }
                         });
-                    });
-                    ui.end_row();
-
-                    for gesture in MouseGesture::ALL {
-                        form_label(ui, LABEL_WIDTH, gesture.label());
-                        form_field(ui, field, |ui| {
-                            let mut action = preset.action(gesture);
-                            fluent_combo_box(("mouse_action", gesture), action.label()).show_ui(
-                                ui,
-                                |ui| {
-                                    for &candidate in gesture.allowed_actions() {
-                                        crate::ui::widgets::combo_row(
-                                            ui,
-                                            &mut action,
-                                            candidate,
-                                            candidate.label(),
-                                        );
-                                    }
-                                },
-                            );
-                            preset.set_action(gesture, action);
-                        });
-                        ui.end_row();
+                    },
+                );
+            });
+            ui.add_space(10.0);
+            crate::ui::widgets::settings_card(ui, "Gestures", |ui| {
+                for (index, gesture) in MouseGesture::ALL.iter().enumerate() {
+                    if index > 0 {
+                        crate::ui::widgets::settings_separator(ui);
                     }
-
-                    form_label(ui, LABEL_WIDTH, "");
-                    form_field(ui, field, |ui| {
-                        if ui.add(FluentButton::new("Reset Preset")).clicked() {
-                            *preset = MousePreset::for_mode(mode);
-                        }
+                    crate::ui::widgets::setting_row(ui, gesture.label(), None, 220.0, |ui| {
+                        let mut action = preset.action(*gesture);
+                        fluent_combo_box(("mouse_action", gesture), action.label()).show_ui(
+                            ui,
+                            |ui| {
+                                for &candidate in gesture.allowed_actions() {
+                                    crate::ui::widgets::combo_row(
+                                        ui,
+                                        &mut action,
+                                        candidate,
+                                        candidate.label(),
+                                    );
+                                }
+                            },
+                        );
+                        preset.set_action(*gesture, action);
                     });
-                    ui.end_row();
-                });
+                }
+                crate::ui::widgets::settings_separator(ui);
+                if ui.add(FluentButton::subtle("Reset Preset")).clicked() {
+                    *preset = MousePreset::for_mode(mode);
+                }
+            });
         }
 
         // Selecting a different preset switches the active one, matching Tab.
@@ -583,18 +573,6 @@ impl app::PhotonApp {
             self.settings.shortcut_overrides = Vec::new();
         }
     }
-}
-
-/// One form row's field cell: the fixed field column, control left-aligned in
-/// it. A long control label wraps at the column edge instead of widening the
-/// grid past the pane at narrow sizes.
-fn form_field(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
-    form_cell(
-        ui,
-        width,
-        egui::Layout::left_to_right(egui::Align::Center),
-        add,
-    );
 }
 
 /// Render-check entry (see `ui::render_checks`), wrapped the same way the

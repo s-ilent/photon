@@ -8,13 +8,14 @@ use crate::app::batch::{
     self, ConversionJob, FileStatus, OutputFormat, OverwriteDecision, OverwritePolicy,
     RenameProbeState, RenameStatus, SaveOptions,
 };
+use crate::app::icons;
 use crate::app::image_op::{self, FilterKind, ImageOp, ResampleFilter};
 use crate::app::theme;
 use crate::app::{BatchMessage, BatchState, PendingConflict, PhotonApp};
 use crate::ui::{FORM_SPACING, form_field, form_label};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
-use fluent_egui::winui::{FluentButton, FluentIcon as icon};
+use fluent_egui::winui::FluentButton;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
@@ -583,7 +584,7 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
                             });
                         }
                         row.col(|ui| {
-                            if ui.small_button(icon::Close.text()).clicked() {
+                            if ui.small_button(icons::text("ChromeClose")).clicked() {
                                 remove = Some(index);
                             }
                         });
@@ -665,15 +666,15 @@ fn rename_status_cell(ui: &mut egui::Ui, status: Option<&RenameStatus>) {
             ui.add(fluent_egui::winui::ProgressRing::new(None).size(14.0));
         }
         Some(RenameStatus::Renamed) => {
-            ui.label(egui::RichText::new(icon::Check.glyph()).color(palette.fg))
+            ui.label(egui::RichText::new(icons::text("CheckMark")).color(palette.fg))
                 .on_hover_text("Renamed");
         }
         Some(RenameStatus::Unchanged) => {
-            ui.label(egui::RichText::new(icon::Subtract.glyph()).color(palette.subdued))
+            ui.label(egui::RichText::new(icons::text("SubtractBold")).color(palette.subdued))
                 .on_hover_text("Unchanged");
         }
         Some(RenameStatus::Failed(error)) => {
-            ui.label(egui::RichText::new(icon::ErrorBadge.glyph()).color(palette.error))
+            ui.label(egui::RichText::new(icons::text("ErrorBadge")).color(palette.error))
                 .on_hover_text(error);
         }
     }
@@ -1088,7 +1089,7 @@ fn operations_section(ui: &mut egui::Ui, batch: &mut BatchState) {
                         ui.monospace(op.to_cli());
                     });
                     row.col(|ui| {
-                        if ui.small_button(icon::Close.text()).clicked() {
+                        if ui.small_button(icons::text("ChromeClose")).clicked() {
                             remove_op = Some(index);
                         }
                     });
@@ -1218,12 +1219,15 @@ fn add_step_dialog(ctx: &egui::Context, batch: &mut BatchState) {
     }
 }
 /// The per-file outcome as a status-bar icon (text on hover).
-fn status_icon(palette: &theme::Palette, status: &Option<FileStatus>) -> (char, egui::Color32) {
+fn status_icon(
+    palette: &theme::Palette,
+    status: &Option<FileStatus>,
+) -> (&'static str, egui::Color32) {
     match status {
-        None => (icon::Subtract.glyph(), palette.subdued),
-        Some(FileStatus::Success) => (icon::Check.glyph(), palette.fg),
-        Some(FileStatus::Skipped(_)) => (icon::Subtract.glyph(), palette.subdued),
-        Some(FileStatus::Failed(_)) => (icon::ErrorBadge.glyph(), palette.error),
+        None => ("SubtractBold", palette.subdued),
+        Some(FileStatus::Success) => ("CheckMark", palette.fg),
+        Some(FileStatus::Skipped(_)) => ("SubtractBold", palette.subdued),
+        Some(FileStatus::Failed(_)) => ("ErrorBadge", palette.error),
     }
 }
 
@@ -1493,21 +1497,21 @@ mod tests {
     fn status_icon_glyph_and_color_for_all_four_states() {
         let palette = theme::Palette::dracula_dark();
         let (icon_none, color_none) = status_icon(&palette, &None);
-        assert_eq!(icon_none, icon::Subtract.glyph());
+        assert_eq!(icon_none, "SubtractBold");
         assert_eq!(color_none, palette.subdued);
 
         let (icon_ok, color_ok) = status_icon(&palette, &Some(FileStatus::Success));
-        assert_eq!(icon_ok, icon::Check.glyph());
+        assert_eq!(icon_ok, "CheckMark");
         assert_eq!(color_ok, palette.fg);
 
         let (icon_skip, color_skip) =
             status_icon(&palette, &Some(FileStatus::Skipped("exists".to_string())));
-        assert_eq!(icon_skip, icon::Subtract.glyph());
+        assert_eq!(icon_skip, "SubtractBold");
         assert_eq!(color_skip, palette.subdued);
 
         let (icon_fail, color_fail) =
             status_icon(&palette, &Some(FileStatus::Failed("boom".to_string())));
-        assert_eq!(icon_fail, icon::ErrorBadge.glyph());
+        assert_eq!(icon_fail, "ErrorBadge");
         assert_eq!(color_fail, palette.error);
     }
 
