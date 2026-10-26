@@ -236,6 +236,36 @@ pub fn load_image(path: &Path) -> Result<DecodedImage, DecodeError> {
     load_image_opts(path, DecodeOptions::cpu())
 }
 
+/// The format to decode `path` as: the extension names a format `image`
+/// knows, else the content is sniffed. TGA has no magic bytes, so sniffing
+/// alone can never find it — the extension must win for the formats that
+/// declare themselves only by name.
+fn format_for(path: &Path, extension: Option<&str>) -> Option<ImageFormat> {
+    extension.and_then(ImageFormat::from_extension).or_else(|| {
+        ::image::ImageReader::open(path)
+            .ok()?
+            .with_guessed_format()
+            .ok()?
+            .format()
+    })
+}
+
+/// Open `path` with `format`, or with the content-sniffed format when
+/// `format` is `None`.
+fn reader_for(
+    path: &Path,
+    format: Option<ImageFormat>,
+) -> Result<::image::ImageReader<std::io::BufReader<std::fs::File>>, DecodeError> {
+    let file = std::fs::File::open(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
+    let reader = std::io::BufReader::new(file);
+    match format {
+        Some(format) => Ok(::image::ImageReader::with_format(reader, format)),
+        None => ::image::ImageReader::new(reader)
+            .with_guessed_format()
+            .map_err(|e| DecodeError::UnknownFormat(e.to_string())),
+    }
+}
+
 /// [`load_image`] with decode capabilities: when `opts.allow_bc` is set and the
 /// file is a BC-compressed DDS within `opts.max_dim`, the layers come back still
 /// compressed ([`DecodedFormat::Bc`]) for a direct GPU upload. Every other path
@@ -250,12 +280,8 @@ pub fn load_image_opts(path: &Path, opts: DecodeOptions) -> Result<DecodedImage,
         return load_dds(path, opts);
     }
 
-    let file = std::fs::File::open(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
-    let reader = std::io::BufReader::new(file);
-
-    let img_reader = ::image::ImageReader::new(reader)
-        .with_guessed_format()
-        .map_err(|e| DecodeError::UnknownFormat(e.to_string()))?;
+    let named = format_for(path, extension.as_deref());
+    let img_reader = reader_for(path, named)?;
 
     // A failed animation parse falls back to the still path below, which also
     // keeps 16-bit APNG and other still-only PNG variants working.
@@ -263,9 +289,23 @@ pub fn load_image_opts(path: &Path, opts: DecodeOptions) -> Result<DecodedImage,
         return Ok(decoded);
     }
 
-    let mut decoder = img_reader
-        .into_decoder()
-        .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
+    let mut decoder = match img_reader.into_decoder() {
+        Ok(decoder) => decoder,
+        Err(first) => {
+            // The extension may lie (a PNG saved as .tga, or the reverse);
+            // retry once with the content's own format when it differs.
+            let sniffed = reader_for(path, None).ok().and_then(|r| r.format());
+            match sniffed.filter(|f| Some(*f) != named) {
+                Some(format) => reader_for(path, Some(format))
+                    .and_then(|r| {
+                        r.into_decoder()
+                            .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))
+                    })
+                    .map_err(|_| DecodeError::UnsupportedFormat(first.to_string()))?,
+                None => return Err(DecodeError::UnsupportedFormat(first.to_string())),
+            }
+        }
+    };
 
     // Exif orientation (roadmap §3). A missing or malformed EXIF block must
     // never fail an otherwise-decodable image, so an orientation error falls
@@ -450,12 +490,11 @@ impl AnimationStream {
 /// when the format carries no animation or the header is unreadable; the
 /// caller then falls back to the still decoder.
 pub fn open_animation(path: &Path) -> Option<AnimationStream> {
-    let file = std::fs::File::open(path).ok()?;
-    let reader = std::io::BufReader::new(file);
-    let img_reader = ::image::ImageReader::new(reader)
-        .with_guessed_format()
-        .ok()?;
-    let format = img_reader.format()?;
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    let format = format_for(path, extension.as_deref())?;
     open_animation_format(path, format)
 }
 
@@ -889,6 +928,44 @@ fn dds_layer_count(dds: &image_dds::ddsfile::Dds) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A real TGA decodes: TGA carries no magic bytes, so a content-sniffing
+    /// reader can never find it — the extension must select the decoder.
+    #[test]
+    fn test_load_tga_by_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("frame.tga");
+
+        let (w, h) = (4u32, 3u32);
+        let rgba: Vec<u8> = (0..(w * h * 4)).map(|i| (i * 3) as u8).collect();
+        let mut file = std::fs::File::create(&path).expect("create file");
+        ::image::codecs::tga::TgaEncoder::new(&mut file)
+            .encode(&rgba, w, h, ::image::ExtendedColorType::Rgba8)
+            .expect("encode tga");
+
+        let decoded = load_image(&path).expect("tga loads");
+        assert_eq!((decoded.width, decoded.height), (w, h));
+        assert_eq!(decoded.frames[0].layers[0].len(), (w * h * 4) as usize);
+    }
+
+    /// A mislabeled file still loads: PNG content under a `.tga` name fails
+    /// the extension's decoder and is retried with the content's own format.
+    #[test]
+    fn test_load_mislabeled_png_named_tga() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("frame-0020.png.tga");
+
+        let (w, h) = (3u32, 2u32);
+        let rgba: Vec<u8> = (0..(w * h * 4)).map(|i| (255 - i) as u8).collect();
+        let mut file = std::fs::File::create(&path).expect("create file");
+        use ::image::ImageEncoder as _;
+        ::image::codecs::png::PngEncoder::new(&mut file)
+            .write_image(&rgba, w, h, ::image::ExtendedColorType::Rgba8)
+            .expect("encode png");
+
+        let decoded = load_image(&path).expect("mislabeled png loads");
+        assert_eq!((decoded.width, decoded.height), (w, h));
+    }
 
     /// Build a small uncompressed RGBA8 DDS in memory, write it to a tempdir,
     /// and verify `load_image` round-trips it back to the same pixels.
