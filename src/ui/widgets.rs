@@ -285,7 +285,10 @@ fn icon_button_inner(
 ) -> egui::Response {
     let palette = theme::palette(ui.ctx());
     let body = egui::TextStyle::Body.resolve(ui.style()).size;
-    let glyph_size = (body * 0.875).max(12.0);
+    // Full body size: the Fluent glyphs carry the same ink-per-em as the
+    // icon font Photon used before (median 0.81em vs 0.75em, measured), so a
+    // reduced size reads as shrunken icons.
+    let glyph_size = body.max(12.0);
     let cell = (glyph_size + 14.0).max(ui.spacing().interact_size.y);
     let Some(glyph) = crate::app::icons::glyph(icon) else {
         return ui.allocate_response(egui::vec2(cell, cell), egui::Sense::click());
