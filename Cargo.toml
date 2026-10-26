@@ -30,6 +30,9 @@ directories = "6.0.0"
 log = "0.4"
 env_logger = "0.11"
 fluent-egui = { version = "0.1.1", default-features = false }
+# The alternative icon set: `--features phosphor-icons` swaps every chrome
+# glyph back to the Phosphor font (see src/app/icons.rs).
+egui-phosphor = { version = "0.14", optional = true }
 egui_extras = { version = "0.37", default-features = false }
 notify-debouncer-full = "0.7"
 rayon = "1.12.0"
@@ -49,6 +52,12 @@ tempfile = "3"
 # shell, no gallery/platform layers); see VENDOR_NOTES.md.
 [patch.crates-io]
 fluent-egui = { path = "vendor/fluent-egui" }
+# egui-phosphor 0.14 declares egui 0.36; the vendored copy raises it to 0.37.
+egui-phosphor = { path = "vendor/egui-phosphor" }
+
+[features]
+# Chrome icons from Phosphor instead of the Fluent icon font.
+phosphor-icons = ["dep:egui-phosphor"]
 
 [profile.release]
 opt-level = 3

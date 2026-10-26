@@ -160,7 +160,7 @@ enum StatusMark {
 fn status_mark(status: &Option<FileStatus>) -> StatusMark {
     match status {
         Some(FileStatus::Success) => StatusMark::Glyph("CheckMark"),
-        Some(FileStatus::Failed(_)) => StatusMark::Glyph("ChromeClose"),
+        Some(FileStatus::Failed(_)) => StatusMark::Glyph("ErrorMark"),
         _ => StatusMark::Minus,
     }
 }
@@ -585,19 +585,20 @@ fn file_list_section(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
                             let palette = theme::palette(ui.ctx());
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    match status_mark(status) {
-                                        StatusMark::Glyph(name) => {
-                                            ui.label(
-                                                egui::RichText::new(icons::text(name))
-                                                    .color(if matches!(status, Some(FileStatus::Failed(_))) { palette.error } else { palette.fg }),
-                                            )
+                                |ui| match status_mark(status) {
+                                    StatusMark::Glyph(name) => {
+                                        ui.label(egui::RichText::new(icons::text(name)).color(
+                                            if matches!(status, Some(FileStatus::Failed(_))) {
+                                                palette.error
+                                            } else {
+                                                palette.fg
+                                            },
+                                        ))
+                                        .on_hover_text(status_label(status));
+                                    }
+                                    StatusMark::Minus => {
+                                        crate::ui::widgets::mark_minus(ui, palette.subdued)
                                             .on_hover_text(status_label(status));
-                                        }
-                                        StatusMark::Minus => {
-                                            crate::ui::widgets::minus_line(ui, palette.subdued)
-                                                .on_hover_text(status_label(status));
-                                        }
                                     }
                                 },
                             );
@@ -697,11 +698,10 @@ fn rename_status_cell(ui: &mut egui::Ui, status: Option<&RenameStatus>) {
                 .on_hover_text("Renamed");
         }
         Some(RenameStatus::Unchanged) => {
-            crate::ui::widgets::minus_line(ui, palette.subdued)
-                .on_hover_text("Unchanged");
+            crate::ui::widgets::mark_minus(ui, palette.subdued).on_hover_text("Unchanged");
         }
         Some(RenameStatus::Failed(error)) => {
-            ui.label(egui::RichText::new(icons::text("ChromeClose")).color(palette.error))
+            ui.label(egui::RichText::new(icons::text("ErrorMark")).color(palette.error))
                 .on_hover_text(error);
         }
     }
@@ -1509,10 +1509,7 @@ mod tests {
 
     #[test]
     fn status_mark_matches_all_four_states() {
-        assert!(matches!(
-            status_mark(&None),
-            StatusMark::Minus
-        ));
+        assert!(matches!(status_mark(&None), StatusMark::Minus));
         assert!(matches!(
             status_mark(&Some(FileStatus::Skipped("exists".to_string()))),
             StatusMark::Minus
@@ -1523,7 +1520,7 @@ mod tests {
         ));
         assert!(matches!(
             status_mark(&Some(FileStatus::Failed("boom".to_string()))),
-            StatusMark::Glyph("ChromeClose")
+            StatusMark::Glyph("ErrorMark")
         ));
     }
 

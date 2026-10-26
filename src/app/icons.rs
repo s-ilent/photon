@@ -1,28 +1,33 @@
-//! Fluent icon glyphs resolved from the vendored catalog by name. The
-//! catalog is generated from the shipped font, so a name looked up here is
-//! exactly the shape the font draws — the `FluentIcon` enum's non-Windows
-//! codepoint arms are hand-maintained and draw different shapes for several
-//! names, which is why Photon never uses the enum for its own chrome.
+//! Chrome icon glyphs, resolved from semantic names.
 //!
-//! Every name referenced from Photon code is listed in [`USED`] and covered
-//! by a test, so a typo fails loudly instead of drawing tofu.
+//! Two sets ship behind one interface:
+//! - the default: Fluent catalog glyphs, resolved **by name** — the catalog
+//!   is generated from the shipped font, and only shapes verified on the
+//!   `icon_sheet` render check are used (the CrossPlatform font fills many
+//!   codepoints with unrelated glyphs, so a name proves nothing by itself);
+//! - `--features phosphor-icons`: the previous Phosphor set, the same
+//!   semantic names onto `egui_phosphor::regular` constants.
+//!
+//! A name the active set has no glyph for is `None`; the call sites then draw
+//! their token fallback (`widgets::minus_line`, `widgets::question_badge`).
 
+#[cfg(not(feature = "phosphor-icons"))]
 use std::collections::HashMap;
+#[cfg(not(feature = "phosphor-icons"))]
 use std::sync::OnceLock;
 
-/// Icon names Photon's chrome uses, with the surface that draws them. The
-/// completeness test resolves each one against the catalog.
+/// Every semantic name the chrome asks for. The completeness test resolves
+/// each one in the active set, or accepts it as a token-fallback name.
 #[cfg(test)]
 pub(crate) const USED: &[&str] = &[
     // toolbar
-    "FolderOpen",
+    "OpenFile",
     "Save",
     "Copy",
     "Paste",
-    "CopyTo",
+    "Switch",
     "Cut",
     "OpenPane",
-    "ChevronLeft",
     "ChevronRight",
     "FullScreen",
     "Zoom",
@@ -32,35 +37,107 @@ pub(crate) const USED: &[&str] = &[
     // info bar transport
     "Play",
     "Pause",
-    // overlay
-    "ErrorBadge",
-    "Help",
-    // sidebar file types
-    "Document",
-    "Picture",
-    "Photo",
-    "Library",
-    "Brightness",
-    // batch status
-    "CheckMark",
-    "SubtractBold",
+    // overlay + batch marks
+    "ErrorMark",
+    "QuestionMark",
+    "MinusMark",
     "ChromeClose",
+    // sidebar file types
+    "FileImage",
+    "FilePhoto",
+    "FileLayers",
+    "FileHdr",
+    "FileGeneric",
+    "CheckMark",
+    "Sort",
 ];
 
-fn map() -> &'static HashMap<&'static str, char> {
-    static MAP: OnceLock<HashMap<&'static str, char>> = OnceLock::new();
-    MAP.get_or_init(|| {
-        fluent_egui::winui::fluent_icon_catalog()
-            .iter()
-            .map(|e| (e.name.as_str(), e.glyph))
-            .collect()
-    })
+/// Names the Fluent set has no verified glyph for; drawn with tokens.
+#[cfg(test)]
+const TOKEN_FALLBACKS: &[&str] = &["MinusMark", "QuestionMark"];
+
+#[cfg(not(feature = "phosphor-icons"))]
+fn lookup(name: &str) -> Option<char> {
+    fn catalog() -> &'static HashMap<&'static str, char> {
+        static MAP: OnceLock<HashMap<&'static str, char>> = OnceLock::new();
+        MAP.get_or_init(|| {
+            fluent_egui::winui::fluent_icon_catalog()
+                .iter()
+                .map(|e| (e.name.as_str(), e.glyph))
+                .collect()
+        })
+    }
+    // Semantic name → verified catalog name. Several names share a shape on
+    // purpose: the Fluent set has no working minus or question glyph, so
+    // those names fall back to the token-drawn marks.
+    let catalog_name = match name {
+        "OpenFile" => "OpenFile",
+        "Save" => "Save",
+        "Copy" => "Copy",
+        "Paste" => "Paste",
+        "Switch" => "Switch",
+        "Cut" => "Cut",
+        "OpenPane" => "OpenPane",
+        "ChevronRight" => "ChevronRight",
+        "FullScreen" => "FullScreen",
+        "Zoom" => "Zoom",
+        "Mouse" => "Mouse",
+        "Info" => "Info",
+        "Settings" => "Settings",
+        "Play" => "Play",
+        "Pause" => "Pause",
+        "ErrorMark" | "ChromeClose" => "ChromeClose",
+        "CheckMark" => "CheckMark",
+        "Sort" => "Sort",
+        "FileImage" | "FilePhoto" => "Picture",
+        "FileLayers" => "Library",
+        "FileHdr" => "Brightness",
+        "FileGeneric" => "Document",
+        "QuestionMark" | "MinusMark" => return None,
+        _ => return None,
+    };
+    catalog().get(catalog_name).copied()
 }
 
-/// The glyph the font draws for `name`; panics only in tests, `None` draws
-/// nothing at the call sites (which then show their text fallback).
+#[cfg(feature = "phosphor-icons")]
+fn lookup(name: &str) -> Option<char> {
+    use egui_phosphor::regular as ph;
+    let glyph: &'static str = match name {
+        "OpenFile" => ph::FOLDER_OPEN,
+        "Save" => ph::FLOPPY_DISK,
+        "Copy" => ph::COPY,
+        "Paste" => ph::CLIPBOARD,
+        "Switch" => ph::ARROWS_CLOCKWISE,
+        "Cut" => ph::SCISSORS,
+        "OpenPane" => ph::SIDEBAR_SIMPLE,
+        "ChevronRight" => ph::CARET_RIGHT,
+        "FullScreen" => ph::ARROWS_OUT_SIMPLE,
+        "Zoom" => ph::FRAME_CORNERS,
+        "Mouse" => ph::MOUSE_SIMPLE,
+        "Info" => ph::INFO,
+        "Settings" => ph::GEAR,
+        "Play" => ph::PLAY,
+        "Pause" => ph::PAUSE,
+        "ErrorMark" => ph::X_CIRCLE,
+        "QuestionMark" => ph::QUESTION,
+        "MinusMark" => ph::MINUS,
+        "ChromeClose" => ph::X,
+        "CheckMark" => ph::CHECK,
+        "Sort" => ph::SORT_ASCENDING,
+        "FileImage" => ph::FILE_PNG,
+        "FilePhoto" => ph::FILE_JPG,
+        "FileLayers" => ph::CUBE,
+        "FileHdr" => ph::SUN_HORIZON,
+        "FileGeneric" => ph::FILE,
+        _ => return None,
+    };
+    glyph.chars().next()
+}
+
+/// The glyph the active icon set draws for `name`, or `None` where it has
+/// none (the call site draws its token fallback).
 pub(crate) fn glyph(name: &str) -> Option<char> {
-    map().get(name).copied()
+    lookup(name)
 }
 
 /// `glyph` as a string for widget text APIs; `None` yields an empty string.
@@ -73,11 +150,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_used_icon_name_resolves_in_the_catalog() {
+    fn every_used_icon_name_resolves_or_has_a_token_fallback() {
+        for name in USED {
+            let resolved = glyph(name).is_some();
+            let fallback = TOKEN_FALLBACKS.contains(name);
+            assert!(
+                resolved || fallback,
+                "icon name {name:?} has neither a glyph nor a token fallback"
+            );
+        }
+    }
+
+    /// The Phosphor set covers every name — no token fallback needed there.
+    #[test]
+    #[cfg(feature = "phosphor-icons")]
+    fn the_phosphor_set_covers_every_name() {
         for name in USED {
             assert!(
                 glyph(name).is_some(),
-                "icon name {name:?} is not in the catalog"
+                "{name:?} missing from the Phosphor set"
             );
         }
     }

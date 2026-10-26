@@ -269,20 +269,11 @@ pub(crate) fn icon_button(ui: &mut egui::Ui, icon: &str, enabled: bool) -> egui:
 /// exact for chevrons). The CrossPlatform icon font's `ChevronLeft` codepoint
 /// is a hole filled with junk, so the left-pointing glyphs are mirrored
 /// `ChevronRight`s.
-pub(crate) fn icon_button_mirrored(
-    ui: &mut egui::Ui,
-    icon: &str,
-    enabled: bool,
-) -> egui::Response {
+pub(crate) fn icon_button_mirrored(ui: &mut egui::Ui, icon: &str, enabled: bool) -> egui::Response {
     icon_button_inner(ui, icon, enabled, true)
 }
 
-fn icon_button_inner(
-    ui: &mut egui::Ui,
-    icon: &str,
-    enabled: bool,
-    mirror: bool,
-) -> egui::Response {
+fn icon_button_inner(ui: &mut egui::Ui, icon: &str, enabled: bool, mirror: bool) -> egui::Response {
     let palette = theme::palette(ui.ctx());
     let body = egui::TextStyle::Body.resolve(ui.style()).size;
     // Full body size: the Fluent glyphs carry the same ink-per-em as the
@@ -318,12 +309,9 @@ fn icon_button_inner(
     }
     let font = fluent_egui::winui::icon_font_id(glyph_size);
     if mirror {
-        let galley = ui
-            .painter()
-            .layout_no_wrap(glyph.to_string(), font, color);
+        let galley = ui.painter().layout_no_wrap(glyph.to_string(), font, color);
         let pos = rect.center() - galley.size() / 2.0;
-        let mut text =
-            egui::epaint::TextShape::new(pos, galley, egui::Color32::TRANSPARENT);
+        let mut text = egui::epaint::TextShape::new(pos, galley, egui::Color32::TRANSPARENT);
         let center = rect.center();
         text.transform(egui::emath::TSTransform {
             translation: 2.0 * center.to_vec2(),
@@ -417,14 +405,47 @@ pub(crate) fn settings_separator(ui: &mut egui::Ui) {
     ui.add_space(ui.spacing().item_spacing.y);
 }
 
+/// The error mark: the active set's error glyph (Phosphor's circled ✕, or
+/// the Fluent ✕), or a plain ✕ glyph at worst.
+pub(crate) fn mark_error(ui: &mut egui::Ui, color: egui::Color32, size: f32) {
+    ui.label(
+        egui::RichText::new(crate::app::icons::text("ErrorMark"))
+            .size(size)
+            .color(color),
+    );
+}
+
+/// The "?" mark: a glyph where the set has one (Phosphor), the token-drawn
+/// badge otherwise (the Fluent set has no verified question glyph).
+pub(crate) fn mark_question(ui: &mut egui::Ui, color: egui::Color32) -> egui::Response {
+    match crate::app::icons::glyph("QuestionMark") {
+        Some(glyph) => ui.label(
+            egui::RichText::new(glyph.to_string())
+                .size(32.0)
+                .color(color),
+        ),
+        None => {
+            question_badge(ui, color);
+            ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover())
+        }
+    }
+}
+
+/// The "skipped" mark: a glyph where the set has one (Phosphor's minus), the
+/// token-drawn line otherwise.
+pub(crate) fn mark_minus(ui: &mut egui::Ui, color: egui::Color32) -> egui::Response {
+    match crate::app::icons::glyph("MinusMark") {
+        Some(glyph) => ui.label(egui::RichText::new(glyph.to_string()).color(color)),
+        None => minus_line(ui, color),
+    }
+}
 
 /// A "?" badge for the unsupported-format overlay: a stroked circle with the
 /// body-font question mark. The icon font's question/help codepoints are
 /// scrambled, so this is drawn with tokens instead.
 pub(crate) fn question_badge(ui: &mut egui::Ui, color: egui::Color32) {
     let size = 36.0;
-    let (rect, _) = ui
-        .allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     ui.painter()
         .circle_stroke(rect.center(), size / 2.0, egui::Stroke::new(2.0, color));
     let body = egui::TextStyle::Body.resolve(ui.style());
@@ -441,16 +462,17 @@ pub(crate) fn question_badge(ui: &mut egui::Ui, color: egui::Color32) {
 /// minus codepoints are scrambled).
 pub(crate) fn minus_line(ui: &mut egui::Ui, color: egui::Color32) -> egui::Response {
     let size = ui.spacing().interact_size.y;
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     let y = rect.center().y;
     ui.painter().line_segment(
-        [egui::pos2(rect.center().x - 5.0, y), egui::pos2(rect.center().x + 5.0, y)],
+        [
+            egui::pos2(rect.center().x - 5.0, y),
+            egui::pos2(rect.center().x + 5.0, y),
+        ],
         egui::Stroke::new(2.0, color),
     );
     response
 }
-
 
 /// A setting block: title + optional description, then the control full-width
 /// beneath (the WinUI pattern for sliders and other wide controls — a fixed

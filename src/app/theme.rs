@@ -444,8 +444,12 @@ impl crate::app::PhotonApp {
             }
         }
 
-        // Fluent widgets draw their icon glyphs from the vendored icon font.
+        // Fluent widgets draw their icon glyphs from the vendored icon font
+        // (needed in both builds — the Fluent controls use it internally).
         fluent_egui::winui::add_icon_font(&mut fonts);
+        // The Phosphor build draws the chrome from its own icon font.
+        #[cfg(feature = "phosphor-icons")]
+        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
 
         ctx.set_fonts(fonts);
     }

@@ -190,7 +190,10 @@ cannot honour Photon's rules below, a token-drawn equivalent in
   is no working left-pointing or warning/question glyph: left chevrons are
   mirrored `ChevronRight`s, and the "?" (unsupported format) and "−"
   (skipped) marks are token-drawn (`widgets::question_badge`, `minus_line`).
-  Icon-pick changes are judged by reading the sheet, not by name. Glyphs draw
+  The set is swappable: `--features phosphor-icons` resolves the same
+  semantic names onto Phosphor glyphs (`cargo build --release --features
+  phosphor-icons`), and the Phosphor set covers the names the Fluent set
+  cannot draw. Icon-pick changes are judged by reading the sheet, not by name. Glyphs draw
   at the body font size — the Fluent ink-per-em matches the icon font Photon
   used before (median 0.81em vs 0.75em, measured), so any reduction reads as
   shrunken icons.

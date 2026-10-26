@@ -643,13 +643,17 @@ fn render_icon_sheet() {
                 "Settings",
                 "Play",
                 "Pause",
+                "ErrorMark",
+                "QuestionMark",
+                "MinusMark",
                 "ChromeClose",
-                "Picture",
-                "Document",
-                "Library",
-                "Brightness",
                 "CheckMark",
                 "Sort",
+                "FileImage",
+                "FilePhoto",
+                "FileLayers",
+                "FileHdr",
+                "FileGeneric",
             ] {
                 let g = crate::app::icons::glyph(name);
                 let glyph_text = g.map(|c| c.to_string()).unwrap_or_else(|| "—".to_owned());

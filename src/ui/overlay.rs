@@ -1,4 +1,3 @@
-use crate::app::icons;
 use crate::app::{PhotonApp, StatusOverlay, theme};
 use eframe::egui;
 
@@ -21,16 +20,12 @@ impl PhotonApp {
                         ui.add(overlay_label(&msg, palette.fg));
                     }
                     StatusOverlay::Error(err) => {
-                        ui.label(
-                            egui::RichText::new(icons::text("ChromeClose"))
-                                .size(32.0)
-                                .color(palette.error),
-                        );
+                        crate::ui::widgets::mark_error(ui, palette.error, 32.0);
                         ui.add_space(8.0);
                         ui.add(overlay_label(&format!("Error: {}", err), palette.error));
                     }
                     StatusOverlay::UnsupportedFormat(filename) => {
-                        crate::ui::widgets::question_badge(ui, palette.warning);
+                        crate::ui::widgets::mark_question(ui, palette.warning);
                         ui.add_space(8.0);
                         ui.add(overlay_label(
                             &format!("Unsupported format: {}", filename),

@@ -199,10 +199,11 @@ fn file_type_icon(path: &std::path::Path) -> &'static str {
         .map(|e| e.to_ascii_lowercase())
         .as_deref()
     {
-        Some("png") | Some("jpg") | Some("jpeg") => "Picture",
-        Some("dds") => "Library",
-        Some("hdr") | Some("exr") => "Brightness",
-        _ => "Document",
+        Some("png") => "FileImage",
+        Some("jpg") | Some("jpeg") => "FilePhoto",
+        Some("dds") => "FileLayers",
+        Some("hdr") | Some("exr") => "FileHdr",
+        _ => "FileGeneric",
     }
 }
 

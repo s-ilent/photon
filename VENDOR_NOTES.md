@@ -1,5 +1,20 @@
 # Vendored forks
 
+## egui-phosphor 0.14.0 — `vendor/egui-phosphor` (optional, `phosphor-icons`)
+
+**Why.** The `phosphor-icons` feature swaps every chrome glyph from the
+Fluent icon set to Phosphor (see `src/app/icons.rs`). The feature is off by
+default; the Fluent set is the shipped look.
+
+**The patch.** `vendor/egui-phosphor/Cargo.toml` carries one change against
+the crates.io 0.14.0 manifest: `egui = { version = "0.37", default-features
+= false }`. `src/`, `res/` and the licence files are upstream 0.14.0
+unchanged.
+
+**Upgrading.** When upstream accepts egui 0.37, bump the requirement, drop
+the patch entry and the vendor directory, and re-run both configurations
+(`env cargo test --release` and `--features phosphor-icons`).
+
 ## fluent-egui 0.1.1 — `vendor/fluent-egui`
 
 **Why.** The `winui` widget library (Fluent 2 design system for egui) is
