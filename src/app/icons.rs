@@ -31,6 +31,7 @@ pub(crate) const USED: &[&str] = &[
     "ChevronRight",
     "FullScreen",
     "Zoom",
+    "AlphaOpaque",
     "Mouse",
     "Info",
     "Settings",
@@ -81,6 +82,9 @@ fn lookup(name: &str) -> Option<char> {
         "ChevronRight" => "ChevronRight",
         "FullScreen" => "FullScreen",
         "Zoom" => "Zoom",
+        // A 2x2 grid reads as the transparency checkerboard; the catalog's
+        // "Tiles" and the transparency-named entries are scrambled or absent.
+        "AlphaOpaque" => "GridView",
         "Mouse" => "Mouse",
         "Info" => "Info",
         "Settings" => "Settings",
@@ -113,6 +117,7 @@ fn lookup(name: &str) -> Option<char> {
         "ChevronRight" => ph::CARET_RIGHT,
         "FullScreen" => ph::ARROWS_OUT_SIMPLE,
         "Zoom" => ph::FRAME_CORNERS,
+        "AlphaOpaque" => ph::CHECKERBOARD,
         "Mouse" => ph::MOUSE_SIMPLE,
         "Info" => ph::INFO,
         "Settings" => ph::GEAR,

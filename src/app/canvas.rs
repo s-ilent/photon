@@ -133,6 +133,7 @@ impl PhotonApp {
                 rect,
                 self.settings.exposure,
                 self.settings.apply_icc,
+                self.settings.alpha_opaque,
             );
             painter.add(egui_wgpu::Callback::new_paint_callback(rect, callback));
         }

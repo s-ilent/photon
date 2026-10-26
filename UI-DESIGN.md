@@ -49,7 +49,7 @@ Placement rule for a new command — ask what it touches:
 | File | Files, or opens a tool window? | Open…, Save As…, Save Selection As…, Convert…, Image Information…, Settings… |
 | Edit | The edit history, or the clipboard? | Undo Edit, Redo Edit, Copy, Paste |
 | Image | The current image's pixels? | Rotate ×3, Flip ×2, Crop to Selection, Grayscale, Negative |
-| View | The viewport or app state? | Next/Previous, Fit Image, Actual Size, Play/Pause Animation, Previous/Next Frame, Cycle Mouse Mode, Toggle Sidebar, Toggle Fullscreen (+ zoom/window actions) |
+| View | The viewport or app state? | Next/Previous, Fit Image, Actual Size, Ignore Transparency, Play/Pause Animation, Previous/Next Frame, Cycle Mouse Mode, Toggle Sidebar, Toggle Fullscreen (+ zoom/window actions) |
 
 - Sections hold 2–5 related items, separated by the section flag. No more
   separators than content.
@@ -76,6 +76,9 @@ cannot honour Photon's rules below, a token-drawn equivalent in
   fill, Fluent checkmark, caption at the live font wrapping at the field
   column (the vendored FluentCheckBox hardcodes a no-wrap 14 pt label).
 - **Radio buttons** — mutually exclusive, 2–5 options, all visible at once.
+- **Ignore Transparency** (View menu, toolbar, Preferences → View) draws the
+  image opaque: the shader forces the output alpha to 1.0. Screen only —
+  copy, save and the pixel readout keep the real pixels.
 - **Combo box** — mutually exclusive, 6+ options, or tight space.
   `fluent_combo_box`; popup rows are Fluent menu items (`widgets::combo_row`)
   with the accent selection bar.

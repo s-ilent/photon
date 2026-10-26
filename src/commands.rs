@@ -29,6 +29,8 @@ pub(crate) enum Command {
     ToggleSidebar,
     FitImage,
     ZoomActualSize,
+    /// Draw the image opaque, ignoring its alpha channel (View).
+    ToggleAlphaOpaque,
     // Animation playback (Roadmap.md §2).
     PlayPauseAnimation,
     PreviousFrame,
@@ -108,6 +110,7 @@ impl Command {
             | Command::ToggleSidebar
             | Command::FitImage
             | Command::ZoomActualSize
+            | Command::ToggleAlphaOpaque
             | Command::PlayPauseAnimation
             | Command::PreviousFrame
             | Command::NextFrame => MenuGroup::View,
@@ -125,6 +128,7 @@ impl Command {
                 | Command::FlipHorizontal
                 | Command::Grayscale
                 | Command::FitImage
+                | Command::ToggleAlphaOpaque
                 | Command::CycleMouseMode
                 | Command::PlayPauseAnimation
         )
@@ -191,6 +195,7 @@ impl Command {
             Command::PrevImage,
             Command::FitImage,
             Command::ZoomActualSize,
+            Command::ToggleAlphaOpaque,
             Command::PlayPauseAnimation,
             Command::PreviousFrame,
             Command::NextFrame,
@@ -216,6 +221,7 @@ impl Command {
             Command::PrevImage => "Previous Image",
             Command::ToggleFullscreen => "Toggle Fullscreen",
             Command::ToggleSidebar => "Toggle Sidebar",
+            Command::ToggleAlphaOpaque => "Ignore Transparency",
             Command::FitImage => "Fit Image",
             Command::ZoomActualSize => "Actual Size",
             Command::PlayPauseAnimation => "Play/Pause Animation",
@@ -252,6 +258,7 @@ impl Command {
             Command::PrevImage => "prev",
             Command::ToggleFullscreen => "fullscreen",
             Command::ToggleSidebar => "sidebar",
+            Command::ToggleAlphaOpaque => "ignore-transparency",
             Command::FitImage => "fit",
             Command::ZoomActualSize => "actual-size",
             Command::PlayPauseAnimation => "play-pause",
@@ -288,7 +295,7 @@ impl Command {
 pub(crate) fn default_bindings() -> &'static [(Command, Option<egui::KeyboardShortcut>)] {
     use egui::{Key, KeyboardShortcut, Modifiers};
 
-    static BINDINGS: [(Command, Option<KeyboardShortcut>); 31] = [
+    static BINDINGS: [(Command, Option<KeyboardShortcut>); 32] = [
         (
             Command::Open,
             Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::O)),
@@ -357,6 +364,7 @@ pub(crate) fn default_bindings() -> &'static [(Command, Option<egui::KeyboardSho
         (Command::ToggleSidebar, None),
         (Command::FitImage, None),
         (Command::ZoomActualSize, None),
+        (Command::ToggleAlphaOpaque, None),
         (Command::PlayPauseAnimation, None),
         (Command::PreviousFrame, None),
         (Command::NextFrame, None),
@@ -528,6 +536,9 @@ impl PhotonApp {
                 self.zoom = 1.0;
                 self.pan = egui::Vec2::ZERO;
             }
+            Command::ToggleAlphaOpaque => {
+                self.settings.alpha_opaque = !self.settings.alpha_opaque;
+            }
             Command::PlayPauseAnimation => self.toggle_animation(),
             Command::PreviousFrame => self.step_frame(-1),
             Command::NextFrame => self.step_frame(1),
@@ -564,7 +575,7 @@ impl PhotonApp {
             Command::SaveSelectionAs => {
                 self.mode == crate::app::MouseMode::Select && self.selection_image_rect.is_some()
             }
-            Command::FitImage | Command::ZoomActualSize => has_image,
+            Command::FitImage | Command::ZoomActualSize | Command::ToggleAlphaOpaque => has_image,
             Command::ImageInformation => self.target_path.is_some(),
             Command::PlayPauseAnimation | Command::PreviousFrame | Command::NextFrame => {
                 self.displayed_image.as_ref().is_some_and(|image| {

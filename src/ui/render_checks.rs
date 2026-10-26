@@ -620,8 +620,8 @@ fn render_info_window() {
     render_info("info_window_narrow.png", [336.0, 940.0], sample_info_app());
 }
 
-/// Contact sheet of every catalog icon the chrome uses, with the name under
-/// each glyph. A change here is judged by reading this image.
+/// Contact sheet of every icon the chrome uses, with the name under each
+/// glyph. A change here is judged by reading this image.
 #[test]
 fn render_icon_sheet() {
     let mut harness = harness_with([720.0, 980.0], Palette::dracula_dark(), |ui| {
@@ -638,6 +638,7 @@ fn render_icon_sheet() {
                 "ChevronRight",
                 "FullScreen",
                 "Zoom",
+                "AlphaOpaque",
                 "Mouse",
                 "Info",
                 "Settings",

@@ -31,7 +31,7 @@ const TOOLS_RIGHT: [ToolButton; 2] = [
 ];
 
 /// Left-hand buttons, in display order.
-const TOOLS_LEFT: [ToolSlot; 16] = [
+const TOOLS_LEFT: [ToolSlot; 18] = [
     ToolSlot::Button(ToolButton {
         command: Command::Open,
         icon: "OpenFile",
@@ -91,6 +91,12 @@ const TOOLS_LEFT: [ToolSlot; 16] = [
         command: Command::ZoomActualSize,
         icon: "Zoom",
         tooltip: "Actual size",
+    }),
+    ToolSlot::Separator,
+    ToolSlot::Button(ToolButton {
+        command: Command::ToggleAlphaOpaque,
+        icon: "AlphaOpaque",
+        tooltip: "Ignore transparency",
     }),
 ];
 

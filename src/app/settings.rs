@@ -170,6 +170,9 @@ pub struct AppSettings {
     /// Convert embedded RGB ICC profiles to sRGB for display (Roadmap §9).
     /// Screen only: copy/save stay in the source colour space. Default on.
     pub apply_icc: bool,
+    /// Ignore the image's alpha channel when drawing: the canvas shows it
+    /// opaque. Screen only — copy and save keep the real pixels. Default off.
+    pub alpha_opaque: bool,
     /// Auto-play animated GIF/APNG/WebP when displayed (Roadmap §2). Manual
     /// play/pause still works when off. Default on.
     pub animate_images: bool,
@@ -250,6 +253,7 @@ impl Default for AppSettings {
             lock_zoom: false,
             exposure: 0.0,
             apply_icc: true,
+            alpha_opaque: false,
             animate_images: true,
             preserve_metadata: true,
             sort_mode: SortMode::default(),

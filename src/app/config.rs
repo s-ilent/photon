@@ -144,6 +144,7 @@ mod tests {
     #[test]
     fn roundtrip_preserves_settings() {
         let settings = AppSettings {
+            alpha_opaque: false,
             appearance: Appearance::Light,
             palette: PaletteFamily::Nord,
             legacy_dark_mode: None,

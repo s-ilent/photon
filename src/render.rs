@@ -39,8 +39,10 @@ struct Globals {
     exposure: f32,
     /// 1.0 when the source carries a display ICC LUT and the user enabled it.
     icc: f32,
+    /// 1.0 when transparency is ignored: the drawn alpha is forced to 1.0.
+    alpha_opaque: f32,
     /// Pads the uniform to its 16-byte WGSL size.
-    _pad: [f32; 3],
+    _pad: [f32; 2],
 }
 
 /// Shared GPU state: pipeline and bind group layouts. Built once at startup
@@ -750,6 +752,8 @@ pub(crate) struct DrawImageCallback {
     pub(crate) exposure: f32,
     /// The Preferences option; the image must also carry a profile.
     pub(crate) apply_icc: bool,
+    /// The View toggle: draw the image opaque whatever its alpha channel says.
+    pub(crate) alpha_opaque: bool,
     uniform_slot: Mutex<Option<wgpu::BindGroup>>,
 }
 
@@ -764,6 +768,7 @@ impl DrawImageCallback {
         rect_points: egui::Rect,
         exposure: f32,
         apply_icc: bool,
+        alpha_opaque: bool,
     ) -> Self {
         Self {
             image,
@@ -774,6 +779,7 @@ impl DrawImageCallback {
             rect_points,
             exposure,
             apply_icc,
+            alpha_opaque,
             uniform_slot: Mutex::new(None),
         }
     }
@@ -814,7 +820,8 @@ impl egui_wgpu::CallbackTrait for DrawImageCallback {
             hdr_source: self.image.hdr as u8 as f32,
             exposure: self.exposure,
             icc: (self.apply_icc && self.image.has_profile) as u8 as f32,
-            _pad: [0.0; 3],
+            alpha_opaque: self.alpha_opaque as u8 as f32,
+            _pad: [0.0; 2],
         };
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("photon_frame_globals"),
@@ -934,7 +941,8 @@ mod tests {
             hdr_source: 1.0,
             exposure: 0.0,
             icc: 0.0,
-            _pad: [0.0; 3],
+            alpha_opaque: 0.0,
+            _pad: [0.0; 2],
         };
         assert_eq!(bytemuck::bytes_of(&g).len(), 80);
     }
@@ -1031,6 +1039,8 @@ mod gpu_tests {
         tap_k: u32,
         /// User setting: convert through the image's LUT when it has one.
         icc: bool,
+        /// User setting: draw opaque, ignoring the source alpha.
+        alpha_opaque: bool,
         /// Frame to draw (animation tests); layer 0 of that frame.
         frame: usize,
     }
@@ -1044,6 +1054,7 @@ mod gpu_tests {
                 supersample: true,
                 tap_k: 0,
                 icc: false,
+                alpha_opaque: false,
                 frame: 0,
             }
         }
@@ -1099,7 +1110,8 @@ mod gpu_tests {
             hdr_source: image.hdr as u8 as f32,
             exposure,
             icc: (params.icc && image.has_profile) as u8 as f32,
-            _pad: [0.0; 3],
+            alpha_opaque: params.alpha_opaque as u8 as f32,
+            _pad: [0.0; 2],
         };
         let globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("photon_gpu_test_globals"),
@@ -1587,6 +1599,73 @@ fn main() {
             plain_off, plain_on,
             "a no-profile image must not change with the ICC setting"
         );
+    }
+
+    /// The transparency toggle: a half-transparent source draws as itself at
+    /// full strength when the flag is on, and blends with the cleared target
+    /// when it is off.
+    #[test]
+    fn alpha_is_forced_opaque_when_the_flag_is_set() {
+        let Some((device, queue)) = headless_device() else {
+            return;
+        };
+        use crate::image_loader::{ColorSpace, DecodedFormat};
+        let state = ImageRendererState::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let ctx = RenderContext {
+            device: &device,
+            queue: &queue,
+            tile_layout: &state.tile_layout,
+            max_dim: 64,
+        };
+        // Alpha 128 over the pass's black clear: the blend halves the colour
+        // unless the flag overrides the alpha.
+        let image = build_render_image(
+            &ctx,
+            &[still_frame(vec![
+                std::iter::repeat_n([200u8, 100, 50, 128], 16)
+                    .flatten()
+                    .collect(),
+            ])],
+            RenderImageSpec {
+                width: 4,
+                height: 4,
+                is_cubemap: false,
+                animation: None,
+                format: DecodedFormat::Rgba8,
+                color_space: ColorSpace::Srgb,
+                icc_lut: None,
+            },
+        );
+        let off = draw_offscreen(&device, &queue, &state, &image, DrawParams::default());
+        let on = draw_offscreen(
+            &device,
+            &queue,
+            &state,
+            &image,
+            DrawParams {
+                alpha_opaque: true,
+                ..Default::default()
+            },
+        );
+        let centre = |pixels: &[u8]| -> [u8; 4] {
+            let i = ((2 * 4 + 2) * 4) as usize;
+            [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+        };
+        let c_off = centre(&off);
+        let c_on = centre(&on);
+        eprintln!("alpha override: off {c_off:?}, on {c_on:?}");
+        for (channel, half) in [(0, 100), (1, 50), (2, 25)] {
+            assert!(
+                (c_off[channel] as i32 - half).abs() <= 3,
+                "off: channel {channel} should be the half-alpha blend, got {c_off:?}"
+            );
+        }
+        assert_eq!(
+            &c_on[..3],
+            &[200, 100, 50],
+            "on: the flag must draw the source colour at full strength"
+        );
+        assert_eq!(c_on[3], 255, "the flag forces alpha to 255");
     }
 
     /// A chunked image reassembles in image space: each tile's quad carries an

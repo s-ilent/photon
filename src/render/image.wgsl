@@ -17,9 +17,9 @@ struct Globals {
     hdr_source: f32,    // > 0.5 = float/HDR source, tonemap
     exposure: f32,      // exposure in EV (only when hdr_source)
     icc: f32,           // > 0.5 = map through the profile LUT
+    alpha_opaque: f32,  // > 0.5 = force the drawn alpha to 1.0
     _pad0: f32,         // pad the uniform struct to 16 bytes
     _pad1: f32,
-    _pad2: f32,
 };
 
 @group(0) @binding(0) var tex: texture_2d<f32>;
@@ -178,5 +178,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             vec3<f32>(1.0),
         );
     }
-    return vec4<f32>(rgb * globals.tint.rgb, sampled.a * globals.tint.a);
+    // Transparency is ignored when the View toggle asks for it: the drawn
+    // alpha is forced to 1.0 so the canvas shows no background through it.
+    let alpha = select(sampled.a * globals.tint.a, 1.0, globals.alpha_opaque > 0.5);
+    return vec4<f32>(rgb * globals.tint.rgb, alpha);
 }
