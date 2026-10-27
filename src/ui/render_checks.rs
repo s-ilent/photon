@@ -601,7 +601,11 @@ fn sample_info_app() -> PhotonApp {
 fn render_info(path: &str, size: [f32; 2], mut app: PhotonApp) {
     use egui_kittest::kittest::Queryable as _;
     let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut harness = harness(size, move |ui| app.ui_info_window(ui.ctx()));
+    let mut harness = harness(size, move |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            crate::ui::info_window::render_check_info_body(&mut app, ui);
+        });
+    });
     harness.run_steps(4);
     // The accesskit click expands the header without moving the simulated
     // pointer, which the renderer would draw into the snapshot.

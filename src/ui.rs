@@ -1,6 +1,7 @@
 pub(crate) mod batch_window;
 pub(crate) mod info_bar;
 pub(crate) mod info_window;
+pub(crate) mod metrics;
 pub(crate) mod overlay;
 #[cfg(test)]
 mod render_checks;
@@ -11,11 +12,9 @@ pub(crate) mod widgets;
 
 use eframe::egui;
 
-/// Horizontal spacing between a form's label and field columns; shared by
-/// every form so their field columns land on the same x for a given label
-/// width.
-pub(crate) const FORM_SPACING: f32 = 12.0;
+pub(crate) use metrics::FORM_SPACING;
 
+/// Horizontal spacing between a form's label and field columns; shared by
 /// A form cell of a fixed width: the content is laid out inside a child of
 /// exactly `width`, which is the rect the Grid measures as the column width.
 /// `set_min_width` on the cell itself is not enough — the Grid sizes a column

@@ -29,6 +29,7 @@ pub(crate) const USED: &[&str] = &[
     "Cut",
     "OpenPane",
     "ChevronRight",
+    "ChevronLeft",
     "FullScreen",
     "Zoom",
     "AlphaOpaque",
@@ -80,6 +81,7 @@ fn lookup(name: &str) -> Option<char> {
         "Cut" => "Cut",
         "OpenPane" => "OpenPane",
         "ChevronRight" => "ChevronRight",
+        "ChevronLeft" => return None,
         "FullScreen" => "FullScreen",
         "Zoom" => "Zoom",
         // A 2x2 grid reads as the transparency checkerboard; the catalog's
@@ -115,6 +117,7 @@ fn lookup(name: &str) -> Option<char> {
         "Cut" => ph::SCISSORS,
         "OpenPane" => ph::SIDEBAR_SIMPLE,
         "ChevronRight" => ph::CARET_RIGHT,
+        "ChevronLeft" => ph::CARET_LEFT,
         "FullScreen" => ph::ARROWS_OUT_SIMPLE,
         "Zoom" => ph::FRAME_CORNERS,
         "AlphaOpaque" => ph::CHECKERBOARD,
@@ -148,6 +151,25 @@ pub(crate) fn glyph(name: &str) -> Option<char> {
 /// `glyph` as a string for widget text APIs; `None` yields an empty string.
 pub(crate) fn text(name: &str) -> String {
     glyph(name).map(|c| c.to_string()).unwrap_or_default()
+}
+
+/// The font that draws this set's glyphs. Always used explicitly: a PUA
+/// codepoint resolved through the proportional chain can land in a
+/// CJK-capable system UI font that maps the same range to its own glyphs.
+pub(crate) fn font_id(size: f32) -> egui::FontId {
+    let size = if size.is_finite() && size > 0.0 {
+        size
+    } else {
+        1.0
+    };
+    #[cfg(not(feature = "phosphor-icons"))]
+    {
+        fluent_egui::winui::icon_font_id(size)
+    }
+    #[cfg(feature = "phosphor-icons")]
+    {
+        egui::FontId::new(size, egui::FontFamily::Name("phosphor".into()))
+    }
 }
 
 #[cfg(test)]

@@ -77,7 +77,7 @@ impl app::PhotonApp {
                 if incomplete {
                     ui.label("loading…");
                 }
-                if crate::ui::widgets::icon_button_mirrored(ui, "ChevronRight", playable)
+                if crate::ui::widgets::icon_button(ui, "ChevronLeft", playable)
                     .on_hover_text("Next frame")
                     .clicked()
                 {

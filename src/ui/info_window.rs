@@ -9,19 +9,41 @@ use eframe::egui;
 use std::sync::mpsc::{TryRecvError, channel};
 
 impl PhotonApp {
-    /// Show the Image Information window when open. Called from `main` each
-    /// frame (mirroring `ui_settings_window`).
-    pub(crate) fn ui_info_window(&mut self, ctx: &egui::Context) {
-        // Local copy of the open flag: the body borrows `self` immutably, which
-        // would otherwise conflict with `Window::open`.
-        let mut open = self.info_open;
+    /// Show the Image Information window while it is open: a native OS child
+    /// window (viewport) like Preferences and Convert — the WM owns its title
+    /// bar, resizing and close button (UI-DESIGN §4). Called from `main` each
+    /// frame.
+    pub(crate) fn show_info_viewport(&mut self, ctx: &egui::Context) {
+        if !self.info_open {
+            return;
+        }
+        let mut builder = egui::ViewportBuilder::default()
+            .with_title("Image Information")
+            .with_inner_size([440.0, 620.0])
+            .with_min_inner_size([320.0, 240.0])
+            .with_active(false);
+        if ctx.embed_viewports() {
+            builder.min_inner_size = None;
+        }
         let mut refresh = false;
-        egui::Window::new("Image Information")
-            .default_width(420.0)
-            .resizable(true)
-            .open(&mut open)
-            .show(ctx, |ui| refresh = info_window_body(ui, self));
-        self.info_open = open;
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("image_info"),
+            builder,
+            |ui, class| {
+                if class == egui::ViewportClass::Immediate {
+                    if ui.input(|i| i.viewport().close_requested()) {
+                        self.info_open = false;
+                        return;
+                    }
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        refresh = info_window_body(ui, self);
+                    });
+                } else {
+                    // Embedded fallback: the surface is a child Ui of the host.
+                    refresh = info_window_body(ui, self);
+                }
+            },
+        );
         if refresh {
             self.request_image_info();
         }
@@ -98,66 +120,71 @@ fn info_window_body(ui: &mut egui::Ui, app: &PhotonApp) -> bool {
         }
     };
 
-    form_row(ui, "File:", |ui| {
-        wrapping_value(
-            ui,
-            path.file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| path.display().to_string()),
-        );
-    });
-    form_row(ui, "Path:", |ui| {
-        wrapping_value(ui, path.display().to_string());
-    });
-    form_row(ui, "Format:", |ui| ui.label(&info.format));
-    form_row(ui, "Size:", |ui| {
-        ui.label(image_info::format_size(info.file_size));
-    });
-    form_row(ui, "Modified:", |ui| {
-        ui.label(
-            info.modified
-                .map(image_info::format_modified)
-                .unwrap_or_else(|| "-".to_string()),
-        );
-    });
-    ui.separator();
-    form_row(ui, "Dimensions:", |ui| {
-        ui.label(format!("{} × {} px", info.width, info.height));
-    });
-    form_row(ui, "Colour depth:", |ui| ui.label(&info.colour_depth));
-    form_row(ui, "Alpha:", |ui| {
-        ui.label(if info.alpha { "yes" } else { "no" })
-    });
-    form_row(ui, "Colour space:", |ui| {
-        let space = match app.current_color_space {
-            Some(crate::image_loader::ColorSpace::Srgb) => "sRGB",
-            Some(crate::image_loader::ColorSpace::Linear) => "Linear",
-            None => "-",
-        };
-        ui.label(if app.current_hdr {
-            format!("{space} (HDR, tonemapped)")
-        } else {
-            space.to_string()
+    crate::ui::widgets::settings_card(ui, "File", |ui| {
+        form_row(ui, "File:", |ui| {
+            wrapping_value(
+                ui,
+                path.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.display().to_string()),
+            );
+        });
+        form_row(ui, "Path:", |ui| {
+            wrapping_value(ui, path.display().to_string());
+        });
+        form_row(ui, "Format:", |ui| ui.label(&info.format));
+        form_row(ui, "Size:", |ui| {
+            ui.label(image_info::format_size(info.file_size));
+        });
+        form_row(ui, "Modified:", |ui| {
+            ui.label(
+                info.modified
+                    .map(image_info::format_modified)
+                    .unwrap_or_else(|| "-".to_string()),
+            );
         });
     });
-    if let Some(compression) = &info.dds_compression {
-        form_row(ui, "Compression:", |ui| ui.label(compression));
-    }
-    form_row(ui, "Frames:", |ui| ui.label(frames_label(app)));
-    ui.separator();
-    form_row(ui, "ICC profile:", |ui| {
-        ui.label(present(info.metadata.icc.as_ref().map(Vec::len)))
+    ui.add_space(crate::ui::metrics::SECTION_GAP);
+    crate::ui::widgets::settings_card(ui, "Image", |ui| {
+        form_row(ui, "Dimensions:", |ui| {
+            ui.label(format!("{} × {} px", info.width, info.height));
+        });
+        form_row(ui, "Colour depth:", |ui| ui.label(&info.colour_depth));
+        form_row(ui, "Alpha:", |ui| {
+            ui.label(if info.alpha { "yes" } else { "no" })
+        });
+        form_row(ui, "Colour space:", |ui| {
+            let space = match app.current_color_space {
+                Some(crate::image_loader::ColorSpace::Srgb) => "sRGB",
+                Some(crate::image_loader::ColorSpace::Linear) => "Linear",
+                None => "-",
+            };
+            ui.label(if app.current_hdr {
+                format!("{space} (HDR, tonemapped)")
+            } else {
+                space.to_string()
+            });
+        });
+        if let Some(compression) = &info.dds_compression {
+            form_row(ui, "Compression:", |ui| ui.label(compression));
+        }
+        form_row(ui, "Frames:", |ui| ui.label(frames_label(app)));
     });
-    form_row(ui, "XMP:", |ui| {
-        ui.label(present(info.metadata.xmp.as_ref().map(Vec::len)))
+    ui.add_space(crate::ui::metrics::SECTION_GAP);
+    crate::ui::widgets::settings_card(ui, "Metadata", |ui| {
+        form_row(ui, "ICC profile:", |ui| {
+            ui.label(present(info.metadata.icc.as_ref().map(Vec::len)))
+        });
+        form_row(ui, "XMP:", |ui| {
+            ui.label(present(info.metadata.xmp.as_ref().map(Vec::len)))
+        });
+        form_row(ui, "IPTC:", |ui| {
+            ui.label(present(info.metadata.iptc.as_ref().map(Vec::len)))
+        });
+        form_row(ui, "Exif:", |ui| {
+            ui.label(present(info.metadata.exif.as_ref().map(Vec::len)));
+        });
     });
-    form_row(ui, "IPTC:", |ui| {
-        ui.label(present(info.metadata.iptc.as_ref().map(Vec::len)))
-    });
-    form_row(ui, "Exif:", |ui| {
-        ui.label(present(info.metadata.exif.as_ref().map(Vec::len)));
-    });
-
     if let Some(block) = info.metadata.exif.as_ref() {
         let rows = crate::app::exif::parse(block);
         if rows.is_empty() {
@@ -196,15 +223,13 @@ fn pasted_section(ui: &mut egui::Ui, app: &PhotonApp) {
     });
 }
 
-/// Width of the label column in the two-column rows.
-const LABEL_COL: f32 = 104.0;
-
 /// One label/value row. The value gets the remaining width, and a wrapped
 /// value reports only its wrapped width back, so a long value cannot widen
 /// the window beyond the width it already has.
 fn form_row<R>(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui) -> R) {
     ui.horizontal_top(|ui| {
-        let label_width = LABEL_COL.min((ui.available_width() - 24.0).max(24.0));
+        let label_width = crate::ui::metrics::INFO_LABEL_WIDTH
+            .min((ui.available_width() - 3.0 * crate::ui::metrics::ITEM_GAP).max(24.0));
         cell(ui, label_width, |ui| {
             ui.label(label);
         });
@@ -308,6 +333,14 @@ fn wrapping_value(ui: &mut egui::Ui, text: impl Into<String>) {
 }
 
 fn refresh_button(ui: &mut egui::Ui) -> bool {
-    ui.add_space(4.0);
-    ui.button("Refresh").clicked()
+    ui.add_space(crate::ui::metrics::SECTION_GAP);
+    ui.add(fluent_egui::winui::FluentButton::new("Refresh"))
+        .clicked()
+}
+
+/// Render-check entry (see `ui::render_checks`), wrapped the same way the
+/// native viewport wraps the body.
+#[cfg(test)]
+pub(crate) fn render_check_info_body(app: &mut PhotonApp, ui: &mut egui::Ui) {
+    let _ = info_window_body(ui, app);
 }

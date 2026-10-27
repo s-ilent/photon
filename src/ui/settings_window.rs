@@ -119,7 +119,7 @@ impl app::PhotonApp {
                 ui,
                 "Appearance",
                 Some("Light or dark chrome."),
-                180.0,
+                crate::ui::metrics::CONTROL_COLUMN,
                 |ui| {
                     let before = self.settings.appearance;
                     fluent_combo_box("appearance", self.settings.appearance.label()).show_ui(
@@ -145,7 +145,7 @@ impl app::PhotonApp {
                 ui,
                 "Palette",
                 Some("The colour family; System reads the OS theme."),
-                180.0,
+                crate::ui::metrics::CONTROL_COLUMN,
                 |ui| {
                     let before = self.settings.palette;
                     fluent_combo_box("palette", self.settings.palette.label()).show_ui(ui, |ui| {
@@ -167,19 +167,8 @@ impl app::PhotonApp {
             // Full-width block: a side column clips the slider once the value
             // box and the bar no longer fit at the user's font size.
             crate::ui::widgets::setting_block(ui, "Font size", Some("Chrome text size."), |ui| {
-                // Explicit bar width: the default slider_width minus the
-                // value box goes negative at large fonts and the track
-                // disappears. The rail paints in inactive.bg_fill, which the
-                // palette sets to `surface` — the card's own fill — so scope
-                // it to `well` here or the track is invisible on cards.
-                let palette = crate::app::theme::palette(ui.ctx());
-                ui.spacing_mut().slider_width = (ui.available_width() - 88.0).max(60.0);
-                let font_size = ui
-                    .scope(|ui| {
-                        ui.visuals_mut().widgets.inactive.bg_fill = palette.well;
-                        ui.add(egui::Slider::new(&mut self.settings.font_size, 10.0..=60.0))
-                    })
-                    .inner;
+                let font_size =
+                    crate::ui::widgets::slider(ui, &mut self.settings.font_size, 10.0..=60.0);
                 // Apply on release, not per drag tick: the re-layout under a
                 // held pointer moves the slider and the value runs away. A
                 // typed value (no drag) applies directly.
@@ -191,13 +180,13 @@ impl app::PhotonApp {
                 }
             });
         });
-        ui.add_space(10.0);
+        ui.add_space(crate::ui::metrics::SECTION_GAP);
         crate::ui::widgets::settings_card(ui, "File list", |ui| {
             crate::ui::widgets::setting_row(
                 ui,
                 "Sidebar",
                 Some("Which edge the file list docks to."),
-                180.0,
+                crate::ui::metrics::CONTROL_COLUMN,
                 |ui| self.sidebar_side_control(ui),
             );
             crate::ui::widgets::settings_separator(ui);
@@ -205,17 +194,17 @@ impl app::PhotonApp {
                 ui,
                 "Text alignment",
                 Some("Filename alignment in the list."),
-                180.0,
+                crate::ui::metrics::CONTROL_COLUMN,
                 |ui| self.sidebar_align_control(ui),
             );
         });
-        ui.add_space(10.0);
+        ui.add_space(crate::ui::metrics::SECTION_GAP);
         crate::ui::widgets::settings_card(ui, "Metadata", |ui| {
             crate::ui::widgets::setting_row(
                 ui,
                 "Preserve when saving",
                 Some("Exif, XMP, IPTC and ICC blocks are re-embedded in saved files."),
-                32.0,
+                crate::ui::metrics::CHECKBOX_SIDE,
                 |ui| {
                     crate::ui::widgets::checkbox(ui, &mut self.settings.preserve_metadata, "");
                 },
@@ -268,30 +257,46 @@ impl app::PhotonApp {
                     crate::ui::widgets::settings_separator(ui);
                 }
                 match index {
-                    0 => crate::ui::widgets::setting_row(ui, title, Some(desc), 32.0, |ui| {
-                        crate::ui::widgets::checkbox(ui, &mut self.settings.scale_to_fit, "");
-                    }),
-                    1 => crate::ui::widgets::setting_row(ui, title, Some(desc), 220.0, |ui| {
-                        fluent_combo_box("fit_mode", self.settings.fit_mode.label()).show_ui(
+                    0 => crate::ui::widgets::setting_row(
+                        ui,
+                        title,
+                        Some(desc),
+                        crate::ui::metrics::CHECKBOX_SIDE,
+                        |ui| {
+                            crate::ui::widgets::checkbox(ui, &mut self.settings.scale_to_fit, "");
+                        },
+                    ),
+                    1 => {
+                        crate::ui::widgets::setting_row(
                             ui,
+                            title,
+                            Some(desc),
+                            crate::ui::metrics::CONTROL_COLUMN_WIDE,
                             |ui| {
-                                for mode in [
-                                    app::view::FitMode::DontFit,
-                                    app::view::FitMode::ReduceOnly,
-                                    app::view::FitMode::AlwaysFit,
-                                ] {
-                                    crate::ui::widgets::combo_row(
-                                        ui,
-                                        &mut self.settings.fit_mode,
-                                        mode,
-                                        mode.label(),
-                                    );
-                                }
+                                fluent_combo_box("fit_mode", self.settings.fit_mode.label())
+                                    .show_ui(ui, |ui| {
+                                        for mode in [
+                                            app::view::FitMode::DontFit,
+                                            app::view::FitMode::ReduceOnly,
+                                            app::view::FitMode::AlwaysFit,
+                                        ] {
+                                            crate::ui::widgets::combo_row(
+                                                ui,
+                                                &mut self.settings.fit_mode,
+                                                mode,
+                                                mode.label(),
+                                            );
+                                        }
+                                    });
                             },
-                        );
-                    }),
-                    _ => {
-                        crate::ui::widgets::setting_row(ui, title, Some(desc), 220.0, |ui| {
+                        )
+                    }
+                    _ => crate::ui::widgets::setting_row(
+                        ui,
+                        title,
+                        Some(desc),
+                        crate::ui::metrics::CONTROL_COLUMN_WIDE,
+                        |ui| {
                             fluent_combo_box("fit_window", self.settings.fit_window.label())
                                 .show_ui(ui, |ui| {
                                     for mode in [
@@ -307,12 +312,12 @@ impl app::PhotonApp {
                                         );
                                     }
                                 });
-                        })
-                    }
+                        },
+                    ),
                 }
             }
         });
-        ui.add_space(10.0);
+        ui.add_space(crate::ui::metrics::SECTION_GAP);
         crate::ui::widgets::settings_card(ui, "Zoom and scaling", |ui| {
             let mut lock_zoom = self.settings.lock_zoom;
             let rows = [
@@ -325,8 +330,12 @@ impl app::PhotonApp {
                     crate::ui::widgets::settings_separator(ui);
                 }
                 match index {
-                    0 => {
-                        crate::ui::widgets::setting_row(ui, title, Some(desc), 220.0, |ui| {
+                    0 => crate::ui::widgets::setting_row(
+                        ui,
+                        title,
+                        Some(desc),
+                        crate::ui::metrics::CONTROL_COLUMN_WIDE,
+                        |ui| {
                             fluent_combo_box("zoom_reset", self.settings.zoom_reset.label())
                                 .show_ui(ui, |ui| {
                                     for mode in [
@@ -342,25 +351,41 @@ impl app::PhotonApp {
                                         );
                                     }
                                 });
-                        })
-                    }
-                    1 => crate::ui::widgets::setting_row(ui, title, Some(desc), 32.0, |ui| {
-                        if crate::ui::widgets::checkbox(ui, &mut lock_zoom, "").changed() {
-                            self.settings.lock_zoom = lock_zoom;
-                            if lock_zoom {
-                                self.zoom_lock.lock(self.zoom);
-                            } else {
-                                self.zoom_lock.unlock();
+                        },
+                    ),
+                    1 => crate::ui::widgets::setting_row(
+                        ui,
+                        title,
+                        Some(desc),
+                        crate::ui::metrics::CHECKBOX_SIDE,
+                        |ui| {
+                            if crate::ui::widgets::checkbox(ui, &mut lock_zoom, "").changed() {
+                                self.settings.lock_zoom = lock_zoom;
+                                if lock_zoom {
+                                    self.zoom_lock.lock(self.zoom);
+                                } else {
+                                    self.zoom_lock.unlock();
+                                }
                             }
-                        }
-                    }),
-                    _ => crate::ui::widgets::setting_row(ui, title, Some(desc), 32.0, |ui| {
-                        crate::ui::widgets::checkbox(ui, &mut self.settings.use_sharp_scaling, "");
-                    }),
+                        },
+                    ),
+                    _ => crate::ui::widgets::setting_row(
+                        ui,
+                        title,
+                        Some(desc),
+                        crate::ui::metrics::CHECKBOX_SIDE,
+                        |ui| {
+                            crate::ui::widgets::checkbox(
+                                ui,
+                                &mut self.settings.use_sharp_scaling,
+                                "",
+                            );
+                        },
+                    ),
                 }
             }
         });
-        ui.add_space(10.0);
+        ui.add_space(crate::ui::metrics::SECTION_GAP);
         crate::ui::widgets::settings_card(ui, "Canvas", |ui| {
             let rows = [
                 ("Checkerboard", "Behind transparent images."),
@@ -381,12 +406,18 @@ impl app::PhotonApp {
                     2 => &mut self.settings.apply_icc,
                     _ => &mut self.settings.animate_images,
                 };
-                crate::ui::widgets::setting_row(ui, title, Some(desc), 32.0, |ui| {
-                    crate::ui::widgets::checkbox(ui, value, "");
-                });
+                crate::ui::widgets::setting_row(
+                    ui,
+                    title,
+                    Some(desc),
+                    crate::ui::metrics::CHECKBOX_SIDE,
+                    |ui| {
+                        crate::ui::widgets::checkbox(ui, value, "");
+                    },
+                );
             }
         });
-        ui.add_space(10.0);
+        ui.add_space(crate::ui::metrics::SECTION_GAP);
         crate::ui::widgets::settings_card(ui, "HDR", |ui| {
             // The rail needs a contrast fill on cards (see General → Font size).
             let palette = crate::app::theme::palette(ui.ctx());
@@ -394,7 +425,7 @@ impl app::PhotonApp {
                 ui,
                 "Exposure (EV)",
                 Some("Applied to float sources before the tonemap."),
-                220.0,
+                crate::ui::metrics::CONTROL_COLUMN_WIDE,
                 |ui| {
                     ui.scope(|ui| {
                         ui.visuals_mut().widgets.inactive.bg_fill = palette.well;
@@ -426,7 +457,7 @@ impl app::PhotonApp {
                     ui,
                     "Mouse preset",
                     Some("The mapping Tab cycles through."),
-                    220.0,
+                    crate::ui::metrics::CONTROL_COLUMN_WIDE,
                     |ui| {
                         fluent_combo_box("mouse_preset", chosen.name()).show_ui(ui, |ui| {
                             for candidate in
@@ -443,29 +474,35 @@ impl app::PhotonApp {
                     },
                 );
             });
-            ui.add_space(10.0);
+            ui.add_space(crate::ui::metrics::SECTION_GAP);
             crate::ui::widgets::settings_card(ui, "Gestures", |ui| {
                 for (index, gesture) in MouseGesture::ALL.iter().enumerate() {
                     if index > 0 {
                         crate::ui::widgets::settings_separator(ui);
                     }
-                    crate::ui::widgets::setting_row(ui, gesture.label(), None, 220.0, |ui| {
-                        let mut action = preset.action(*gesture);
-                        fluent_combo_box(("mouse_action", gesture), action.label()).show_ui(
-                            ui,
-                            |ui| {
-                                for &candidate in gesture.allowed_actions() {
-                                    crate::ui::widgets::combo_row(
-                                        ui,
-                                        &mut action,
-                                        candidate,
-                                        candidate.label(),
-                                    );
-                                }
-                            },
-                        );
-                        preset.set_action(*gesture, action);
-                    });
+                    crate::ui::widgets::setting_row(
+                        ui,
+                        gesture.label(),
+                        None,
+                        crate::ui::metrics::CONTROL_COLUMN_WIDE,
+                        |ui| {
+                            let mut action = preset.action(*gesture);
+                            fluent_combo_box(("mouse_action", gesture), action.label()).show_ui(
+                                ui,
+                                |ui| {
+                                    for &candidate in gesture.allowed_actions() {
+                                        crate::ui::widgets::combo_row(
+                                            ui,
+                                            &mut action,
+                                            candidate,
+                                            candidate.label(),
+                                        );
+                                    }
+                                },
+                            );
+                            preset.set_action(*gesture, action);
+                        },
+                    );
                 }
                 crate::ui::widgets::settings_separator(ui);
                 if ui.add(FluentButton::subtle("Reset Preset")).clicked() {

@@ -408,7 +408,11 @@ fn batch_window_body(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
         .ctx()
         .memory(|m| m.data.get_temp::<f32>(lower_id).unwrap_or(360.0));
 
-    let table_bottom = (full.bottom() - lower_last).max(full.top());
+    // Never let the stack's measured height eat the file area's minimum: in a
+    // window too short for both, the table keeps FILE_AREA_MIN and the stack
+    // scrolls in what is left (unclamped, the two overlapped).
+    let lower = lower_last.min((full.height() - FILE_AREA_MIN).max(0.0));
+    let table_bottom = (full.bottom() - lower).max(full.top());
     let table_rect = egui::Rect::from_min_max(full.min, egui::pos2(full.right(), table_bottom));
     ui.scope_builder(
         egui::UiBuilder::new()
@@ -435,7 +439,11 @@ fn batch_window_body(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
             ui.separator();
             egui::ScrollArea::vertical()
                 .auto_shrink([false, true])
-                .max_height((full.height() - FILE_AREA_MIN - stack_reserve).max(0.0))
+                // The space actually left below the table — not `full` minus a
+                // nominal file area, which let the stack run past the window
+                // bottom and overlap the Run row whenever the table was taller
+                // than that nominal share.
+                .max_height((full.bottom() - table_rect.bottom() - stack_reserve).max(0.0))
                 .show(ui, |ui| {
                     output_section(ui, batch);
                     ui.separator();
@@ -451,12 +459,6 @@ fn batch_window_body(ui: &mut egui::Ui, batch: &mut BatchState, images: &[PathBu
     add_step_dialog(ui.ctx(), batch);
     conflict_dialog(ui.ctx(), batch);
 }
-
-/// The two form grids' label column: one width for both, so their field
-/// columns line up. 120 pt holds the longest label ("If target exists:",
-/// 101 pt at the default font) and keeps the forms close to the window's
-/// left edge instead of the wider Preferences column.
-const LABEL_WIDTH: f32 = 120.0;
 
 /// Height the file area keeps for itself even in a short window, so the table
 /// keeps a usable viewport while the control stack scrolls instead.
@@ -709,9 +711,9 @@ fn rename_status_cell(ui: &mut egui::Ui, status: Option<&RenameStatus>) {
 fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
     egui::Grid::new("batch_output")
         .num_columns(2)
-        .spacing([FORM_SPACING, 6.0])
+        .spacing([FORM_SPACING, crate::ui::metrics::ROW_GAP])
         .show(ui, |ui| {
-            form_label(ui, LABEL_WIDTH, "Format:");
+            form_label(ui, crate::ui::metrics::BATCH_LABEL_WIDTH, "Format:");
             form_field(ui, |ui| {
                 egui::ComboBox::from_id_salt("batch_format")
                     .selected_text(batch.format.extension().to_uppercase())
@@ -741,7 +743,11 @@ fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
             });
             ui.end_row();
 
-            form_label(ui, LABEL_WIDTH, "If target exists:");
+            form_label(
+                ui,
+                crate::ui::metrics::BATCH_LABEL_WIDTH,
+                "If target exists:",
+            );
             form_field(ui, |ui| {
                 let selected = match batch.overwrite {
                     OverwritePolicy::Overwrite => "Overwrite",
@@ -764,7 +770,7 @@ fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
             });
             ui.end_row();
 
-            form_label(ui, LABEL_WIDTH, "Output folder:");
+            form_label(ui, crate::ui::metrics::BATCH_LABEL_WIDTH, "Output folder:");
             form_field(ui, |ui| {
                 if ui.add(FluentButton::new("Pick folder\u{2026}")).clicked()
                     && let Some(dir) = rfd::FileDialog::new().pick_folder()
@@ -894,9 +900,9 @@ fn rename_section(ui: &mut egui::Ui, batch: &mut BatchState) {
     let mut apply = false;
     egui::Grid::new("batch_rename")
         .num_columns(2)
-        .spacing([FORM_SPACING, 6.0])
+        .spacing([FORM_SPACING, crate::ui::metrics::ROW_GAP])
         .show(ui, |ui| {
-            form_label(ui, LABEL_WIDTH, "Mask:");
+            form_label(ui, crate::ui::metrics::BATCH_LABEL_WIDTH, "Mask:");
             ui.horizontal(|ui| {
                 let apply_width = 52.0;
                 let field_width =
@@ -926,7 +932,7 @@ fn rename_section(ui: &mut egui::Ui, batch: &mut BatchState) {
             });
             ui.end_row();
 
-            form_label(ui, LABEL_WIDTH, "Search:");
+            form_label(ui, crate::ui::metrics::BATCH_LABEL_WIDTH, "Search:");
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut batch.rename_search)
@@ -940,7 +946,7 @@ fn rename_section(ui: &mut egui::Ui, batch: &mut BatchState) {
             }
             ui.end_row();
 
-            form_label(ui, LABEL_WIDTH, "Replace:");
+            form_label(ui, crate::ui::metrics::BATCH_LABEL_WIDTH, "Replace:");
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut batch.rename_replace)
@@ -1155,9 +1161,9 @@ fn add_step_dialog(ctx: &egui::Context, batch: &mut BatchState) {
         ui.add_space(ui.spacing().item_spacing.y);
         egui::Grid::new("batch_add_step_form")
             .num_columns(2)
-            .spacing([FORM_SPACING, 6.0])
+            .spacing([FORM_SPACING, crate::ui::metrics::ROW_GAP])
             .show(ui, |ui| {
-                form_label(ui, LABEL_WIDTH, "Operation:");
+                form_label(ui, crate::ui::metrics::BATCH_LABEL_WIDTH, "Operation:");
                 fluent_egui::winui::fluent_combo_box("batch_op", choice.label()).show_ui(
                     ui,
                     |ui| {
@@ -1174,7 +1180,7 @@ fn add_step_dialog(ctx: &egui::Context, batch: &mut BatchState) {
                 ui.end_row();
 
                 if resizing {
-                    form_label(ui, LABEL_WIDTH, "Size:");
+                    form_label(ui, crate::ui::metrics::BATCH_LABEL_WIDTH, "Size:");
                     form_field(ui, |ui| {
                         ui.add(egui::DragValue::new(&mut batch.resize_width).range(0..=100_000));
                         ui.label("\u{d7}");
@@ -1182,7 +1188,7 @@ fn add_step_dialog(ctx: &egui::Context, batch: &mut BatchState) {
                     });
                     ui.end_row();
 
-                    form_label(ui, LABEL_WIDTH, "Filter:");
+                    form_label(ui, crate::ui::metrics::BATCH_LABEL_WIDTH, "Filter:");
                     form_field(ui, |ui| {
                         fluent_egui::winui::fluent_combo_box(
                             "batch_filter",

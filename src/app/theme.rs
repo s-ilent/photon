@@ -299,8 +299,7 @@ fn fluent_palette(theme: fluent_egui::winui::FluentTheme) -> Palette {
 
 /// The one chrome: 2 px widgets, 6 px windows and menus. Spacing stays at
 /// egui's defaults. Palette colours never influence geometry.
-const WIDGET_RADIUS: u8 = 2;
-const LARGE_RADIUS: u8 = 6;
+use crate::ui::metrics::{CARD_RADIUS as LARGE_RADIUS, WIDGET_RADIUS};
 
 /// Context key for the palette in use.
 const PALETTE_KEY: &str = "photon_palette";
@@ -431,6 +430,21 @@ impl crate::app::PhotonApp {
     pub(crate) fn load_fonts(ctx: &egui::Context) {
         let mut fonts = egui::FontDefinitions::default();
 
+        // The icon fonts go in ahead of the system UI font: a PUA codepoint
+        // must reach the icon font, and CJK-capable UI fonts map parts of the
+        // private-use area to their own glyphs (a Japanese UI font drew the
+        // mouse/gear icons as unrelated shapes).
+        #[cfg(feature = "phosphor-icons")]
+        {
+            egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+            if let Some(vec) = fonts.families.get_mut(&egui::FontFamily::Proportional)
+                && let Some(at) = vec.iter().position(|n| n == "phosphor")
+            {
+                let name = vec.remove(at);
+                vec.insert(0, name);
+            }
+        }
+
         if let Some(face) = system_ui_face() {
             fonts.font_data.insert(
                 "system_ui".to_owned(),
@@ -447,9 +461,6 @@ impl crate::app::PhotonApp {
         // Fluent widgets draw their icon glyphs from the vendored icon font
         // (needed in both builds — the Fluent controls use it internally).
         fluent_egui::winui::add_icon_font(&mut fonts);
-        // The Phosphor build draws the chrome from its own icon font.
-        #[cfg(feature = "phosphor-icons")]
-        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
 
         ctx.set_fonts(fonts);
     }
@@ -488,11 +499,14 @@ fn system_ui_face() -> Option<native_theme::fonts::SystemFace> {
 fn apply_style(ctx: &egui::Context, font_size: f32) {
     let mut style = (*ctx.global_style()).clone();
     style.interaction.selectable_labels = false;
-    // egui 0.37 widened its default button padding and interact height
-    // (0.34: (4, 1) and 18). Photon's chrome and the Batch Convert window's
-    // height budget are laid out against the 0.34 metrics, so pin them.
-    style.spacing.button_padding = egui::vec2(4.0, 1.0);
-    style.spacing.interact_size.y = 18.0;
+    // One metrics vocabulary: egui-native controls take the same control
+    // height and padding the Fluent widgets use, so a form row lines up
+    // whatever draws each control.
+    style.spacing.button_padding = egui::vec2(
+        crate::ui::metrics::BUTTON_PAD_X,
+        crate::ui::metrics::BUTTON_PAD_Y,
+    );
+    style.spacing.interact_size.y = crate::ui::metrics::CONTROL_HEIGHT;
     for text_style in [
         egui::TextStyle::Body,
         egui::TextStyle::Monospace,
@@ -540,7 +554,7 @@ mod tests {
     const MIN_ON_ACCENT: f32 = 2.4;
     const MIN_ON_SURFACE: f32 = 4.0;
 
-    fn variants() -> [(&'static str, Palette); 8] {
+    fn variants() -> [(&'static str, Palette); 10] {
         [
             ("Dracula Dark", Palette::dracula_dark()),
             ("Alucard Light", Palette::alucard_light()),
@@ -550,6 +564,14 @@ mod tests {
             ("Nord Dark", Palette::nord_dark()),
             ("System Light", Palette::system_light()),
             ("System Dark", Palette::system_dark()),
+            (
+                "Fluent Light",
+                Palette::light_with(PaletteFamily::Fluent, None),
+            ),
+            (
+                "Fluent Dark",
+                Palette::dark_with(PaletteFamily::Fluent, None),
+            ),
         ]
     }
 
@@ -711,11 +733,15 @@ mod tests {
         for (name, palette) in variants() {
             crate::app::PhotonApp::apply_theme(&ctx, &palette, 14.0);
             let style = ctx.global_style();
-            // Everything is egui's default except the two metrics pinned to
-            // the pre-0.37 values (see `apply_style`).
+            // Everything is egui's default except the two metrics the
+            // vocabulary pins (see `apply_style`): the button padding and the
+            // control height the Fluent widgets also use.
             let expected = egui::Spacing {
-                button_padding: egui::vec2(4.0, 1.0),
-                interact_size: egui::vec2(40.0, 18.0),
+                button_padding: egui::vec2(
+                    crate::ui::metrics::BUTTON_PAD_X,
+                    crate::ui::metrics::BUTTON_PAD_Y,
+                ),
+                interact_size: egui::vec2(40.0, crate::ui::metrics::CONTROL_HEIGHT),
                 ..egui::Spacing::default()
             };
             assert_eq!(style.spacing, expected, "{name}: spacing");

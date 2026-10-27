@@ -56,7 +56,9 @@ fluent-egui = { path = "vendor/fluent-egui" }
 egui-phosphor = { path = "vendor/egui-phosphor" }
 
 [features]
-# Chrome icons from Phosphor instead of the Fluent icon font.
+default = ["phosphor-icons"]
+# Chrome icons from the Phosphor font (the shipped look). Build with
+# --no-default-features for the Fluent icon set instead.
 phosphor-icons = ["dep:egui-phosphor"]
 
 [profile.release]

@@ -110,16 +110,9 @@ impl app::PhotonApp {
             button.command.shortcut_hint(ctx, &self.bindings)
         );
         let enabled = self.command_enabled(button.command);
-        // The CrossPlatform font has no working left-pointing glyph; the
-        // previous-image button mirrors the right chevron.
-        let mirrored = button.command == Command::PrevImage;
-        let response = if mirrored {
-            crate::ui::widgets::icon_button_mirrored(ui, "ChevronRight", enabled)
-        } else {
-            crate::ui::widgets::icon_button(ui, button.icon, enabled)
-        }
-        .on_hover_text(&tooltip)
-        .on_disabled_hover_text(tooltip);
+        let response = crate::ui::widgets::icon_button(ui, button.icon, enabled)
+            .on_hover_text(&tooltip)
+            .on_disabled_hover_text(tooltip);
         if enabled && response.clicked() {
             self.run_command(button.command, ctx);
         }

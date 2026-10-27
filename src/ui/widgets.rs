@@ -3,6 +3,7 @@
 //! legible in every theme.
 
 use crate::app::theme::{self, Palette};
+use crate::ui::metrics;
 use eframe::egui;
 
 const KEYCAP_PAD_X: f32 = 4.0;
@@ -214,7 +215,7 @@ pub(crate) fn checkbox(ui: &mut egui::Ui, checked: &mut bool, caption: &str) -> 
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), selected, caption)
     });
-    let box_center = egui::pos2(rect.left() + 10.0, rect.center().y);
+    let box_center = egui::pos2(rect.left() + box_side / 2.0, rect.center().y);
     let box_rect = egui::Rect::from_center_size(box_center, egui::vec2(box_side, box_side));
     let (fill, stroke) = if selected {
         (palette.accent, palette.accent)
@@ -232,12 +233,15 @@ pub(crate) fn checkbox(ui: &mut egui::Ui, checked: &mut bool, caption: &str) -> 
         ui.painter().text(
             box_rect.center(),
             egui::Align2::CENTER_CENTER,
-            fluent_egui::winui::FluentIcon::Check.glyph(),
-            egui::FontId::proportional(14.0),
+            crate::app::icons::glyph("CheckMark").unwrap_or('\u{2713}'),
+            crate::app::icons::font_id(metrics::CHECKBOX_TICK),
             palette.on_accent,
         );
     }
-    let text_pos = egui::pos2(rect.left() + 28.0, rect.center().y);
+    let text_pos = egui::pos2(
+        rect.left() + box_side + metrics::CHECKBOX_GAP,
+        rect.center().y,
+    );
     ui.painter().galley(text_pos, galley, color);
     response
 }
@@ -262,27 +266,29 @@ pub(crate) fn combo_row<T: PartialEq + Copy>(
 /// arms draw different shapes for some names) and honours the live font
 /// size for its glyph.
 pub(crate) fn icon_button(ui: &mut egui::Ui, icon: &str, enabled: bool) -> egui::Response {
-    icon_button_inner(ui, icon, enabled, false)
+    icon_button_inner(ui, icon, enabled)
 }
 
-/// The same button with the glyph mirrored (180° rotation about its centre —
-/// exact for chevrons). The CrossPlatform icon font's `ChevronLeft` codepoint
-/// is a hole filled with junk, so the left-pointing glyphs are mirrored
-/// `ChevronRight`s.
-pub(crate) fn icon_button_mirrored(ui: &mut egui::Ui, icon: &str, enabled: bool) -> egui::Response {
-    icon_button_inner(ui, icon, enabled, true)
-}
-
-fn icon_button_inner(ui: &mut egui::Ui, icon: &str, enabled: bool, mirror: bool) -> egui::Response {
+fn icon_button_inner(ui: &mut egui::Ui, icon: &str, enabled: bool) -> egui::Response {
     let palette = theme::palette(ui.ctx());
     let body = egui::TextStyle::Body.resolve(ui.style()).size;
     // Full body size: the Fluent glyphs carry the same ink-per-em as the
     // icon font Photon used before (median 0.81em vs 0.75em, measured), so a
     // reduced size reads as shrunken icons.
-    let glyph_size = body.max(12.0);
-    let cell = (glyph_size + 14.0).max(ui.spacing().interact_size.y);
-    let Some(glyph) = crate::app::icons::glyph(icon) else {
-        return ui.allocate_response(egui::vec2(cell, cell), egui::Sense::click());
+    let glyph_size = (body * metrics::ICON_GLYPH_SCALE).max(12.0);
+    let cell = ui.spacing().interact_size.y.max(glyph_size);
+    // A set without a left-pointing glyph draws the right one mirrored (a
+    // chevron's 180° rotation is its mirror); anything else without a glyph
+    // draws nothing.
+    let (glyph, mirror) = match crate::app::icons::glyph(icon) {
+        Some(glyph) => (glyph, false),
+        None if icon == "ChevronLeft" => {
+            let Some(glyph) = crate::app::icons::glyph("ChevronRight") else {
+                return ui.allocate_response(egui::vec2(cell, cell), egui::Sense::click());
+            };
+            (glyph, true)
+        }
+        None => return ui.allocate_response(egui::vec2(cell, cell), egui::Sense::click()),
     };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(cell, cell), egui::Sense::click());
     let hovered = enabled && response.hovered();
@@ -307,7 +313,7 @@ fn icon_button_inner(ui: &mut egui::Ui, icon: &str, enabled: bool, mirror: bool)
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::same(4), fill);
     }
-    let font = fluent_egui::winui::icon_font_id(glyph_size);
+    let font = crate::app::icons::font_id(glyph_size);
     if mirror {
         let galley = ui.painter().layout_no_wrap(glyph.to_string(), font, color);
         let pos = rect.center() - galley.size() / 2.0;
@@ -342,13 +348,13 @@ pub(crate) fn settings_card<R>(
     let body = egui::TextStyle::Body.resolve(ui.style()).size;
     egui::Frame::new()
         .fill(palette.surface)
-        .stroke(egui::Stroke::new(1.0, palette.stroke))
-        .corner_radius(egui::CornerRadius::same(6))
-        .inner_margin(egui::Margin::same(12))
+        .stroke(egui::Stroke::new(metrics::HAIRLINE, palette.stroke))
+        .corner_radius(egui::CornerRadius::same(metrics::CARD_RADIUS))
+        .inner_margin(egui::Margin::same(metrics::CARD_MARGIN as i8))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(egui::RichText::new(title).strong().size(body));
-            ui.add_space(4.0);
+            ui.add_space(metrics::ROW_GAP);
             add(ui)
         })
         .inner
@@ -400,7 +406,8 @@ pub(crate) fn setting_row<R>(
 pub(crate) fn settings_separator(ui: &mut egui::Ui) {
     let palette = theme::palette(ui.ctx());
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), egui::Sense::hover());
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(width, metrics::HAIRLINE), egui::Sense::hover());
     ui.painter().rect_filled(rect, 0, palette.stroke);
     ui.add_space(ui.spacing().item_spacing.y);
 }
@@ -444,7 +451,7 @@ pub(crate) fn mark_minus(ui: &mut egui::Ui, color: egui::Color32) -> egui::Respo
 /// body-font question mark. The icon font's question/help codepoints are
 /// scrambled, so this is drawn with tokens instead.
 pub(crate) fn question_badge(ui: &mut egui::Ui, color: egui::Color32) {
-    let size = 36.0;
+    let size = metrics::BADGE_SIDE;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     ui.painter()
         .circle_stroke(rect.center(), size / 2.0, egui::Stroke::new(2.0, color));
@@ -491,4 +498,24 @@ pub(crate) fn setting_block<R>(
         ui.label(egui::RichText::new(desc).size(small).color(palette.subdued));
     }
     control(ui)
+}
+
+/// A slider on a card. Two traps it closes: the rail paints with
+/// `inactive.bg_fill`, which the palette sets to `surface` — the card's own
+/// fill, so the track would be invisible — and the default width minus the
+/// value box goes negative at large fonts, collapsing the track. Both are
+/// scoped here so a call site cannot forget them.
+pub(crate) fn slider(
+    ui: &mut egui::Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+) -> egui::Response {
+    let palette = theme::palette(ui.ctx());
+    let value_box = 88.0;
+    ui.spacing_mut().slider_width = (ui.available_width() - value_box).max(60.0);
+    ui.scope(|ui| {
+        ui.visuals_mut().widgets.inactive.bg_fill = palette.well;
+        ui.add(egui::Slider::new(value, range))
+    })
+    .inner
 }

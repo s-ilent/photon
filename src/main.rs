@@ -66,9 +66,7 @@ impl eframe::App for app::PhotonApp {
             self.open_path(file.path().to_path_buf());
         }
 
-        if self.info_open {
-            self.ui_info_window(&ctx);
-        }
+        self.show_info_viewport(&ctx);
 
         self.check_load_complete(&ctx);
         self.check_dir_load_complete();

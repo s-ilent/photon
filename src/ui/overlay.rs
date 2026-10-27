@@ -15,7 +15,10 @@ impl PhotonApp {
                         ui.add(overlay_label("No images loaded.", palette.subdued));
                     }
                     StatusOverlay::Loading(msg) => {
-                        ui.add(fluent_egui::winui::ProgressRing::new(None).size(32.0));
+                        ui.add(
+                            fluent_egui::winui::ProgressRing::new(None)
+                                .size(crate::ui::metrics::OVERLAY_ICON),
+                        );
                         ui.add_space(8.0);
                         ui.add(overlay_label(&msg, palette.fg));
                     }
@@ -50,6 +53,11 @@ impl PhotonApp {
 
 /// The large centred line under an overlay icon (or spinner).
 fn overlay_label(text: &str, color: egui::Color32) -> egui::Label {
-    egui::Label::new(egui::RichText::new(text).strong().size(18.0).color(color))
-        .wrap_mode(egui::TextWrapMode::Extend)
+    egui::Label::new(
+        egui::RichText::new(text)
+            .strong()
+            .size(crate::ui::metrics::OVERLAY_LABEL)
+            .color(color),
+    )
+    .wrap_mode(egui::TextWrapMode::Extend)
 }

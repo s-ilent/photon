@@ -119,9 +119,13 @@ cannot honour Photon's rules below, a token-drawn equivalent in
   rules in this section are engine-independent — swapping the mechanism never
   rewrites them.
 - Spacing comes from `Style`/`Spacing`, not per-call pixel values; independent
-  blocks get one `add_space`, related rows get none.
-- Tool windows (Preferences, Batch Convert) are **native OS child windows** via
-  `show_viewport_immediate` viewports — the WM owns their title bar, resizing
+  blocks get one `add_space`, related rows get none. Every chrome size, padding,
+  radius and column width is a named constant in `ui/metrics.rs` — a call site
+  never writes a pixel number inline, and egui's `interact_size` is pinned to
+  the same `CONTROL_HEIGHT` the Fluent widgets use, so one form row's controls
+  line up whatever draws them.
+- Tool windows (Preferences, Batch Convert, Image Information) are **native OS
+  child windows** via `show_viewport_immediate` viewports — the WM owns their title bar, resizing
   and close button; never an `egui::Window` pane. Confirmations (the batch
   overwrite prompt) are `egui::Modal`s: centred, with an input-blocking
   backdrop so a paused run cannot be operated behind them.
