@@ -948,6 +948,48 @@ mod tests {
         assert_eq!(decoded.frames[0].layers[0].len(), (w * h * 4) as usize);
     }
 
+    /// Load whatever `PHOTON_PROBE_IMAGE` names: a no-op unless the variable
+    /// is set, so a "can Photon load this file?" question costs one command:
+    /// `PHOTON_PROBE_IMAGE=/path/to/file cargo test --release probe_real_image -- --nocapture`
+    #[test]
+    fn probe_real_image_if_asked() {
+        let Ok(path) = std::env::var("PHOTON_PROBE_IMAGE") else {
+            return;
+        };
+        let path = std::path::PathBuf::from(path);
+        let decoded = load_image(&path).expect("probe image loads");
+        eprintln!(
+            "{}: {}x{}, {} frame(s), {} layer(s), {:?} in the first layer",
+            path.display(),
+            decoded.width,
+            decoded.height,
+            decoded.frames.len(),
+            decoded.frames[0].layers.len(),
+            decoded.format
+        );
+    }
+
+    /// A PAM (Netpbm P7) image decodes: the extension names the format, and
+    /// the crate's PNM decoder handles the P7 header with an RGB_ALPHA tuple.
+    #[test]
+    fn test_load_pam() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("ui-frame.pam");
+
+        let (w, h) = (3u32, 2u32);
+        let mut bytes =
+            format!("P7\nWIDTH {w}\nHEIGHT {h}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n")
+                .into_bytes();
+        for i in 0..(w * h * 4) {
+            bytes.push((i * 5) as u8);
+        }
+        std::fs::write(&path, &bytes).expect("write pam");
+
+        let decoded = load_image(&path).expect("pam loads");
+        assert_eq!((decoded.width, decoded.height), (w, h));
+        assert_eq!(decoded.frames[0].layers[0].len(), (w * h * 4) as usize);
+    }
+
     /// A mislabeled file still loads: PNG content under a `.tga` name fails
     /// the extension's decoder and is retried with the content's own format.
     #[test]

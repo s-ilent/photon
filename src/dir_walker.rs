@@ -6,7 +6,7 @@ use walkdir::WalkDir;
 /// lowercase; `is_supported_image` lowercases the extension before matching.
 pub(crate) const SUPPORTED_EXTENSIONS: &[&str] = &[
     "png", "apng", "jpg", "jpeg", "gif", "bmp", "tiff", "tif", "webp", "dds", "exr", "tga", "pnm",
-    "pbm", "pgm", "ppm", "ico", "cur", "hdr",
+    "pbm", "pgm", "ppm", "pam", "ico", "cur", "hdr",
 ];
 
 /// Scans directories for image files and provides fast indexing
@@ -81,6 +81,7 @@ mod tests {
         assert!(DirWalker::is_supported_image(Path::new("test.pnm")));
         assert!(DirWalker::is_supported_image(Path::new("test.pbm")));
         assert!(DirWalker::is_supported_image(Path::new("test.pgm")));
+        assert!(DirWalker::is_supported_image(Path::new("frame.pam")));
         assert!(DirWalker::is_supported_image(Path::new("test.ppm")));
         assert!(DirWalker::is_supported_image(Path::new("test.ico")));
         assert!(DirWalker::is_supported_image(Path::new("test.cur")));
