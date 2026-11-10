@@ -250,6 +250,33 @@ fn app_icon() -> egui::IconData {
     }
 }
 
+/// The process's taskbar identity. Without one, Windows files the window under
+/// the executable path, so a pinned shortcut, a moved build or a second install
+/// shows up as a different app; naming one identity keeps the window, its icon
+/// and any future shortcut in the same taskbar entry.
+#[cfg(windows)]
+fn set_app_user_model_id() {
+    const APP_ID: &str = "Silent.Photon";
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
+    }
+
+    // Windows caps the ID at 128 characters; it is ASCII, so this is also its
+    // UTF-16 length.
+    debug_assert!(APP_ID.len() <= 128);
+    let wide: Vec<u16> = APP_ID.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: `wide` is NUL-terminated and outlives the call. A failure only
+    // costs the grouping, so it is logged rather than fatal.
+    let hr = unsafe { SetCurrentProcessExplicitAppUserModelID(wide.as_ptr()) };
+    if hr < 0 {
+        log::warn!("SetCurrentProcessExplicitAppUserModelID failed: {hr:#010x}");
+    } else {
+        log::debug!("taskbar identity: {APP_ID}");
+    }
+}
+
 fn main() -> eframe::Result<()> {
     // Before logging: a GUI-subsystem process starts with no stdout/stderr.
     #[cfg(all(windows, not(debug_assertions)))]
@@ -265,6 +292,10 @@ fn main() -> eframe::Result<()> {
     log::warn!("Running in DEBUG mode. Image decoding will be slow!");
     #[cfg(not(debug_assertions))]
     log::info!("Running in RELEASE mode.");
+
+    // Taskbar identity, before any window exists.
+    #[cfg(windows)]
+    set_app_user_model_id();
 
     // Command line (Roadmap §10): parse before the GUI opens so a bad
     // invocation exits with a message instead of an empty window.
