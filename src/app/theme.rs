@@ -472,7 +472,7 @@ impl crate::app::PhotonApp {
 /// and Photon falls back to egui's bundled fonts — the fallback chain must
 /// stay drawable, egui 0.37 panics on glyphs no font has.
 fn system_ui_face() -> Option<native_theme::fonts::SystemFace> {
-    use native_theme::fonts::{substitute_family, system_face};
+    use native_theme::fonts::system_face;
     use native_theme::theme::FontStyle;
 
     // The theme read also carries the OS-configured font choice; reuse it.
@@ -483,8 +483,8 @@ fn system_ui_face() -> Option<native_theme::fonts::SystemFace> {
     #[cfg(windows)]
     let fallback_family = "Segoe UI".to_owned();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let fallback_family =
-        substitute_family("sans-serif").unwrap_or_else(|| "sans-serif".to_owned());
+    let fallback_family = native_theme::fonts::substitute_family("sans-serif")
+        .unwrap_or_else(|| "sans-serif".to_owned());
 
     let (family, weight) = match configured {
         Some(choice) => (choice.family, choice.weight),

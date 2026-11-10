@@ -37,6 +37,7 @@ target
 # AI garbage
 .claude/
 .remember/
+.zcode/
 examples~/
 gemini/
 iced.md

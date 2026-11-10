@@ -1,3 +1,14 @@
+// Windows release builds use the GUI subsystem so opening an image from
+// Explorer (or a shortcut) never flashes a console window. Terminal launches
+// reattach to the parent console below, so `--help`, argument errors and
+// `RUST_LOG` output still reach the terminal. Debug builds keep the console
+// subsystem, which keeps `cargo run` and `cargo test` output intact; test
+// builds opt out of the attribute too so `cargo test --release` stays readable.
+#![cfg_attr(
+    all(windows, not(debug_assertions), not(test)),
+    windows_subsystem = "windows"
+)]
+
 mod app;
 mod commands;
 mod dir_walker;
@@ -9,6 +20,97 @@ use crate::app::PhotonApp;
 use eframe::egui;
 use eframe::egui_wgpu::WgpuConfiguration;
 use std::sync::Arc;
+
+/// Console plumbing for the GUI-subsystem Windows release build.
+///
+/// Attaching matters in both directions: without it a terminal launch has no
+/// stdout at all, and an unconditional attach would break `photon --help > f`
+/// by writing to the console instead of the redirected file. So the module
+/// leaves already-valid standard handles alone (cargo, pipes, `>` redirection)
+/// and only attaches when the process was started with none.
+#[cfg(all(windows, not(debug_assertions)))]
+mod win_console {
+    use std::ffi::{OsStr, c_void};
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    type Handle = *mut c_void;
+
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const STD_INPUT_HANDLE: u32 = -10i32 as u32;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_SHARE_WRITE: u32 = 0x2;
+    const OPEN_EXISTING: u32 = 3;
+
+    #[link(name = "kernel32")]
+    #[allow(non_snake_case)]
+    unsafe extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+        fn CreateFileW(
+            name: *const u16,
+            access: u32,
+            share: u32,
+            security: *const c_void,
+            disposition: u32,
+            flags: u32,
+            template: Handle,
+        ) -> Handle;
+        fn GetStdHandle(which: u32) -> Handle;
+        fn SetStdHandle(which: u32, handle: Handle) -> i32;
+    }
+
+    fn is_valid(handle: Handle) -> bool {
+        !handle.is_null() && handle as isize != -1
+    }
+
+    fn open_console(name: &str) -> Handle {
+        let wide: Vec<u16> = OsStr::new(name).encode_wide().chain(Some(0)).collect();
+        // SAFETY: `wide` is NUL-terminated and outlives the call.
+        unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                ptr::null(),
+                OPEN_EXISTING,
+                0,
+                ptr::null_mut(),
+            )
+        }
+    }
+
+    /// Reattach this GUI process to the console that started it, if any.
+    /// Silently does nothing when there is no parent console (Explorer,
+    /// shortcuts, drag-and-drop) or when the parent already supplied handles.
+    pub fn attach_parent_console() {
+        // SAFETY: plain Win32 calls; every failure is tolerated and checked.
+        unsafe {
+            if is_valid(GetStdHandle(STD_OUTPUT_HANDLE)) || is_valid(GetStdHandle(STD_ERROR_HANDLE))
+            {
+                return;
+            }
+            if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+                return;
+            }
+            // Rust looks the standard handles up on each write, so binding them
+            // to the freshly attached console is enough. CONOUT$ is shared by
+            // stdout and stderr, matching a console app's defaults.
+            let out = open_console("CONOUT$");
+            if is_valid(out) {
+                SetStdHandle(STD_OUTPUT_HANDLE, out);
+                SetStdHandle(STD_ERROR_HANDLE, out);
+            }
+            let input = open_console("CONIN$");
+            if is_valid(input) {
+                SetStdHandle(STD_INPUT_HANDLE, input);
+            }
+        }
+    }
+}
 
 impl eframe::App for app::PhotonApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -132,7 +234,27 @@ impl eframe::App for app::PhotonApp {
     }
 }
 
+/// Window and taskbar icon, from the same artwork embedded in the Windows
+/// executable by `build.rs`. The 256px derivative is enough for the window
+/// class at any DPI while keeping the retained buffer small.
+fn app_icon() -> egui::IconData {
+    const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
+    let image = image::load_from_memory(ICON_PNG)
+        .expect("assets/icon-256.png is a valid PNG")
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    egui::IconData {
+        rgba: image.into_raw(),
+        width,
+        height,
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    // Before logging: a GUI-subsystem process starts with no stdout/stderr.
+    #[cfg(all(windows, not(debug_assertions)))]
+    win_console::attach_parent_console();
+
     // Log to the terminal. Default: photon at info (loader timings, load
     // failures), everything else at warn — dependency crates like zbus/wgpu
     // are chatty at info. RUST_LOG overrides the whole filter.
@@ -166,7 +288,8 @@ fn main() -> eframe::Result<()> {
                 .with_inner_size([1024.0, 768.0])
                 .with_min_inner_size([640.0, 480.0])
                 .with_resizable(true)
-                .with_decorations(true),
+                .with_decorations(true)
+                .with_icon(app_icon()),
             wgpu_options: WgpuConfiguration {
                 surface: egui_wgpu::SurfaceConfig {
                     present_mode: wgpu::PresentMode::Mailbox,
