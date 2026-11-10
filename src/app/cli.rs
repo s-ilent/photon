@@ -465,6 +465,11 @@ mod tests {
         );
     }
 
+    /// `~` expands through the OS home directory. Unix reads `HOME`, which
+    /// this test can redirect; Windows resolves it from KnownFolder
+    /// (`SHGetKnownFolderPath`), which no environment variable changes —
+    /// the Windows test below asserts only that the expansion happened.
+    #[cfg(not(windows))]
     #[test]
     fn path_arguments_expand_leading_tilde_using_home() {
         let old_home = std::env::var_os("HOME");
@@ -476,6 +481,19 @@ mod tests {
             Some(v) => unsafe { std::env::set_var("HOME", v) },
             None => unsafe { std::env::remove_var("HOME") },
         }
+    }
+
+    /// Windows cannot redirect the home directory through the environment,
+    /// so this checks the expansion happened without assuming where it lands.
+    #[cfg(windows)]
+    #[test]
+    fn path_arguments_expand_leading_tilde_to_the_os_home() {
+        let l = launch(&["~/a.png"]);
+        assert_eq!(l.paths.len(), 1, "{:?}", l.paths);
+        let path = &l.paths[0];
+        assert!(path.is_absolute(), "not expanded: {path:?}");
+        assert!(path.ends_with("a.png"), "wrong file: {path:?}");
+        assert!(!path.to_string_lossy().contains('~'), "{path:?}");
     }
 
     /// App with a two-image playlist whose first image is cached and decoded,

@@ -985,14 +985,27 @@ mod tests {
     }
 }
 
+/// Process-wide serialization for every test that creates a wgpu device.
+/// Two devices created at once segfault some drivers — on Windows the whole
+/// test process dies with STATUS_ACCESS_VIOLATION — so the headless GPU
+/// harness here and the kittest render checks in `ui::render_checks` take
+/// this one lock.
+#[cfg(test)]
+pub(crate) static GPU_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Headless GPU tests; each skips when no adapter is available.
 #[cfg(test)]
 mod gpu_tests {
     use super::*;
+    use std::sync::MutexGuard;
     use std::time::Duration;
 
     /// Returns `None` (so the test skips) when no adapter/device is available.
-    fn headless_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+    ///
+    /// The guard travels with the device: it must live for the whole test, so
+    /// one GPU test runs at a time in this process.
+    fn headless_device() -> Option<(MutexGuard<'static, ()>, wgpu::Device, wgpu::Queue)> {
+        let guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
 
         let request = |force_fallback_adapter| {
@@ -1022,7 +1035,7 @@ mod gpu_tests {
             ..Default::default()
         }))
         .ok()?;
-        Some((device, queue))
+        Some((guard, device, queue))
     }
 
     /// Offscreen draw knobs. Defaults are the original 4×4 draw, with the
@@ -1230,7 +1243,7 @@ mod gpu_tests {
     /// its own pixels, not frame 0.
     #[test]
     fn frame_index_selects_the_drawn_frame() {
-        let Some((device, queue)) = headless_device() else {
+        let Some((_guard, device, queue)) = headless_device() else {
             eprintln!("no GPU adapter; skipping frame_index_selects_the_drawn_frame");
             return;
         };
@@ -1302,7 +1315,7 @@ mod gpu_tests {
     /// `image.wgsl` compiles and the pipeline builds on a live device.
     #[test]
     fn render_pipeline_builds_on_gpu() {
-        let Some((device, _queue)) = headless_device() else {
+        let Some((_guard, device, _queue)) = headless_device() else {
             eprintln!("no GPU adapter; skipping render_pipeline_builds_on_gpu");
             return;
         };
@@ -1320,7 +1333,7 @@ mod gpu_tests {
     /// Compute dispatch + read-back round-trip.
     #[test]
     fn trivial_compute_pass_runs() {
-        let Some((device, queue)) = headless_device() else {
+        let Some((_guard, device, queue)) = headless_device() else {
             eprintln!("no GPU adapter; skipping trivial_compute_pass_runs");
             return;
         };
@@ -1420,7 +1433,7 @@ fn main() {
     /// Draws a known image offscreen and reads the pixels back.
     #[test]
     fn render_pass_draws_pixels_offscreen() {
-        let Some((device, queue)) = headless_device() else {
+        let Some((_guard, device, queue)) = headless_device() else {
             eprintln!("no GPU adapter; skipping render_pass_draws_pixels_offscreen");
             return;
         };
@@ -1474,7 +1487,7 @@ fn main() {
     /// without a profile draws identically in both flag states.
     #[test]
     fn icc_lut_maps_profile_images_only() {
-        let Some((device, queue)) = headless_device() else {
+        let Some((_guard, device, queue)) = headless_device() else {
             eprintln!("no GPU adapter; skipping icc_lut_maps_profile_images_only");
             return;
         };
@@ -1606,7 +1619,7 @@ fn main() {
     /// when it is off.
     #[test]
     fn alpha_is_forced_opaque_when_the_flag_is_set() {
-        let Some((device, queue)) = headless_device() else {
+        let Some((_guard, device, queue)) = headless_device() else {
             return;
         };
         use crate::image_loader::{ColorSpace, DecodedFormat};
@@ -1673,7 +1686,7 @@ fn main() {
     /// sampling, so every quadrant lands in its own screen region.
     #[test]
     fn chunked_image_quadrants_land_in_place() {
-        let Some((device, queue)) = headless_device() else {
+        let Some((_guard, device, queue)) = headless_device() else {
             eprintln!("no GPU adapter; skipping chunked_image_quadrants_land_in_place");
             return;
         };
@@ -1752,7 +1765,7 @@ fn main() {
     /// A BC1 layer uploads to a compressed texture and decodes to red.
     #[test]
     fn bc1_texture_uploads_and_samples() {
-        let Some((device, queue)) = headless_device() else {
+        let Some((_guard, device, queue)) = headless_device() else {
             eprintln!("no GPU adapter; skipping bc1_texture_uploads_and_samples");
             return;
         };
@@ -1806,7 +1819,7 @@ fn main() {
     /// A float16 (HDR) source runs the Reinhard tonemap and responds to exposure.
     #[test]
     fn float16_texture_is_tonemapped_and_exposed() {
-        let Some((device, queue)) = headless_device() else {
+        let Some((_guard, device, queue)) = headless_device() else {
             eprintln!("no GPU adapter; skipping float16_texture_is_tonemapped_and_exposed");
             return;
         };
@@ -1970,7 +1983,7 @@ fn main() {
     /// Integer 8x would land on a black/white-balanced phase and hide the moiré.
     #[test]
     fn minified_checkerboard_supersampling_reduces_variance() {
-        let Some((device, queue)) = headless_device() else {
+        let Some((_guard, device, queue)) = headless_device() else {
             eprintln!(
                 "no GPU adapter; skipping minified_checkerboard_supersampling_reduces_variance"
             );
@@ -2039,7 +2052,7 @@ fn main() {
     /// near that value, unlike the single tap (moiré between 0 and 255).
     #[test]
     fn minified_stripes_supersampling_lands_near_linear_average() {
-        let Some((device, queue)) = headless_device() else {
+        let Some((_guard, device, queue)) = headless_device() else {
             eprintln!(
                 "no GPU adapter; skipping minified_stripes_supersampling_lands_near_linear_average"
             );
@@ -2100,7 +2113,7 @@ fn main() {
     /// the output pixel-identical when the switch is flipped.
     #[test]
     fn magnified_sharp_path_is_exact_and_supersample_independent() {
-        let Some((device, queue)) = headless_device() else {
+        let Some((_guard, device, queue)) = headless_device() else {
             eprintln!(
                 "no GPU adapter; skipping magnified_sharp_path_is_exact_and_supersample_independent"
             );

@@ -4,14 +4,12 @@
 
 use crate::app::theme::Palette;
 use crate::app::{BatchState, PhotonApp};
+// Renders serialize on the shared wgpu lock: a harness builds its own wgpu
+// context, and two contexts created at once segfault the driver.
+use crate::render::GPU_TEST_LOCK as RENDER_LOCK;
 use eframe::egui;
 
 const OUT: &str = "target/snapshots";
-
-/// Each harness builds a wgpu context, and the test harness runs the two
-/// render tests in parallel threads; two contexts created at once segfault the
-/// driver intermittently. Renders serialize on this lock.
-static RENDER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Build a harness with the app fonts and theme applied, sized to `size`.
 fn harness<'a>(size: [f32; 2], body: impl FnMut(&mut egui::Ui) + 'a) -> egui_kittest::Harness<'a> {
