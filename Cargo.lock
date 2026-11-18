@@ -3406,6 +3406,7 @@ dependencies = [
  "notify-debouncer-full",
  "pollster 0.4.0",
  "qcms",
+ "raw-window-handle",
  "rayon",
  "rfd",
  "ron",
