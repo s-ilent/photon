@@ -12,6 +12,7 @@
 mod app;
 mod commands;
 mod dir_walker;
+mod ico;
 mod image_loader;
 mod input;
 mod render;
@@ -179,6 +180,7 @@ impl eframe::App for app::PhotonApp {
         self.show_info_viewport(&ctx);
 
         self.check_load_complete(&ctx);
+        self.check_texture_sidebar(&ctx);
         self.check_dir_load_complete();
         self.check_dir_watch();
         // Advance the displayed animation and schedule the next frame deadline.
@@ -255,6 +257,36 @@ impl eframe::App for app::PhotonApp {
             }
         }
 
+        // Data-driven visibility: the panel reserves no space while the
+        // displayed image has no sub-images, and reappears (open flag set)
+        // when one loads.
+        if self.texture_sidebar_visible() {
+            let panel = match self.settings.texture_sidebar_side {
+                app::Side::Right => egui::Panel::right(ui::texture_sidebar::PANEL_ID),
+                app::Side::Left => egui::Panel::left(ui::texture_sidebar::PANEL_ID),
+            };
+            // Same persistence pattern as the file sidebar: the saved width
+            // seeds the panel, a drag is committed on drag end only.
+            let width = ui::sidebar::clamp_width(
+                self.settings.texture_sidebar_width,
+                ctx.content_rect().width(),
+            );
+            let shown = panel
+                .resizable(true)
+                .min_size(ui::sidebar::MIN_WIDTH)
+                .default_size(width)
+                .show(ui, |ui| self.ui_texture_sidebar(ui));
+            let resize_done = ctx
+                .read_response(egui::Id::unique(ui::texture_sidebar::PANEL_ID).with("__resize"))
+                .is_some_and(|response| response.drag_stopped());
+            if resize_done {
+                self.settings.texture_sidebar_width = ui::sidebar::clamp_width(
+                    shown.response.rect.width(),
+                    ctx.content_rect().width(),
+                );
+            }
+        }
+
         // Mica is the window's base material; the canvas and image/checkerboard paint over it.
         let central_frame = egui::Frame::central_panel(ui.style());
         let central_frame = if mica_active {
@@ -262,7 +294,7 @@ impl eframe::App for app::PhotonApp {
         } else {
             central_frame
         };
-        egui::CentralPanel::default()
+        let central = egui::CentralPanel::default()
             .frame(central_frame)
             .show(ui, |ui| {
                 if self.is_loading_dir {
@@ -274,6 +306,19 @@ impl eframe::App for app::PhotonApp {
                     self.draw_image_workspace(ui);
                 }
             });
+
+        // Non-canvas chrome (menu bar, toolbar, info bar, sidebars) in points:
+        // viewport minus the canvas rect. The canvas fills the central panel's
+        // content area, so its frame margin counts as chrome. Measured here —
+        // not in the canvas path — so it is fresh in every state, image or
+        // overlay. Feeds `update_min_window` (toolbar width + chrome height).
+        let central_margin = egui::Frame::central_panel(ui.style()).inner_margin.sum();
+        let viewport = ctx.viewport_rect().size();
+        self.chrome = egui::vec2(
+            (viewport.x - (central.response.rect.width() - central_margin.x)).max(0.0),
+            (viewport.y - (central.response.rect.height() - central_margin.y)).max(0.0),
+        );
+        self.update_min_window(&ctx);
 
         // Tool windows are native OS child windows (viewports), rendered
         // after the panels so their state edits land as complete passes.
@@ -384,7 +429,10 @@ fn main() -> eframe::Result<()> {
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_inner_size([1024.0, 768.0])
-                .with_min_inner_size(app::view::MIN_WINDOW_SIZE)
+                // Placeholder until the first frame measures the real minimum
+                // (collapsed toolbar width x chrome height) and pushes it via
+                // ViewportCommand::MinInnerSize.
+                .with_min_inner_size([240.0, 120.0])
                 .with_resizable(true)
                 .with_decorations(!cfg!(windows))
                 .with_transparent(cfg!(windows))
@@ -443,6 +491,10 @@ fn main() -> eframe::Result<()> {
             app.load_config();
             app.bindings = commands::effective_bindings(&app.settings.shortcut_overrides);
             app.init_worker();
+            app.init_texture_sidebar_worker();
+            // System dark/light on Linux arrives via the XDG settings portal
+            // (winit reports nothing there); a no-op elsewhere.
+            app.portal_theme_rx = app::system_theme::spawn_portal_watcher();
 
             // Apply the command-line launch. One path opens with its folder,
             // several file paths form a playlist in argument order; ops and

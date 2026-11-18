@@ -142,7 +142,11 @@ impl app::PhotonApp {
                     }
                 }
 
-                ui.separator();
+                // The separator and the zoom readout belong to an image: no
+                // "Zoom: 100%" while nothing is loaded.
+                if self.image_dimensions.is_some() {
+                    ui.separator();
+                }
                 if let Some((w, h)) = self.image_dimensions {
                     ui.label(format!("{}x{}", w, h));
                     ui.separator();

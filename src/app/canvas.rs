@@ -19,11 +19,21 @@ impl PhotonApp {
             return;
         }
 
+        // No image to show: the plain startup empty state, or the
+        // emptied-folder one (with the Open folder… affordance).
+        let empty_overlay = || {
+            if self.folder_emptied {
+                StatusOverlay::FolderEmpty
+            } else {
+                StatusOverlay::NoImages
+            }
+        };
+
         let Some(image) = self.displayed_image.clone() else {
             if self.is_loading {
                 self.ui_status_overlay(ui.ctx(), StatusOverlay::Loading(self.loading_text()));
             } else {
-                self.ui_status_overlay(ui.ctx(), StatusOverlay::NoImages);
+                self.ui_status_overlay(ui.ctx(), empty_overlay());
             }
             return;
         };
@@ -32,23 +42,13 @@ impl PhotonApp {
             if self.is_loading {
                 self.ui_status_overlay(ui.ctx(), StatusOverlay::Loading(self.loading_text()));
             } else {
-                self.ui_status_overlay(ui.ctx(), StatusOverlay::NoImages);
+                self.ui_status_overlay(ui.ctx(), empty_overlay());
             }
             return;
         };
 
         let (response, painter) =
             ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
-
-        // Non-canvas chrome (menu bar, toolbar, info bar, sidebar) in points:
-        // the canvas is the viewport minus every panel. The fit-window path
-        // adds this to the image size so the canvas, not the window, matches
-        // the image. Clamped at zero for fractional layout rounding.
-        let viewport = ui.ctx().viewport_rect().size();
-        self.chrome = egui::vec2(
-            (viewport.x - response.rect.width()).max(0.0),
-            (viewport.y - response.rect.height()).max(0.0),
-        );
 
         let texture_size = egui::vec2(img_w as f32, img_h as f32);
 
@@ -541,23 +541,44 @@ impl PhotonApp {
 
 /// Fit-window / zoom-to-desktop actions (Roadmap §3).
 impl PhotonApp {
+    /// Push the derived minimum window size to the OS when it changes: the
+    /// collapsed toolbar's measured width horizontally, the measured chrome
+    /// height vertically (the window may shrink until the canvas collapses to
+    /// zero, but no further). Also the `AlwaysResize` fit floor. Called once
+    /// per frame after the panels are measured; a 1 px threshold keeps the OS
+    /// setter from being spammed by sub-pixel layout rounding.
+    pub(crate) fn update_min_window(&mut self, ctx: &egui::Context) {
+        // The derivation is a floor-raising exercise: the bars need their own
+        // content (UI-DESIGN §1 — the zoom preset menu and fullscreen action
+        // fit at 640×480), so the documented minimum is the lower bound.
+        let floor = egui::vec2(view::MIN_WINDOW_SIZE[0], view::MIN_WINDOW_SIZE[1]);
+        let min = egui::vec2(
+            self.toolbar_min_width.max(floor.x),
+            self.chrome.y.max(floor.y),
+        );
+        self.min_window = min;
+        let changed = (min.x - self.pushed_min_window.x).abs() > 1.0
+            || (min.y - self.pushed_min_window.y).abs() > 1.0;
+        if changed {
+            self.pushed_min_window = min;
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(min));
+        }
+    }
+
     /// Resize the OS window so the canvas can show the displayed image at
     /// 100%, then recentre it. On Windows the first displayed image is fitted
     /// regardless of `settings.fit_window`; later images follow that setting.
     ///
-    /// The resize happens only when the image plus the measured chrome fits
-    /// the monitor on both axes. An image taller or wider than the screen
-    /// cannot be shown at 100%, so the window keeps its size and the image is
-    /// fitted to the existing canvas with `settings.fit_mode` (the default
-    /// reduce-only shows the whole image). A too-large image therefore no
-    /// longer stretches the window to full-screen.
+    /// The target is the image plus the measured chrome, clamped to the
+    /// monitor (`AlwaysResize` also floors it at the minimum window size): an
+    /// image larger than the screen grows the window as far as the monitor
+    /// allows, and the zoom below fits the image to that clamped canvas with
+    /// `settings.fit_mode` (the default reduce-only shows the whole image).
     ///
-    /// On a resize the target is the image plus chrome, clamped to the monitor
-    /// (`AlwaysResize` also floors it at the minimum window size), and the
-    /// resulting zoom is computed for the TARGET canvas — the OS applies the
-    /// resize a frame later, so `response.rect` still holds the old canvas. A
-    /// locked zoom still wins, and `needs_fit` is consumed so the same-frame
-    /// stale-rect fit cannot overwrite the zoom.
+    /// The resulting zoom is computed for the TARGET canvas — the OS applies
+    /// the resize a frame later, so `response.rect` still holds the old
+    /// canvas. A locked zoom still wins, and `needs_fit` is consumed so the
+    /// same-frame stale-rect fit cannot overwrite the zoom.
     pub(crate) fn fit_window_to_image(&mut self, ctx: &egui::Context) {
         let Some((width, height)) = self.image_dimensions else {
             return;
@@ -582,11 +603,12 @@ impl PhotonApp {
             window,
             self.chrome,
             monitor,
+            self.min_window,
             fit_window,
         );
         let Some(target) = target else {
-            // The image cannot be shown at 100% inside the screen: send no
-            // resize and no reposition, and fit it to the current canvas.
+            // Only reachable for a degenerate monitor report (no usable screen
+            // size): send no resize and fit to the current canvas.
             let canvas = view::canvas_for_window(window, self.chrome);
             let fit = view::fit_zoom(canvas, image, self.settings.fit_mode);
             self.zoom = self.zoom_lock.apply(fit);
@@ -648,4 +670,81 @@ impl PhotonApp {
 /// backends that do not report it.
 fn monitor_size(ctx: &egui::Context, fallback: egui::Vec2) -> egui::Vec2 {
     ctx.input(|i| i.viewport().monitor_size).unwrap_or(fallback)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app_with_image(w: u32, h: u32) -> PhotonApp {
+        let mut app = PhotonApp::new();
+        app.image_dimensions = Some((w, h));
+        app
+    }
+
+    fn rect(min: (f32, f32), max: (f32, f32)) -> egui::Rect {
+        egui::Rect::from_min_max(min.into(), max.into())
+    }
+
+    #[test]
+    fn crop_op_from_selection_converts_the_rect_to_margins() {
+        let mut app = app_with_image(100, 80);
+        app.selection_image_rect = Some(rect((10.4, 5.6), (30.6, 25.2)));
+        assert_eq!(
+            app.crop_op_from_selection(),
+            Some(ImageOp::Crop {
+                left: 10,
+                top: 6,
+                right: 69,
+                bottom: 55,
+            })
+        );
+    }
+
+    #[test]
+    fn crop_op_from_selection_requires_selection_and_dimensions() {
+        let mut app = app_with_image(100, 80);
+        assert_eq!(app.crop_op_from_selection(), None);
+        app.selection_image_rect = Some(rect((5.0, 5.0), (20.0, 20.0)));
+        app.image_dimensions = None;
+        assert_eq!(app.crop_op_from_selection(), None);
+    }
+
+    #[test]
+    fn crop_op_from_selection_clamps_to_the_image() {
+        let mut app = app_with_image(10, 10);
+        // A selection hanging off the top-left corner clamps to (0, 0).
+        app.selection_image_rect = Some(rect((-5.0, -5.0), (4.0, 4.0)));
+        assert_eq!(
+            app.crop_op_from_selection(),
+            Some(ImageOp::Crop {
+                left: 0,
+                top: 0,
+                right: 6,
+                bottom: 6,
+            })
+        );
+        // A selection running past the bottom-right clamps to the image size.
+        app.selection_image_rect = Some(rect((8.0, 8.0), (50.0, 50.0)));
+        assert_eq!(
+            app.crop_op_from_selection(),
+            Some(ImageOp::Crop {
+                left: 8,
+                top: 8,
+                right: 0,
+                bottom: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn crop_op_from_selection_rejects_a_zero_extent_rect() {
+        let mut app = app_with_image(10, 10);
+        // Entirely outside the image: both edges clamp to 0.
+        app.selection_image_rect = Some(rect((-4.0, -4.0), (-1.0, -1.0)));
+        assert_eq!(app.crop_op_from_selection(), None);
+        // A one-pixel-wide line is not a crop.
+        app.selection_image_rect = Some(rect((3.0, 3.0), (3.4, 8.0)));
+        assert_eq!(app.crop_op_from_selection(), None);
+    }
 }

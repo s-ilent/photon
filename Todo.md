@@ -51,13 +51,10 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
 
 ## Features & behavior gaps
 
-- [ ] **Texture inspection sidebar** — DEFERRED by the user (2026-10-11):
-      they are designing it; implement only against that design. Covers mip
-      levels, texture-array entries, and cubemap faces in one tree,
-      superseding the bottom-bar face buttons. Needs a mip-decode decision:
-      the pipeline decodes/uploads mip 0 only
-      (`decode_layers_mipmaps_dds(.., 0..1)`), so a mip selector needs either
-      per-mip decode on demand or the full chain at load.
+- [x] **Texture inspection sidebar** — DONE (2026-10-24, see
+      `Texture-sidebar-design.md`): toggleable panel (T, registry command),
+      cards for frames/faces/layers/mip levels/ICO pages with lazy worker
+      thumbnails, click displays the sub-image; copy/save follow the selection.
 - [x] **Info window layout redesign** — DONE (2026-10-18): the width cap and
       truncated values are gone. Hand-laid rows replace `Grid`, and file name,
       path, and Exif values wrap anywhere (`LayoutJob::break_anywhere`), so a
@@ -99,10 +96,11 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
       2026-10-18: embedded RGB profiles render through a shader 3D LUT (see the
       Done log). Still open: untagged-input profile, output profile, rendering
       intent, 16-bit LUTs, non-RGB profiles.
-- [ ] **Watcher niceties** (post-MVP folder watching, shipped 2026-10-11) —
-      handle the watched directory itself being deleted/renamed (currently
-      the watcher just stops producing useful listings); consider a
-      directory-picker affordance for when the open folder empties.
+- [x] **Watcher niceties** (post-MVP folder watching, shipped 2026-10-11) —
+      DONE 2026-10-24: a deleted/renamed watched directory stops the watcher
+      cleanly and shows a "Folder no longer available" overlay; an emptied
+      folder drops to the empty state, which now offers Open folder…. See the
+      Done log.
 - [ ] **Drag-and-drop on Wayland** — works on X11/Windows/macOS but winit
       0.30's Wayland backend has no file-drop support (verified in winit
       source: `DroppedFile` is emitted from the X11 event processor only).
@@ -149,8 +147,10 @@ complete; see the Done log. The **§10 chainable CLI + key rebinding** landed
       `Roadmap.md` §5b**),
       per-format save options, recipe import/export, and the "Convert…" UI
       dialog + progress.
-- [ ] **Content-based format detection** (`Roadmap.md` §5) — sniff bytes,
-      honour them when the extension lies.
+- [x] **Content-based format detection** (`Roadmap.md` §5) — DONE 2026-10-24:
+      `image_loader::detect_format` sniffs the magic bytes first and falls
+      back to the extension for magic-less formats (TGA); decode, probe and
+      the animation-worker gate all route by content. See the Done log.
 - [x] **Decode-error enum** (`Roadmap.md` §8) — DONE 2026-10-11: typed
       `DecodeError` in `image_loader.rs` (hand-rolled `Display`/`Error`, no new
       dep); `LoadResult::Failed.is_format_error` now derives from
@@ -163,6 +163,37 @@ A 16-auditor workflow sweep (325 proposals) with an independent verifier pass
 kept 291 coverage gaps and left 10 uncertain; the full list with verifier
 notes lives in `Test-gaps.md`. Line references there are verdict-time
 locations. Priorities when a test-writing workstream picks this up:
+
+**Status (2026-10-24): the three priority tiers are closed.** The sweep's
+top items were backfilled by c35c70d (main) and the `ws/test-gaps` branch
+(cb76cd5, f4858d9, +wire-names, 5dd64b3). What closed:
+
+- **claimed-missing** — all landed upstream of this pass: the cli `~`
+  expansion test (`path_arguments_expand_leading_tilde_using_home`), the
+  tick_animation finite-loop / truncated-stop / stale-purge tests, and the
+  JPEG alpha-drop color-type test; the saver JPEG test now also asserts the
+  decoded pixels (lossy ±2 tolerance). No AGENTS §5 claims needed trimming —
+  every stated claim is now true in the tests.
+- **load-bearing fns** — `load_frame` (incl. the still-decoder fallback: it
+  returns frame 0 for any index, which is fine because the only caller passes
+  `current_frame` = 0 for stills), `IccCache::lut_for_file` (format/colour
+  gates, unusable profiles, per-hash caching, full-map clear at capacity),
+  `crop_op_from_selection` (conversion, guards, clamping), the batch window's
+  `operation_label`/`filter_label`/`status_icon`/`probes_settled`,
+  `file_type_icon`, and the mouse_map token round-trip (all 10 tokens +
+  uniqueness — the "3 of 10" note was stale).
+- **clusters** — settings `*::label()` strings, config enum wire names (every
+  variant of Appearance/PaletteFamily/SortMode/ZoomReset/Side/FitMode/
+  FitWindow pinned as literal snake_case tokens, parse-back checked),
+  `DecodeError`'s Display arms (all 13), and the metadata boundary matrix
+  incl. the non-TIFF Exif passthrough and PNG's no-signature / no-IDAT guards.
+- **Remaining (low priority, from the 291-list)** — the long tail of
+  `untested`/`edge` entries in `Test-gaps.md` not named above, and the 10
+  uncertain canvas/render/clipboard integration shapes (no pure part worth
+  extracting was found; still skipped by design). Consult `Test-gaps.md`
+  directly when picking up more.
+
+The original priority list, for reference:
 
 - **claimed-missing** — AGENTS §5's stated coverage is not in the tests: the
   cli expansion tests never take a leading `~`, the saver's JPEG test asserts
@@ -260,7 +291,8 @@ HDR, normal-map preview, cubemap 3D view, compressed-VRAM DDS.
       encoder limits above.
 - [ ] **Multipage TIFF / ICO pages** — `image` 0.25.10 exposes no page
       iteration (`ImageDecoder` has no `next_image`); needs the `tiff` crate
-      or ICO directory parsing.
+      or ICO directory parsing. (The ICO half shipped 2026-10-24 with the
+      texture sidebar's `src/ico.rs`; multipage TIFF remains deferred.)
 - [ ] **Animation metadata in Image Information** — frame count, loop count and
       delay range from the probe; a GIF count needs a header walk (the decoded
       `RenderImage` already carries the loaded metadata).
@@ -393,6 +425,175 @@ the escalation path if a picked crate needs a fix upstream lacks.
   palette. Verify by hand: every palette × appearance combination, the
   Preferences/Batch windows, an animation transport, a load failure, a
   batch run with pending/success/skip/fail rows.
+
+### 2026-10-24 (live click-through fixes: sidebar cards, toolbar, theme, info bar)
+- **Card resolution**: every texture-sidebar card draws its sub-image's pixel
+  dimensions bottom-left (`SubImageCard.size`: mip levels and ICO pages carry
+  per-entry sizes, frames/layers the image size), same small/subdued
+  treatment as the top-right caption.
+- **Seek no longer truncates frame cards**: the card list follows
+  `animation_frame_frontier` (monotonic per target, reset with
+  `cancel_streams`), not the rewindable `animation_requested_through`, so
+  seeking into a still-streaming GIF keeps the cards the frontier already
+  reached.
+- **Startup empty state**: the Open folder… button moved to a new
+  `StatusOverlay::FolderEmpty` (the emptied-folder state only); the startup
+  no-folder state is a plain readout. Watcher Done-log claim corrected above.
+- **Toolbar**: Save sits beside Open; the fully collapsed row's width is
+  derived from the slot table (no hardcoded separator count), and
+  consecutive surviving separators now collapse to exactly one.
+- **Follow system on Linux**: winit 0.30 reports no OS theme on Linux (X11
+  `None`, Wayland only an app-set CSD theme), so `Appearance::System` never
+  reacted. A zbus watcher thread (new linux-only `zbus` dependency, already
+  in the tree via accesskit) reads the XDG settings portal's
+  `org.freedesktop.appearance`/`color-scheme` once and forwards every
+  `SettingChanged`; the main thread drains it per frame and the portal value
+  fills the report wherever winit leaves it unset. Actual system colours
+  beyond dark/light remain unreachable — the System palette keeps its fixed
+  Breeze presets.
+- **Texture sidebar toggle**: the registry command gained its toolbar button
+  (STACK icon, beside the file-list toggle, in the hide order) and gating in
+  `command_enabled` — disabled, not hidden, while the displayed image has no
+  sub-images. The panel itself is data-driven now
+  (`texture_sidebar_visible`): no space reserved without a multi-sub-image
+  family; the open flag brings it back when one loads.
+- **Info bar**: no Zoom readout (or leading separator) without an image.
+- Tests: seek-then-card-list, card sizes, sidebar-data gating (incl.
+  `command_enabled`), toolbar order/collapse vectors, portal colour-scheme
+  mapping, portal-driven follow-system. Render checks: card resolutions,
+  startup-empty-without-button, toggle enabled/disabled, hidden panel,
+  empty info bar. Build and clippy warning-free; PNGs read.
+
+### 2026-10-24 (fit-window grows to the monitor; derived minimum window size)
+- **Oversize images resize the window again**: `view::fit_window_target` no
+  longer refuses when image + chrome exceeds the monitor on an axis — the
+  per-axis clamp grows the window as far as the screen allows and the
+  existing post-resize zoom (`canvas_for_window` + `fit_zoom`, reduce-only
+  default) fits the whole image to the clamped canvas. Switching from a
+  small image to a huge one no longer leaves the image shrunk in the old
+  small window. `None` is kept for `DontFit`, non-finite images and
+  degenerate monitors.
+- **Derived minimum window**: the 320x240 `AlwaysResize` floor and the
+  hardcoded 640x480 `min_inner_size` are replaced by a measured minimum —
+  the fully collapsed toolbar row plus margins horizontally, the chrome
+  height vertically (the canvas may collapse to zero; the three bars may
+  not). `fit_window_size`/`fit_window_target` take it as a `min_window`
+  parameter (view.rs stays pure); `PhotonApp::min_window` is recomputed
+  each frame and pushed to the OS as `MinInnerSize` only when it changes
+  (1 px threshold). Chrome is now measured in `main.rs` from the central
+  panel (frame margin counted as chrome) so it is fresh in every state,
+  overlay or image.
+- **Toolbar overflow collapse**: when the row exceeds the width, buttons
+  hide one per frame in `HIDE_ORDER` priority (Save Selection As, Batch
+  Convert, Actual Size, Fit, Sidebar toggle, Image Information,
+  Preferences, Copy, Paste — Open/Save/prev/next/mouse mode never hide),
+  with hysteresis on reveal and orphaned separators collapsing with their
+  group. Hidden buttons' widths are remembered for the reveal check; the
+  collapsed row is measured into `toolbar_min_width` each frame. Menus and
+  tooltips still reach every command. Rule written into UI-DESIGN.md §1.
+- Render checks: `main_window_medium_narrow.png` (mid-collapse) and
+  `main_window_min.png` (at the derived 252 pt minimum, chrome-only
+  height) — read, essentials intact, no clipping. Kittest pins the narrow
+  toolbar's hidden/essential sets; pure tests pin the collapse patterns,
+  the parameter floor (monitor wins, non-finite = no floor) and the
+  clamp-to-monitor fit semantics.
+
+### 2026-10-24 (watcher niceties)
+- **Vanished watched directory**: the watcher thread stats the watched path
+  every pass (≤ 250 ms) — the debounced re-walk cannot distinguish a deleted
+  folder from an emptied one. Once gone it sends `DirWatchMessage::Gone(dir)`
+  and exits; the main thread drops the watcher channels (stop sender
+  included) and shows `StatusOverlay::DirectoryGone(name)` — a warning
+  centre overlay naming the folder. Semantics: it follows the error-overlay
+  rules (navigation, paste and a folder load clear it; copy/save are gated
+  by it), and a folder recreated at the same path stays gone-state because
+  the watch is dead — the user opens a folder again.
+- **Emptied folder**: a refresh yielding zero supported files drops the
+  displayed state and the now-stale cache (the watcher stays live, so
+  re-added files arrive as a normal refresh); the empty-state overlay shows
+  instead of the ghost of the deleted image. That overlay gains an
+  **Open folder…** button running the existing rfd directory picker
+  (`open_folder` → `open_path`) — the emptied-folder state only; the startup
+  no-folder state stays a plain readout (corrected 2026-10-24: the earlier
+  "present at the startup empty state too" was out of spec).
+- Tests: the gone transition (overlay + dropped watcher, verified through a
+  disconnected stop receiver), listing refreshes still applying, the gone
+  overlay clearing on a folder load, and the empty refresh clearing the
+  display. Render checks: `overlay_directory_gone.png`,
+  `overlay_empty_open_folder.png`, `main_window_empty.png` (read: icon +
+  warning text centred, button hit-testable, empty chrome unchanged).
+- Tests 362 → 367 (four loader state-machine tests + the empty-state render
+  check, with the overlays loop's new case). Build and clippy warning-free.
+
+### 2026-10-24 (content-based format detection, Roadmap §5)
+- **Semantics**: `image_loader::detect_format(path)` = magic-byte sniff
+  (`image`'s signature table, first 16 bytes) first, extension fallback for
+  magic-less formats — TGA is the one supported format with no header magic.
+  `load_image_opts` routes by the detected format: DDS content goes through
+  `image_dds` whatever the extension says (the `image` crate's own DDS
+  decoder is a strict subset), a lying `.dds` decodes by its real content,
+  and unknown bytes keep the existing `UnsupportedFormat` classification
+  (no string comparisons). The display colour space follows the sniffed
+  format, so a renamed EXR keeps its HDR range. `animation_path` gates the
+  animation worker by sniffed content (GIF/PNG/WebP), so a renamed GIF still
+  animates and a still's true format never tries. The probe (`app/image_info.rs`)
+  detects in parity. The directory walker stays an extension filter —
+  byte-sniffing a whole listing on every refresh is out of scope.
+- **Tests**: 362 → 373. New: lying JPEG/`.png`, content without an
+  extension, TGA via its extension, unknown bytes still failing as
+  unsupported, DDS content via a `.png` name, JPEG via a `.dds` name, EXR
+  content keeping `Float16`/linear under a lying name, a renamed GIF still
+  animating, `detect_format`/`sniff_format` mapping, probe parity, and the
+  animation-gate content routing (its fixture now writes a real GIF, since
+  the gate sniffs the file).
+- Offering to rename the incorrect extension: explicitly out of scope
+  (2026-10-24).
+
+### 2026-10-24 (image resolution in the Image Information window, Roadmap §9)
+- **DPI/resolution surfaced**: the headers-only probe (`app/image_info.rs`)
+  reads the stored physical resolution — PNG pHYs (via a direct `png`
+  dependency, already transitive through `image`), JFIF APP0 density (marker
+  walk), TIFF IFD0 X/YResolution + ResolutionUnit (kamadak-exif, already in
+  the tree), and BMP pixels-per-metre from the DIB header. Unitless headers
+  (PNG unit 0, JFIF unit 0, TIFF ResolutionUnit 1) keep the aspect pair;
+  zero densities and core-header BMPs count as absent. WebP/EXR/HDR/GIF/
+  PNM/TGA/DDS stay "none" — no standard header field. The probe does not
+  decode pixels.
+- **Window row**: "Resolution:" after Dimensions — "96 × 96 dpi" for
+  physical units (converted from px/m or dots/cm), "aspect only, x × y"
+  when unitless, "none" when absent.
+- Still open in §9: untagged-input profile, output profile, rendering-intent
+  choice, 16-bit LUTs. (qcms note: `Transform::new` takes a chosen `Intent`,
+  but a profile's own parsed `rendering_intent` is `pub(crate)` — no public
+  Rust accessor, so *reading* the embedded intent needs an upstream change.)
+- **Tests**: PNG pHYs (meter + unitless + zero), JFIF density (inch/cm +
+  JFIF-less JPEG), TIFF unit variants, BMP ppm (incl. core-header branch),
+  the probe formats without resolution, and the label formatting.
+- **Dep added**: `png 0.18` (declared only; was already in the lockfile).
+
+### 2026-10-24 (texture inspection sidebar, `Texture-sidebar-design.md`)
+- **Panel**: toggleable via the registry command Toggle Texture Sidebar (`T`),
+  View menu; docks right by default (Preferences → General), width persisted
+  on drag end like the file sidebar's, open state persisted.
+- **Cards**: one per sub-image — animation frames (cards grow with the decode
+  frontier until the total is known), cubemap faces / array layers, DDS mip
+  levels (header-only probe supplies the count), ICO/cursor pages. Caption
+  top-right (`[frame] 0001`, `[cubemap orientation] -X`, `[mipmap level] 0`,
+  `[array layer] 01`, `[page] 01`); card max-height = sidebar width / 2;
+  sub-image centred.
+- **Loading**: dedicated sidebar worker; full decode then downscale into a
+  bounded LRU thumbnail buffer (never the canvas texture cache); visible
+  cards request lazily, bounded in-flight, failures cached.
+- **Interaction**: clicking a card seeks the frame / switches the layer /
+  decodes that mip level (all layers, tile pipeline) or ICO page onto the
+  canvas; the canvas's default ICO page (the decoder's best entry) stays
+  highlighted until a card is clicked. Copy/save write the displayed mip or
+  page with a status note (`(mipmap level N of M)` / `(page N)`).
+- **ICO**: own bounds-checked directory parser + per-page decode
+  (`src/ico.rs`) since `image` exposes no page iteration.
+- **Tests**: ICO parser, mip decode/probe, card-list building, captions,
+  downscale math, config round-trip, interaction wiring, `current_rgba`
+  mip/page fallbacks; render checks for frames/faces+mips/pages/empty.
 
 ### 2026-10-19 (adaptive animation lookahead, folder-level preload policy)
 - **Clarified policy**: "no ahead-of-time caching" means folder-level — only

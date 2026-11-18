@@ -85,6 +85,7 @@ impl PhotonApp {
     /// back before comparing.
     fn apply_persisted_layout(&mut self) {
         self.sidebar_open = self.settings.sidebar_open;
+        self.texture_sidebar_open = self.settings.texture_sidebar_open;
         self.settings_open = self.settings.preferences_open;
         self.info_open = self.settings.info_open;
         self.batch.open = self.settings.convert_open;
@@ -95,6 +96,7 @@ impl PhotonApp {
     /// through a temp file so a crash can't truncate the config.
     pub(crate) fn save_config_if_changed(&mut self) {
         self.settings.sidebar_open = self.sidebar_open;
+        self.settings.texture_sidebar_open = self.texture_sidebar_open;
         self.settings.preferences_open = self.settings_open;
         self.settings.info_open = self.info_open;
         self.settings.convert_open = self.batch.open;
@@ -166,6 +168,9 @@ mod tests {
             sidebar_align: crate::app::Side::Right,
             sidebar_width: 384.0,
             sidebar_open: true,
+            texture_sidebar_side: crate::app::Side::Left,
+            texture_sidebar_width: 320.0,
+            texture_sidebar_open: true,
             preferences_open: true,
             info_open: true,
             convert_open: true,
@@ -210,10 +215,27 @@ mod tests {
         let parsed = parse_config("(\n    dark_mode: false,\n)");
         assert_eq!(parsed.sidebar_width, 200.0);
         assert!(!parsed.sidebar_open);
+        assert_eq!(parsed.texture_sidebar_side, crate::app::Side::Right);
+        assert_eq!(parsed.texture_sidebar_width, 260.0);
+        assert!(!parsed.texture_sidebar_open);
         assert!(!parsed.preferences_open);
         assert!(!parsed.info_open);
         assert!(!parsed.convert_open);
         assert!(parsed.apply_icc);
+    }
+
+    #[test]
+    fn texture_sidebar_layout_roundtrips() {
+        let settings = AppSettings {
+            texture_sidebar_side: crate::app::Side::Left,
+            texture_sidebar_width: 310.5,
+            texture_sidebar_open: true,
+            ..AppSettings::default()
+        };
+        let parsed = parse_config(&serialize_settings(&settings));
+        assert_eq!(parsed.texture_sidebar_side, crate::app::Side::Left);
+        assert_eq!(parsed.texture_sidebar_width, 310.5);
+        assert!(parsed.texture_sidebar_open);
     }
 
     #[test]
@@ -445,6 +467,55 @@ mod tests {
             };
             let parsed = parse_config(&serialize_settings(&settings));
             assert_eq!(parsed.fit_window, mode);
+        }
+    }
+
+    #[test]
+    fn enum_wire_names_pin_the_snake_case_tokens() {
+        use crate::app::view::{FitMode, FitWindow};
+
+        // Serialization must emit exactly this token for this variant and
+        // parsing the token back must select it. A rename silently falls
+        // back to defaults for existing config.ron files, so the literals
+        // are load-bearing. Default variants are included.
+        let d = AppSettings::default();
+        let cases: Vec<(&str, &str, AppSettings)> = vec![
+            ("appearance", "dark", AppSettings { appearance: Appearance::Dark, ..d.clone() }),
+            ("appearance", "light", AppSettings { appearance: Appearance::Light, ..d.clone() }),
+            ("appearance", "system", AppSettings { appearance: Appearance::System, ..d.clone() }),
+            ("palette", "dracula", AppSettings { palette: PaletteFamily::Dracula, ..d.clone() }),
+            ("palette", "solarized", AppSettings { palette: PaletteFamily::Solarized, ..d.clone() }),
+            ("palette", "nord", AppSettings { palette: PaletteFamily::Nord, ..d.clone() }),
+            ("palette", "system", AppSettings { palette: PaletteFamily::System, ..d.clone() }),
+            ("sort_mode", "alphabetical", AppSettings { sort_mode: SortMode::Alphabetical, ..d.clone() }),
+            ("sort_mode", "alphabetical_desc", AppSettings { sort_mode: SortMode::AlphabeticalDesc, ..d.clone() }),
+            ("sort_mode", "date_modified", AppSettings { sort_mode: SortMode::DateModified, ..d.clone() }),
+            ("sort_mode", "date_modified_oldest", AppSettings { sort_mode: SortMode::DateModifiedOldest, ..d.clone() }),
+            ("sort_mode", "file_size", AppSettings { sort_mode: SortMode::FileSize, ..d.clone() }),
+            ("sort_mode", "file_size_smallest", AppSettings { sort_mode: SortMode::FileSizeSmallest, ..d.clone() }),
+            ("zoom_reset", "always", AppSettings { zoom_reset: ZoomReset::Always, ..d.clone() }),
+            ("zoom_reset", "dimension_change", AppSettings { zoom_reset: ZoomReset::DimensionChange, ..d.clone() }),
+            ("zoom_reset", "never", AppSettings { zoom_reset: ZoomReset::Never, ..d.clone() }),
+            ("sidebar_side", "left", AppSettings { sidebar_side: crate::app::Side::Left, ..d.clone() }),
+            ("sidebar_side", "right", AppSettings { sidebar_side: crate::app::Side::Right, ..d.clone() }),
+            ("sidebar_align", "left", AppSettings { sidebar_align: crate::app::Side::Left, ..d.clone() }),
+            ("sidebar_align", "right", AppSettings { sidebar_align: crate::app::Side::Right, ..d.clone() }),
+            ("fit_mode", "dont_fit", AppSettings { fit_mode: FitMode::DontFit, ..d.clone() }),
+            ("fit_mode", "reduce_only", AppSettings { fit_mode: FitMode::ReduceOnly, ..d.clone() }),
+            ("fit_mode", "always_fit", AppSettings { fit_mode: FitMode::AlwaysFit, ..d.clone() }),
+            ("fit_window", "dont_fit", AppSettings { fit_window: FitWindow::DontFit, ..d.clone() }),
+            ("fit_window", "enlarge_if_smaller", AppSettings { fit_window: FitWindow::EnlargeIfSmaller, ..d.clone() }),
+            ("fit_window", "always_resize", AppSettings { fit_window: FitWindow::AlwaysResize, ..d }),
+        ];
+        for (field, token, settings) in cases {
+            let text = serialize_settings(&settings);
+            let line = format!("{field}: {token},");
+            assert!(
+                text.lines().any(|l| l.trim() == line),
+                "{field} should serialize as `{token}`, got:\n{text}"
+            );
+            let parsed = parse_config(&text);
+            assert_eq!(parsed, settings, "{field}: {token} must parse back");
         }
     }
 }

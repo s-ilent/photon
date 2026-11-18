@@ -1,5 +1,6 @@
 use crate::app::{
-    LoadRequest, LoadResult, PhotonApp, Priority, SortMode, StatusOverlay, WorkerMessage, ZoomReset,
+    DirWatchMessage, LoadRequest, LoadResult, PhotonApp, Priority, SortMode, StatusOverlay,
+    WorkerMessage, ZoomReset,
 };
 use crate::dir_walker;
 use eframe::egui;
@@ -26,6 +27,7 @@ impl PhotonApp {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.animation_in_flight.clear();
         self.animation_requested_through = 0;
+        self.animation_frame_frontier = 0;
         self.animation_ready.clear();
         self.animation_generation = self.animation_generation.wrapping_add(1);
         self.animation_pending_seek = None;
@@ -59,6 +61,10 @@ impl PhotonApp {
         });
         self.animation_in_flight.push_back((target, Instant::now()));
         self.animation_requested_through = self.animation_requested_through.max(target);
+        // Monotonic per target (reset in cancel_streams, not on a seek or
+        // loop restart): the sidebar's card list grows with it and never
+        // shrinks when a seek drops cached frames.
+        self.animation_frame_frontier = self.animation_frame_frontier.max(target);
     }
 
     /// Keep up to `lookahead` frames requested ahead of the playhead, so the
@@ -510,6 +516,7 @@ impl PhotonApp {
             self.active_rgba = None;
             self.clear_edit_history();
             self.reset_animation();
+            self.reset_texture_sidebar();
         }
 
         if let Some(cached) = self.texture_cache.get(&path).cloned() {
@@ -642,6 +649,8 @@ impl PhotonApp {
                         self.pending_window_fit = true;
                         self.current_frame = 0;
                         self.current_layer = 0;
+                        self.current_mip = 0;
+                        self.current_page = None;
                         self.layers_are_cubemap = is_cubemap;
                         self.image_dimensions = Some((width, height));
                         self.is_loading = false;
@@ -771,6 +780,7 @@ impl PhotonApp {
     pub(crate) fn load_directory(&mut self, path: &Path) {
         // Clear any stale error from the previous folder before starting anew.
         self.error_overlay = None;
+        self.folder_emptied = false;
 
         // Drop all cached and displayed images; wgpu frees the GPU resources
         // when the last reference (including in-flight frames) is gone.
@@ -798,7 +808,7 @@ impl PhotonApp {
         // listings. Dropping `dir_watch_stop` (replaced here) stops any
         // previous watcher thread; the Debouncer lives in the thread, so its
         // drop unregisters the watch on exit.
-        let (watch_tx, watch_rx) = mpsc::channel();
+        let (watch_tx, watch_rx) = mpsc::channel::<DirWatchMessage>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         self.dir_watch_stop = Some(stop_tx);
         self.dir_watch_receiver = Some(watch_rx);
@@ -832,12 +842,25 @@ impl PhotonApp {
                     Ok(()) | Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
                     Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 }
+                // A deleted or renamed watched directory yields no walkable
+                // listing, and the debounced re-walk cannot tell that from an
+                // empty folder — stat the path every pass (≤ 250 ms). Once
+                // gone, report and stop: the watch is dead, so a folder
+                // recreated at the same path stays unseen until the user
+                // opens a folder again.
+                if !watch_dir.is_dir() {
+                    let _ = watch_tx.send(DirWatchMessage::Gone(watch_dir));
+                    break;
+                }
                 match event_rx.recv_timeout(std::time::Duration::from_millis(250)) {
                     Ok(Ok(_events)) => {
                         let files = dir_walker::DirWalker::new(&watch_dir)
                             .map(|w| w.files)
                             .unwrap_or_default();
-                        if watch_tx.send(files).is_err() {
+                        if watch_tx
+                            .send(DirWatchMessage::Listing(files))
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -912,15 +935,35 @@ impl PhotonApp {
         if self.is_loading_dir {
             return;
         }
-        let new_files = match self
+        let message = match self
             .dir_watch_receiver
             .as_ref()
             .and_then(|rx| rx.try_recv().ok())
         {
-            Some(files) => files,
+            Some(message) => message,
             None => return,
         };
-        self.apply_dir_refresh(new_files);
+        match message {
+            DirWatchMessage::Listing(files) => self.apply_dir_refresh(files),
+            DirWatchMessage::Gone(dir) => self.apply_watch_dir_gone(dir),
+        }
+    }
+
+    /// The watched directory vanished (deleted or renamed): the watcher
+    /// thread has already stopped, so drop its channels (the stop sender
+    /// going with them) and surface the state. The overlay follows the
+    /// `error_overlay` semantics — navigation, paste and a folder load clear
+    /// it — and a folder recreated at the same path stays gone-state until
+    /// the user opens a folder again.
+    fn apply_watch_dir_gone(&mut self, dir: PathBuf) {
+        self.dir_watch_receiver = None;
+        self.dir_watch_stop = None;
+        let name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| dir.to_string_lossy().to_string());
+        log::warn!("Watched directory {:?} is gone; watching stopped", dir);
+        self.error_overlay = Some(StatusOverlay::DirectoryGone(name));
     }
 
     /// Apply a watcher-produced directory listing while preserving the user's
@@ -939,6 +982,29 @@ impl PhotonApp {
             new_files.len(),
             self.images.len()
         );
+        if new_files.is_empty() {
+            // The open folder emptied: nothing is left to display. Drop the
+            // displayed state (and the now-stale cache) so the empty-state
+            // overlay — with its Open Folder affordance — replaces the ghost
+            // of the deleted image. The watcher stays live: re-added files
+            // arrive as a normal refresh.
+            self.images = Vec::new();
+            self.cancel_streams();
+            self.reset_animation();
+            self.texture_cache.clear();
+            self.displayed_image = None;
+            self.image_dimensions = None;
+            self.active_rgba = None;
+            self.target_path = None;
+            self.current_mtime = None;
+            self.is_pasted = false;
+            self.is_loading = false;
+            self.current_index = 0;
+            // The next empty-state overlay is the emptied-folder one: it
+            // carries the Open folder… affordance.
+            self.folder_emptied = true;
+            return;
+        }
         let current = self.images.get(self.current_index).cloned();
         self.images = new_files;
         // Park current_index on the displayed path so the sort below
@@ -1372,13 +1438,14 @@ fn open_animation_session(
     true
 }
 
-/// Whether this extension routes to the animation worker.
+/// Whether this file routes to the animation worker: its sniffed content can
+/// carry animation (GIF, APNG/PNG, animated WebP), whatever the extension says.
+/// A still's real format never gets here, and a renamed GIF does.
 fn animation_path(path: &Path) -> bool {
-    let extension = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase());
-    matches!(extension.as_deref(), Some("gif" | "apng" | "webp" | "png"))
+    matches!(
+        crate::image_loader::sniff_format(path),
+        Some(::image::ImageFormat::Gif | ::image::ImageFormat::Png | ::image::ImageFormat::WebP)
+    )
 }
 
 #[cfg(test)]
@@ -1561,6 +1628,85 @@ mod tests {
         assert_eq!(app.images[app.current_index], PathBuf::from("c.png"));
         assert_eq!(app.target_path, Some(PathBuf::from("c.png")));
         assert!(app.is_loading);
+    }
+
+    #[test]
+    fn dir_refresh_to_empty_clears_the_display_for_the_empty_state() {
+        let mut app = cached_app(&[("a.png", 10, 10), ("b.png", 10, 10)]);
+        app.current_index = 1;
+        app.request_current();
+        assert!(app.displayed_image.is_some());
+
+        // Every supported file is deleted externally.
+        app.apply_dir_refresh(Vec::new());
+
+        assert!(app.images.is_empty());
+        assert!(app.displayed_image.is_none());
+        assert!(app.target_path.is_none());
+        assert!(app.active_rgba.is_none());
+        assert!(app.texture_cache.is_empty());
+        assert!(!app.is_loading);
+        assert!(!app.is_pasted);
+        // The empty state, not an error.
+        assert!(app.error_overlay.is_none());
+    }
+
+    #[test]
+    fn watch_gone_sets_overlay_and_stops_the_watcher() {
+        let mut app = PhotonApp::new();
+        let (tx, rx) = mpsc::channel();
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        app.dir_watch_receiver = Some(rx);
+        app.dir_watch_stop = Some(stop_tx);
+
+        tx.send(DirWatchMessage::Gone(PathBuf::from("pictures/vanished")))
+            .expect("send");
+        app.check_dir_watch();
+
+        assert_eq!(
+            app.error_overlay,
+            Some(StatusOverlay::DirectoryGone("vanished".to_string()))
+        );
+        // The watcher channels are dropped: the thread sees a disconnected
+        // stop sender and the receiver can no longer produce refreshes.
+        assert!(app.dir_watch_receiver.is_none());
+        assert!(app.dir_watch_stop.is_none());
+        assert!(matches!(
+            stop_rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn watch_listing_still_applies_refreshes() {
+        let mut app = cached_app(&[("a.png", 10, 10)]);
+        let (tx, rx) = mpsc::channel();
+        app.dir_watch_receiver = Some(rx);
+
+        tx.send(DirWatchMessage::Listing(vec![
+            PathBuf::from("a.png"),
+            PathBuf::from("b.png"),
+        ]))
+        .expect("send");
+        app.check_dir_watch();
+
+        assert_eq!(app.images.len(), 2);
+        assert!(app.dir_watch_receiver.is_some());
+    }
+
+    #[test]
+    fn opening_a_folder_clears_the_gone_overlay() {
+        let mut app = PhotonApp::new();
+        app.error_overlay = Some(StatusOverlay::DirectoryGone("old".to_string()));
+        app.is_loading_dir = true;
+        let (tx, rx) = mpsc::channel();
+        tx.send(vec![PathBuf::from("new.png")]).expect("send");
+        app.dir_load_receiver = Some(rx);
+
+        app.check_dir_load_complete();
+
+        assert!(app.error_overlay.is_none());
+        assert_eq!(app.images, vec![PathBuf::from("new.png")]);
     }
 
     #[test]
@@ -1752,11 +1898,32 @@ mod tests {
 
     #[test]
     fn cached_first_frames_start_the_animation_on_the_animation_queue() {
+        // The routing gate sniffs the file, so a real animation must exist.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("a.gif");
+        {
+            use ::image::codecs::gif::GifEncoder;
+            use ::image::{Delay, Frame as ImageFrame, RgbaImage};
+            let mut gif = Vec::new();
+            let frames = [[255u8, 0, 0, 255], [0, 255, 0, 255]].map(|color| {
+                ImageFrame::from_parts(
+                    RgbaImage::from_pixel(2, 2, ::image::Rgba(color)),
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(40, 1),
+                )
+            });
+            GifEncoder::new(&mut gif)
+                .encode_frames(frames)
+                .expect("encode gif");
+            std::fs::write(&path, gif).expect("write");
+        }
+
         let mut app = PhotonApp::new();
         app.settings.scale_to_fit = false;
         app.texture_cache
-            .put(PathBuf::from("a.gif"), incomplete_frame_image(0));
-        app.images = vec![PathBuf::from("a.gif")];
+            .put(path.clone(), incomplete_frame_image(0));
+        app.images = vec![path];
         let (tx, rx) = std::sync::mpsc::channel();
         app.animation_sender = Some(tx);
 
@@ -1791,5 +1958,46 @@ mod tests {
 
         assert_eq!(app.animation_total, Some(480));
         assert!(app.animation_in_flight.is_empty());
+    }
+
+    /// The animation-worker gate follows the sniffed content, not the
+    /// extension: a renamed GIF routes there, JPEG content does not.
+    #[test]
+    fn animation_path_follows_sniffed_content() {
+        use ::image::codecs::gif::GifEncoder;
+        use ::image::codecs::jpeg::JpegEncoder;
+        use ::image::{Delay, ExtendedColorType, Frame as ImageFrame, ImageEncoder, RgbaImage};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let path = dir.path().join("anim.jpg");
+        let mut gif = Vec::new();
+        let frames = [[255, 0, 0, 255], [0, 255, 0, 255]].map(|color| {
+            ImageFrame::from_parts(
+                RgbaImage::from_pixel(2, 2, ::image::Rgba(color)),
+                0,
+                0,
+                Delay::from_numer_denom_ms(40, 1),
+            )
+        });
+        GifEncoder::new(&mut gif)
+            .encode_frames(frames)
+            .expect("encode gif");
+        std::fs::write(&path, gif).expect("write");
+        assert!(
+            animation_path(&path),
+            "renamed GIF routes to the animation worker"
+        );
+
+        let path = dir.path().join("photo.png");
+        let mut jpeg = Vec::new();
+        JpegEncoder::new(&mut jpeg)
+            .write_image(&[9, 8, 7], 1, 1, ExtendedColorType::Rgb8)
+            .expect("encode jpeg");
+        std::fs::write(&path, jpeg).expect("write");
+        assert!(
+            !animation_path(&path),
+            "JPEG content routes to the loader queue"
+        );
     }
 }

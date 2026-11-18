@@ -1,7 +1,7 @@
 use eframe::egui;
 use egui_wgpu::RenderState;
 use lru::LruCache;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -54,8 +54,12 @@ pub(crate) mod settings;
 // Fluent icon glyphs by catalog name — the verified name→shape mapping.
 pub(crate) mod icons;
 // Live OS theme reading behind the System palette family and the UI font
-// (native-theme platform readers).
-mod system_theme;
+// (native-theme platform readers), plus the XDG portal dark/light fallback
+// for Linux, where winit reports no theme.
+pub(crate) mod system_theme;
+// Texture inspection sidebar (cards for frames/faces/layers/mips/pages) —
+// state, header probe and the thumbnail/display worker.
+pub(crate) mod texture_sidebar;
 // Named palette tokens + theme setup. UI modules read the active palette
 // through `theme::palette(ctx)`.
 pub(crate) mod theme;
@@ -137,9 +141,27 @@ pub enum LoadResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StatusOverlay {
     NoImages,
+    /// A watched folder emptied under the user; unlike the startup empty
+    /// state it offers the Open folder… affordance.
+    FolderEmpty,
     Loading(String),
     Error(String),
     UnsupportedFormat(String),
+    /// The watched directory was deleted or renamed; carries the folder's
+    /// name. Follows the error-overlay semantics — cleared on navigation,
+    /// paste and folder load — but while it shows, a folder recreated at the
+    /// same path stays unseen: the watcher stopped when the directory vanished.
+    DirectoryGone(String),
+}
+
+/// Message from the directory watcher thread (see `load_directory`).
+pub(crate) enum DirWatchMessage {
+    /// A refreshed listing of the watched directory's supported files.
+    Listing(Vec<PathBuf>),
+    /// The watched directory no longer exists (deleted or renamed). The
+    /// watcher thread stops after sending this; the path is the vanished
+    /// folder.
+    Gone(PathBuf),
 }
 
 /// Transient bottom-bar feedback for the background save encoder.
@@ -289,7 +311,7 @@ pub struct HoveredPixel {
 }
 
 /// Labels for cubemap faces in DirectX file order (+X, -X, +Y, -Y, +Z, -Z).
-const CUBEMAP_FACE_LABELS: [&str; 6] = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"];
+pub(crate) const CUBEMAP_FACE_LABELS: [&str; 6] = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"];
 
 /// Mouse modes that change how input is interpreted
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -343,10 +365,27 @@ pub struct PhotonApp {
     pub(crate) zoom: f32,
     pub(crate) pan: egui::Vec2,
     /// Non-canvas chrome (menu bar, toolbar, info bar, sidebar) in points, as
-    /// measured by the last canvas frame: viewport size minus canvas rect.
-    /// Zero before the first canvas frame; window fit then sizes to the raw
-    /// image.
+    /// measured each frame in `main.rs`: viewport size minus the central
+    /// panel's canvas rect. Zero before the first frame; window fit then
+    /// sizes to the raw image.
     pub(crate) chrome: egui::Vec2,
+    /// Derived minimum inner window size (Roadmap §3): the collapsed toolbar's
+    /// measured width and the chrome height. Recomputed each frame by
+    /// `update_min_window`, which pushes it to the OS when it changes and
+    /// feeds the `AlwaysResize` fit floor.
+    pub(crate) min_window: egui::Vec2,
+    /// Last minimum sent to the OS as `MinInnerSize`, so the command is only
+    /// sent when the derived minimum actually changes.
+    pub(crate) pushed_min_window: egui::Vec2,
+    /// Toolbar buttons hidden by overflow, counted in `HIDE_ORDER` order
+    /// (`ui/toolbar.rs`). Not persisted; recomputed from the laid-out width.
+    pub(crate) toolbar_hidden: usize,
+    /// Last drawn width of each `HIDE_ORDER` button, for the reveal check on
+    /// currently hidden buttons.
+    pub(crate) toolbar_hidden_widths: Vec<f32>,
+    /// Measured minimum toolbar width: the fully collapsed row plus panel
+    /// margins. Zero before the first toolbar frame.
+    pub(crate) toolbar_min_width: f32,
     pub(crate) selection_image_rect: Option<egui::Rect>,
     pub(crate) selection_start: Option<egui::Pos2>,
     pub(crate) mode: MouseMode,
@@ -367,12 +406,16 @@ pub struct PhotonApp {
     /// Last live OS theme read (System palette family + UI font). Refreshed
     /// at startup and on OS theme flips, not per frame.
     pub(crate) system_theme: system_theme::SystemTheme,
+    /// The XDG portal's dark/light report (Linux); fills in where winit
+    /// reports nothing. Drained from `portal_theme_rx` each frame.
+    pub(crate) portal_system_theme: Option<egui::Theme>,
+    pub(crate) portal_theme_rx: Option<std::sync::mpsc::Receiver<Option<egui::Theme>>>,
     pub(crate) settings_open: bool,
     pub(crate) is_pasted: bool,
     pub(crate) needs_fit: bool,
     pub(crate) dir_load_receiver: Option<Receiver<Vec<PathBuf>>>,
     /// Watcher-produced refreshed listings for the open directory.
-    pub(crate) dir_watch_receiver: Option<Receiver<Vec<PathBuf>>>,
+    pub(crate) dir_watch_receiver: Option<Receiver<DirWatchMessage>>,
     /// Dropping this sender stops the directory watcher thread. Replaced on
     /// every `load_directory` so only the newest directory is watched.
     pub(crate) dir_watch_stop: Option<Sender<()>>,
@@ -395,6 +438,15 @@ pub struct PhotonApp {
     pub(crate) animation_in_flight: VecDeque<(usize, Instant)>,
     /// Highest frame index requested; the next request continues from here.
     pub(crate) animation_requested_through: usize,
+    /// Highest frame index ever requested for the current target; a seek
+    /// rewinds `animation_requested_through` (the lookahead restarts behind
+    /// the frontier) but never this, so the texture sidebar's frame cards do
+    /// not vanish when a seek drops cached frames.
+    pub(crate) animation_frame_frontier: usize,
+    /// A watched folder emptied under the user; the empty-state overlay then
+    /// offers the Open folder… affordance. The startup no-folder state does
+    /// not. Cleared when a folder load starts.
+    pub(crate) folder_emptied: bool,
     /// Decoded-but-not-yet-displayed successors, in index order.
     pub(crate) animation_ready: VecDeque<AnimationReadyFrame>,
     /// Smoothed request→arrival latency: how long one frame takes to decode
@@ -482,6 +534,27 @@ pub struct PhotonApp {
     /// `--save` target from the command line, written once `cli_ops` have
     /// applied.
     pub(crate) cli_save_to: Option<PathBuf>,
+    /// Whether the texture inspection sidebar is shown (toggled by command).
+    pub(crate) texture_sidebar_open: bool,
+    /// Requests to the sidebar worker (thumbnails + mip/page display decodes).
+    pub(crate) thumb_sender: Option<Sender<texture_sidebar::SidebarRequest>>,
+    /// Results from the sidebar worker.
+    pub(crate) thumb_receiver: Option<Receiver<texture_sidebar::SidebarResult>>,
+    /// Thumbnail buffer, keyed per sub-image; never the canvas texture cache.
+    pub(crate) thumb_cache: LruCache<texture_sidebar::ThumbKey, texture_sidebar::ThumbState>,
+    /// Thumbnails the worker is currently decoding.
+    pub(crate) thumb_in_flight: HashSet<texture_sidebar::ThumbKey>,
+    /// Unanswered mip/page display decode, as `(kind, index)`.
+    pub(crate) display_request: Option<(texture_sidebar::SubImageKind, usize)>,
+    /// Mipmap level shown in the canvas (0 = the native display).
+    pub(crate) current_mip: usize,
+    /// ICO/cursor page shown in the canvas; `None` = the decoder's default
+    /// (best) entry, `Some(i)` = the explicitly selected page.
+    pub(crate) current_page: Option<usize>,
+    /// Probed sub-image structure (DDS mips, ICO pages) of the current target.
+    pub(crate) subimage_info: Option<(PathBuf, texture_sidebar::SubimageInfo)>,
+    /// The header probe still in flight for the current target.
+    pub(crate) subimage_probe: Option<(PathBuf, Receiver<texture_sidebar::SubimageInfo>)>,
 }
 
 impl PhotonApp {
@@ -505,6 +578,11 @@ impl PhotonApp {
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             chrome: egui::Vec2::ZERO,
+            min_window: egui::Vec2::ZERO,
+            pushed_min_window: egui::Vec2::ZERO,
+            toolbar_hidden: 0,
+            toolbar_hidden_widths: vec![0.0; crate::ui::toolbar::HIDE_ORDER.len()],
+            toolbar_min_width: 0.0,
             selection_image_rect: None,
             selection_start: None,
             mode: MouseMode::Browse,
@@ -518,6 +596,8 @@ impl PhotonApp {
             last_font_size: 16.0,
             last_system_theme: None,
             system_theme: system_theme::SystemTheme::read(),
+            portal_system_theme: None,
+            portal_theme_rx: None,
             settings_open: false,
             is_pasted: false,
             needs_fit: false,
@@ -533,6 +613,8 @@ impl PhotonApp {
             animation_loops_done: 0,
             animation_in_flight: VecDeque::new(),
             animation_requested_through: 0,
+            animation_frame_frontier: 0,
+            folder_emptied: false,
             animation_ready: VecDeque::new(),
             animation_decode_ewma: None,
             animation_lookahead: 1,
@@ -570,6 +652,18 @@ impl PhotonApp {
             binding_capture: None,
             cli_ops: None,
             cli_save_to: None,
+            texture_sidebar_open: false,
+            thumb_sender: None,
+            thumb_receiver: None,
+            thumb_cache: LruCache::new(
+                NonZeroUsize::new(texture_sidebar::THUMB_CACHE_CAP).unwrap(),
+            ),
+            thumb_in_flight: HashSet::new(),
+            display_request: None,
+            current_mip: 0,
+            current_page: None,
+            subimage_info: None,
+            subimage_probe: None,
         }
     }
 
@@ -671,6 +765,14 @@ impl PhotonApp {
 
         if let Some(path) = file {
             self.open_path(path);
+        }
+    }
+
+    /// Pick a folder through the directory picker and open it. Also the
+    /// empty-state overlay's affordance.
+    pub(crate) fn open_folder(&mut self) {
+        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+            self.open_path(dir);
         }
     }
 

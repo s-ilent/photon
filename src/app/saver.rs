@@ -134,13 +134,24 @@ impl PhotonApp {
             .then(|| self.images.get(self.current_index).cloned())
             .flatten();
         // Saving an animation writes the displayed frame only; say so instead
-        // of silently flattening.
+        // of silently flattening. A mip level or ICO page picked in the
+        // texture sidebar is saved as shown too, with the same caveat.
         let frame_note = if self.is_animation() && self.frame_count() > 1 {
             format!(
                 " (frame {} of {})",
                 self.current_frame + 1,
                 self.frame_count()
             )
+        } else if self.current_mip > 0 {
+            let total = self
+                .subimage_info
+                .as_ref()
+                .filter(|(path, _)| self.target_path.as_ref() == Some(path))
+                .and_then(|(_, info)| info.mips)
+                .unwrap_or(self.current_mip + 1);
+            format!(" (mipmap level {} of {})", self.current_mip, total)
+        } else if let Some(page) = self.current_page {
+            format!(" (page {})", page + 1)
         } else {
             String::new()
         };
@@ -276,7 +287,8 @@ mod tests {
 
     #[test]
     fn test_encode_to_path_jpeg_drops_alpha() {
-        // 1x1 RGBA with alpha 128; jpeg should still encode (alpha discarded)
+        // 1x1 RGBA with alpha 128; jpeg encodes and decodes back as opaque RGB
+        // with the pixel value preserved.
         let rgba: Vec<u8> = vec![255, 0, 0, 128];
         let dir = std::env::temp_dir();
         let path = dir.join("photon_saver_test_jpeg.jpg");
@@ -284,6 +296,13 @@ mod tests {
         let loaded = image::open(&path).expect("round-trip load should succeed");
         assert_eq!(loaded.width(), 1);
         assert_eq!(loaded.height(), 1);
+        let pixel = loaded.to_rgb8().into_raw();
+        // JPEG is lossy; the red survives within a small tolerance.
+        assert!(
+            pixel.iter().zip([255, 0, 0]).all(|(got, want)| {
+                (i32::from(*got) - i32::from(want)).abs() <= 2
+            })
+        );
         let _ = std::fs::remove_file(&path);
     }
 

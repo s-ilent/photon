@@ -18,6 +18,13 @@ pub(crate) const MAX_SCREEN_PX_PER_IMAGE_PX: f32 = 32.0;
 /// zoom, and the limit scales down with it rather than pinning at 10%.
 pub(crate) const MIN_FIT_FRACTION: f32 = 0.25;
 
+/// Minimum inner window size, shared by the native constraint and the
+/// fit-window floor. The derived minimum (collapsed toolbar width × measured
+/// chrome height) can go below this; the bars still need room for their own
+/// content — the percentage preset menu and fullscreen action fit at 640×480
+/// (UI-DESIGN §1).
+pub(crate) const MIN_WINDOW_SIZE: [f32; 2] = [640.0, 480.0];
+
 /// How an image is fitted to the available work area when it loads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,12 +52,11 @@ impl FitMode {
 ///
 /// The resize targets the image plus the non-canvas chrome (menu bar, toolbar,
 /// info bar, sidebar), so the resulting canvas shows the image at 100% (one
-/// image pixel per point). A window is resized only when that target fits the
-/// monitor on both axes ([`fit_window_target`]); an image taller or wider than
-/// the screen cannot be shown at 100%, so the window keeps its size and
-/// `FitMode` fits the image into the existing canvas (the default reduce-only
-/// shows the whole image). Every resize target is floored at
-/// [`MIN_WINDOW_SIZE`] and clamped to the monitor.
+/// image pixel per point). When that target exceeds the monitor on an axis the
+/// window still resizes, clamped to the monitor: it grows as far as the screen
+/// allows and [`FitMode`] fits the image to the clamped canvas (the default
+/// reduce-only shows the whole image). An `AlwaysResize` target is floored at
+/// the caller's minimum window size and clamped to the monitor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum FitWindow {
@@ -102,14 +108,10 @@ pub(crate) fn zoom_to_fill(available: egui::Vec2, image: egui::Vec2) -> f32 {
     (available.x / image.x).max(available.y / image.y)
 }
 
-/// Minimum inner window size, shared by native constraints and fit-window calculations.
-pub(crate) const MIN_WINDOW_SIZE: [f32; 2] = [640.0, 480.0];
-
 /// New window size when fitting it to `image`, per axis and independently.
 ///
-/// This is the sizing half of [`fit_window_target`]; callers that resize the OS
-/// window should use that gate instead, so an image too large for the monitor
-/// never triggers a resize.
+/// This is the sizing half of [`fit_window_target`]; callers that resize the
+/// OS window go through that function, which shares this one's clamping.
 ///
 /// `chrome` is the non-canvas area (viewport minus canvas) in points. The
 /// target is the image plus the chrome, so the canvas, not the window, ends
@@ -117,17 +119,20 @@ pub(crate) const MIN_WINDOW_SIZE: [f32; 2] = [640.0, 480.0];
 ///
 /// `DontFit` keeps `current_window`; `EnlargeIfSmaller` grows an axis only
 /// when the current canvas (window minus chrome) is smaller than the image on
-/// it; `AlwaysResize` always takes image plus chrome. Every resize target is
-/// floored at [`MIN_WINDOW_SIZE`] so a small image cannot collapse the chrome,
-/// then clamped to `monitor`, so a monitor below the floor still wins. A
-/// degenerate monitor axis (zero or negative) leaves that axis unclamped.
-/// Non-finite lengths collapse to zero rather than propagating; a non-finite
-/// chrome counts as zero.
+/// it; `AlwaysResize` always takes image plus chrome. An `AlwaysResize` target
+/// is floored at `min_window` — the caller's derived minimum (the collapsed
+/// toolbar's width and the measured chrome height), so a tiny image cannot
+/// shrink the window to something unusable — then clamped to `monitor`, so a
+/// monitor below the floor still wins. `EnlargeIfSmaller` never shrinks and
+/// so needs no floor. A degenerate monitor axis (zero or negative) leaves
+/// that axis unclamped. Non-finite lengths collapse to zero rather than
+/// propagating; a non-finite chrome or minimum counts as zero.
 pub(crate) fn fit_window_size(
     image: egui::Vec2,
     current_window: egui::Vec2,
     chrome: egui::Vec2,
     monitor: egui::Vec2,
+    min_window: egui::Vec2,
     mode: FitWindow,
 ) -> egui::Vec2 {
     if mode == FitWindow::DontFit {
@@ -156,7 +161,12 @@ pub(crate) fn fit_window_size(
         }
         FitWindow::AlwaysResize => image + chrome,
     };
-    let (min_w, min_h) = (MIN_WINDOW_SIZE[0], MIN_WINDOW_SIZE[1]);
+    let (min_w, min_h) = match mode {
+        FitWindow::AlwaysResize => {
+            (sanitize_extent(min_window.x), sanitize_extent(min_window.y))
+        }
+        _ => (0.0, 0.0),
+    };
     egui::vec2(
         clamp_window_axis(target.x, monitor.x, min_w),
         clamp_window_axis(target.y, monitor.y, min_h),
@@ -166,22 +176,19 @@ pub(crate) fn fit_window_size(
 /// Target window size for showing `image` at 100%, or `None` when the window
 /// must not be resized.
 ///
-/// Returns `None` for [`FitWindow::DontFit`], and when the image plus `chrome`
-/// exceeds `monitor` on either axis: the image then cannot be shown at 100%
-/// anywhere on the screen, so a resize would not reach 100%. The caller fits
-/// the image to the canvas it already has (per [`FitMode`]) instead of
-/// stretching the window. A degenerate monitor or a non-finite image also
-/// yields `None`; a non-finite chrome counts as zero.
-///
-/// A `Some` target follows [`fit_window_size`]: `AlwaysResize` takes image plus
-/// chrome, `EnlargeIfSmaller` grows only the axes whose canvas is smaller than
-/// the image, and every target is floored at [`MIN_WINDOW_SIZE`] then clamped
-/// to the monitor.
+/// Returns `None` for [`FitWindow::DontFit`], a non-finite image, and a
+/// degenerate monitor. Otherwise the target is [`fit_window_size`]'s output:
+/// image plus chrome per the mode, floored at `min_window`, and clamped to
+/// the monitor. An image larger than the monitor therefore still
+/// resizes the window — as far as the screen allows on the overflowing axis —
+/// and the caller fits the image to the clamped canvas per [`FitMode`] (the
+/// default reduce-only shows the whole image).
 pub(crate) fn fit_window_target(
     image: egui::Vec2,
     current_window: egui::Vec2,
     chrome: egui::Vec2,
     monitor: egui::Vec2,
+    min_window: egui::Vec2,
     mode: FitWindow,
 ) -> Option<egui::Vec2> {
     if mode == FitWindow::DontFit {
@@ -194,15 +201,12 @@ pub(crate) fn fit_window_target(
         return None;
     }
     let chrome = egui::vec2(sanitize_extent(chrome.x), sanitize_extent(chrome.y));
-    let needed = image + chrome;
-    if needed.x > monitor.x || needed.y > monitor.y {
-        return None;
-    }
     Some(fit_window_size(
         image,
         current_window,
         chrome,
         monitor,
+        min_window,
         mode,
     ))
 }
@@ -426,7 +430,11 @@ impl ZoomLock {
 
     /// The zoom to use: the held value while locked, else `next_zoom`.
     pub(crate) fn apply(&self, next_zoom: f32) -> f32 {
-        if self.locked { self.zoom } else { next_zoom }
+        if self.locked {
+            self.zoom
+        } else {
+            next_zoom
+        }
     }
 }
 
@@ -442,6 +450,28 @@ mod tests {
 
     fn v(x: f32, y: f32) -> egui::Vec2 {
         egui::vec2(x, y)
+    }
+
+    /// The pure sizing calls with a 320x240 minimum window, the floor the
+    /// tests were written against.
+    fn fit_size(
+        image: egui::Vec2,
+        current_window: egui::Vec2,
+        chrome: egui::Vec2,
+        monitor: egui::Vec2,
+        mode: FitWindow,
+    ) -> egui::Vec2 {
+        fit_window_size(image, current_window, chrome, monitor, v(320.0, 240.0), mode)
+    }
+
+    fn fit_target(
+        image: egui::Vec2,
+        current_window: egui::Vec2,
+        chrome: egui::Vec2,
+        monitor: egui::Vec2,
+        mode: FitWindow,
+    ) -> Option<egui::Vec2> {
+        fit_window_target(image, current_window, chrome, monitor, v(320.0, 240.0), mode)
     }
 
     #[test]
@@ -762,7 +792,7 @@ mod tests {
     #[test]
     fn fit_window_dont_fit_keeps_current_size() {
         // Chrome is ignored: DontFit never resizes.
-        let size = fit_window_size(
+        let size = fit_size(
             v(800.0, 600.0),
             v(400.0, 300.0),
             v(100.0, 50.0),
@@ -777,7 +807,7 @@ mod tests {
         // Canvas is 300x450 inside the 400x500 window (chrome 100x50).
         // Only x is smaller than the 800x300 image: x grows by chrome, y stays.
         assert_eq!(
-            fit_window_size(
+            fit_size(
                 v(800.0, 300.0),
                 v(400.0, 500.0),
                 v(100.0, 50.0),
@@ -786,23 +816,23 @@ mod tests {
             ),
             v(900.0, 500.0)
         );
-        // A sufficient canvas at or above the minimum stays unchanged.
+        // Canvas larger than the image on both axes: unchanged.
         assert_eq!(
-            fit_window_size(
+            fit_size(
                 v(200.0, 100.0),
-                v(800.0, 500.0),
+                v(400.0, 500.0),
                 v(100.0, 50.0),
                 v(1920.0, 1080.0),
                 FitWindow::EnlargeIfSmaller
             ),
-            v(800.0, 500.0)
+            v(400.0, 500.0)
         );
     }
 
     #[test]
     fn fit_window_always_resize_takes_image_plus_chrome() {
         assert_eq!(
-            fit_window_size(
+            fit_size(
                 v(800.0, 600.0),
                 v(400.0, 300.0),
                 v(100.0, 50.0),
@@ -816,7 +846,7 @@ mod tests {
     #[test]
     fn fit_window_clamps_to_monitor() {
         assert_eq!(
-            fit_window_size(
+            fit_size(
                 v(4000.0, 2000.0),
                 v(400.0, 300.0),
                 v(100.0, 50.0),
@@ -829,20 +859,20 @@ mod tests {
 
     #[test]
     fn fit_window_floors_tiny_images() {
-        // 100x100 + 50x50 chrome = 150x150, raised to the 640x480 floor.
+        // 100x100 + 50x50 chrome = 150x150, raised to the 320x240 floor.
         assert_eq!(
-            fit_window_size(
+            fit_size(
                 v(100.0, 100.0),
                 v(400.0, 300.0),
                 v(50.0, 50.0),
                 v(1920.0, 1080.0),
                 FitWindow::AlwaysResize
             ),
-            v(640.0, 480.0)
+            v(320.0, 240.0)
         );
         // The monitor wins over the floor.
         assert_eq!(
-            fit_window_size(
+            fit_size(
                 v(100.0, 100.0),
                 v(400.0, 300.0),
                 v(50.0, 50.0),
@@ -851,44 +881,109 @@ mod tests {
             ),
             v(200.0, 100.0)
         );
-        // The shared minimum also applies when EnlargeIfSmaller's current window
-        // is already large enough for the image.
+        // EnlargeIfSmaller never shrinks, so it has no floor: a window that
+        // already fits the image is left alone even below 320x240.
         assert_eq!(
-            fit_window_size(
+            fit_size(
                 v(100.0, 100.0),
                 v(300.0, 200.0),
                 v(20.0, 20.0),
                 v(1920.0, 1080.0),
                 FitWindow::EnlargeIfSmaller
             ),
-            v(640.0, 480.0)
+            v(300.0, 200.0)
         );
-        // When image + chrome exceeds the floor, it grows to that target.
+        // When it does grow, it grows to image + chrome only.
         assert_eq!(
-            fit_window_size(
-                v(800.0, 600.0),
+            fit_size(
+                v(100.0, 100.0),
                 v(100.0, 100.0),
                 v(20.0, 20.0),
                 v(1920.0, 1080.0),
                 FitWindow::EnlargeIfSmaller
             ),
-            v(820.0, 620.0)
+            v(120.0, 120.0)
+        );
+    }
+
+    #[test]
+    fn fit_window_floor_comes_from_the_min_window_parameter() {
+        // 100x100 + 50x50 chrome = 150x150: x raised to the 400 floor, y
+        // already above the 100 floor.
+        assert_eq!(
+            fit_window_size(
+                v(100.0, 100.0),
+                v(400.0, 300.0),
+                v(50.0, 50.0),
+                v(1920.0, 1080.0),
+                v(400.0, 100.0),
+                FitWindow::AlwaysResize
+            ),
+            v(400.0, 150.0)
+        );
+        // The floor flows through fit_window_target too.
+        assert_eq!(
+            fit_window_target(
+                v(100.0, 100.0),
+                v(400.0, 300.0),
+                v(50.0, 50.0),
+                v(1920.0, 1080.0),
+                v(400.0, 100.0),
+                FitWindow::AlwaysResize
+            ),
+            Some(v(400.0, 150.0))
+        );
+        // The monitor wins over the parameter floor.
+        assert_eq!(
+            fit_window_size(
+                v(100.0, 100.0),
+                v(400.0, 300.0),
+                v(50.0, 50.0),
+                v(200.0, 100.0),
+                v(400.0, 100.0),
+                FitWindow::AlwaysResize
+            ),
+            v(200.0, 100.0)
+        );
+        // EnlargeIfSmaller never shrinks, so the floor does not apply.
+        assert_eq!(
+            fit_window_size(
+                v(100.0, 100.0),
+                v(150.0, 150.0),
+                v(20.0, 20.0),
+                v(1920.0, 1080.0),
+                v(400.0, 300.0),
+                FitWindow::EnlargeIfSmaller
+            ),
+            v(150.0, 150.0)
+        );
+        // A non-finite minimum counts as zero (no floor).
+        assert_eq!(
+            fit_window_size(
+                v(100.0, 100.0),
+                v(400.0, 300.0),
+                v(50.0, 50.0),
+                v(1920.0, 1080.0),
+                v(f32::NAN, f32::INFINITY),
+                FitWindow::AlwaysResize
+            ),
+            v(150.0, 150.0)
         );
     }
 
     #[test]
     fn fit_window_guards_degenerate_sizes() {
         // Zero image: the target is the chrome, raised to the floor.
-        let size = fit_window_size(
+        let size = fit_size(
             v(0.0, 0.0),
             v(400.0, 300.0),
             v(0.0, 0.0),
             v(1920.0, 1080.0),
             FitWindow::AlwaysResize,
         );
-        assert_eq!(size, v(640.0, 480.0));
+        assert_eq!(size, v(320.0, 240.0));
         // Degenerate monitor axes leave the axis unclamped, never NaN.
-        let size = fit_window_size(
+        let size = fit_size(
             v(800.0, 600.0),
             v(400.0, 300.0),
             v(0.0, 0.0),
@@ -898,7 +993,7 @@ mod tests {
         assert_eq!(size, v(800.0, 600.0));
         assert!(size.x.is_finite() && size.y.is_finite());
         // Non-finite target collapses to zero; the other axis is unaffected.
-        let size = fit_window_size(
+        let size = fit_size(
             v(f32::INFINITY, 600.0),
             v(400.0, 300.0),
             v(0.0, 0.0),
@@ -907,7 +1002,7 @@ mod tests {
         );
         assert_eq!(size, v(0.0, 600.0));
         // Non-finite chrome counts as zero.
-        let size = fit_window_size(
+        let size = fit_size(
             v(800.0, 600.0),
             v(400.0, 300.0),
             v(f32::NAN, f32::INFINITY),
@@ -918,41 +1013,42 @@ mod tests {
     }
 
     #[test]
-    fn fit_window_target_refuses_an_image_too_tall_for_the_monitor() {
-        // 1000x1200 plus chrome exceeds 1080 vertically but fits 1920
-        // horizontally.
+    fn fit_window_target_clamps_a_too_tall_image_to_the_monitor() {
+        // 1000x1200 plus chrome is 1100x1250: over 1080 vertically, under 1920
+        // horizontally. The window grows to the monitor height and keeps the
+        // fitting width.
         assert_eq!(
-            fit_window_target(
+            fit_target(
                 v(1000.0, 1200.0),
                 v(800.0, 600.0),
                 v(100.0, 50.0),
                 v(1920.0, 1080.0),
                 FitWindow::AlwaysResize
             ),
-            None
+            Some(v(1100.0, 1080.0))
         );
     }
 
     #[test]
-    fn fit_window_target_refuses_an_image_too_wide_for_the_monitor() {
-        // 2000x600 plus chrome is over 1920 horizontally but under 1080
+    fn fit_window_target_clamps_a_too_wide_image_to_the_monitor() {
+        // 2000x600 plus chrome is 2100x650: over 1920 horizontally, under 1080
         // vertically.
         assert_eq!(
-            fit_window_target(
+            fit_target(
                 v(2000.0, 600.0),
                 v(800.0, 600.0),
                 v(100.0, 50.0),
                 v(1920.0, 1080.0),
                 FitWindow::AlwaysResize
             ),
-            None
+            Some(v(1920.0, 650.0))
         );
     }
 
     #[test]
     fn fit_window_target_sizes_a_fitting_image() {
         assert_eq!(
-            fit_window_target(
+            fit_target(
                 v(800.0, 600.0),
                 v(400.0, 300.0),
                 v(100.0, 50.0),
@@ -967,7 +1063,7 @@ mod tests {
     fn fit_window_target_admits_an_exactly_monitor_sized_target() {
         // Image plus chrome equals the monitor on both axes.
         assert_eq!(
-            fit_window_target(
+            fit_target(
                 v(1820.0, 1030.0),
                 v(400.0, 300.0),
                 v(100.0, 50.0),
@@ -980,23 +1076,23 @@ mod tests {
 
     #[test]
     fn fit_window_target_enlarge_keeps_a_sufficient_canvas() {
-        // The 700x450 canvas already holds the 200x100 image: no growth.
+        // The 300x450 canvas already holds the 200x100 image: no growth.
         assert_eq!(
-            fit_window_target(
+            fit_target(
                 v(200.0, 100.0),
-                v(800.0, 500.0),
+                v(400.0, 500.0),
                 v(100.0, 50.0),
                 v(1920.0, 1080.0),
                 FitWindow::EnlargeIfSmaller
             ),
-            Some(v(800.0, 500.0))
+            Some(v(400.0, 500.0))
         );
     }
 
     #[test]
     fn fit_window_target_dont_fit_is_none() {
         assert_eq!(
-            fit_window_target(
+            fit_target(
                 v(800.0, 600.0),
                 v(400.0, 300.0),
                 v(100.0, 50.0),
@@ -1009,16 +1105,16 @@ mod tests {
 
     #[test]
     fn fit_window_target_floors_a_tiny_fitting_image() {
-        // 100x100 + 50x50 chrome, raised to the 640x480 floor.
+        // 100x100 + 50x50 chrome, raised to the 320x240 floor.
         assert_eq!(
-            fit_window_target(
+            fit_target(
                 v(100.0, 100.0),
                 v(400.0, 300.0),
                 v(50.0, 50.0),
                 v(1920.0, 1080.0),
                 FitWindow::AlwaysResize
             ),
-            Some(v(640.0, 480.0))
+            Some(v(320.0, 240.0))
         );
     }
 
@@ -1029,7 +1125,7 @@ mod tests {
         let chrome = v(100.0, 50.0);
         // A non-finite image cannot be shown at 100%.
         assert_eq!(
-            fit_window_target(
+            fit_target(
                 v(f32::NAN, 600.0),
                 window,
                 chrome,
@@ -1039,7 +1135,7 @@ mod tests {
             None
         );
         assert_eq!(
-            fit_window_target(
+            fit_target(
                 v(800.0, f32::INFINITY),
                 window,
                 chrome,
@@ -1050,7 +1146,7 @@ mod tests {
         );
         // A degenerate monitor cannot establish that the image fits.
         assert_eq!(
-            fit_window_target(
+            fit_target(
                 v(800.0, 600.0),
                 window,
                 chrome,
@@ -1060,7 +1156,7 @@ mod tests {
             None
         );
         assert_eq!(
-            fit_window_target(
+            fit_target(
                 v(800.0, 600.0),
                 window,
                 chrome,
@@ -1071,7 +1167,7 @@ mod tests {
         );
         // A non-finite chrome counts as zero.
         assert_eq!(
-            fit_window_target(
+            fit_target(
                 v(800.0, 600.0),
                 window,
                 v(f32::NAN, f32::INFINITY),
@@ -1083,26 +1179,26 @@ mod tests {
     }
 
     #[test]
-    fn oversize_image_fits_the_current_canvas_without_a_resize() {
+    fn oversize_image_grows_to_the_monitor_and_shows_the_whole_image() {
         let image = v(800.0, 2400.0);
         let window = v(1200.0, 800.0);
         let chrome = v(200.0, 60.0);
         let monitor = v(1920.0, 1080.0);
-        assert_eq!(
-            fit_window_target(image, window, chrome, monitor, FitWindow::AlwaysResize),
-            None
-        );
-        // The no-resize path fits to the current canvas, not the monitor.
-        let canvas = canvas_for_window(window, chrome);
-        assert_eq!(canvas, v(1000.0, 740.0));
-        assert_eq!(fit_zoom(canvas, image, FitMode::ReduceOnly), 740.0 / 2400.0);
+        // The target is image + chrome (1000x2460), clamped to the monitor.
+        let target = fit_target(image, window, chrome, monitor, FitWindow::AlwaysResize);
+        assert_eq!(target, Some(v(1000.0, 1080.0)));
+        // The post-resize zoom is derived from the clamped canvas, so the
+        // reduce-only fit still shows the whole image.
+        let canvas = canvas_for_window(target.unwrap(), chrome);
+        assert_eq!(canvas, v(800.0, 1020.0));
+        assert_eq!(fit_zoom(canvas, image, FitMode::ReduceOnly), 1020.0 / 2400.0);
     }
 
     #[test]
     fn window_fit_canvas_is_the_image_at_the_target_size() {
         let image = v(800.0, 600.0);
         let chrome = v(120.0, 90.0);
-        let target = fit_window_size(
+        let target = fit_size(
             image,
             v(400.0, 300.0),
             chrome,
@@ -1121,7 +1217,7 @@ mod tests {
     fn window_fit_zoom_reduces_when_the_monitor_clamps_the_canvas() {
         let image = v(4000.0, 3000.0);
         let chrome = v(100.0, 100.0);
-        let target = fit_window_size(
+        let target = fit_size(
             image,
             v(400.0, 300.0),
             chrome,
@@ -1150,7 +1246,7 @@ mod tests {
     #[test]
     fn window_fit_centres_using_the_target_size() {
         let current = v(800.0, 600.0);
-        let target = fit_window_size(
+        let target = fit_size(
             v(1000.0, 700.0),
             current,
             v(100.0, 50.0),

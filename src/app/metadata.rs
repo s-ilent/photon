@@ -1028,6 +1028,33 @@ mod tests {
     }
 
     #[test]
+    fn non_tiff_exif_is_left_untouched() {
+        // No II/MM byte-order marker: sanitisation is skipped and the block
+        // passes through verbatim.
+        let block = b"not a tiff block at all".to_vec();
+        for format in [ImageFormat::Jpeg, ImageFormat::Png] {
+            assert_eq!(injected_exif(format, &block, 2, 2), block, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn png_injection_skips_a_non_png_or_idat_less_file() {
+        let blocks = fixture_blocks();
+        // No PNG signature: the input is returned untouched.
+        let mut not_png = plain_jpeg();
+        let before = not_png.clone();
+        inject(&mut not_png, ImageFormat::Png, &blocks, 1, 1);
+        assert_eq!(not_png, before);
+
+        // Signature but no IDAT: there is nothing to splice in front of.
+        let mut bare = PNG_SIGNATURE.to_vec();
+        bare.extend_from_slice(&png_chunk(b"IHDR", &[0u8; 13]));
+        let before = bare.clone();
+        inject(&mut bare, ImageFormat::Png, &blocks, 1, 1);
+        assert_eq!(bare, before);
+    }
+
+    #[test]
     fn unsupported_containers_are_left_byte_identical() {
         let mut bytes = b"not an image".to_vec();
         let before = bytes.clone();

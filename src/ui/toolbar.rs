@@ -16,6 +16,75 @@ enum ToolSlot {
     Separator,
 }
 
+/// Buttons hidden first when the toolbar runs out of width, in hide order.
+/// The essentials (Open, Save, previous/next, mouse mode) are never hidden;
+/// every command stays reachable through the menus, so hiding loses no
+/// function.
+pub(crate) const HIDE_ORDER: [Command; 11] = [
+    Command::SaveSelectionAs,
+    Command::OpenBatchConvert,
+    Command::ZoomActualSize,
+    Command::FitImage,
+    Command::ToggleSidebar,
+    Command::ToggleTextureSidebar,
+    Command::ToggleAlphaOpaque,
+    Command::ImageInformation,
+    Command::ToggleSettings,
+    Command::Copy,
+    Command::Paste,
+];
+
+/// Position of `command` in [`HIDE_ORDER`], or `None` when never hidden.
+fn hide_rank(command: Command) -> Option<usize> {
+    HIDE_ORDER.iter().position(|c| *c == command)
+}
+
+/// Whether `command` is hidden when `hidden_count` hide-order buttons are cut.
+fn hidden_at(hidden_count: usize, command: Command) -> bool {
+    hide_rank(command).is_some_and(|rank| rank < hidden_count)
+}
+
+/// Which left-cluster slots are drawn under `hidden_count`: buttons above the
+/// hide-order cut are skipped, a separator survives only when visible buttons
+/// exist on both sides of it, and consecutive surviving separators (their
+/// between-group buttons all hidden) collapse to one.
+fn left_slot_visibility(slots: &[ToolSlot], hidden_count: usize) -> Vec<bool> {
+    let button_visible =
+        |slot: &ToolSlot| matches!(slot, ToolSlot::Button(b) if !hidden_at(hidden_count, b.command));
+    let mut visible: Vec<bool> = Vec::with_capacity(slots.len());
+    for (i, slot) in slots.iter().enumerate() {
+        let draw = match slot {
+            ToolSlot::Button(_) => button_visible(slot),
+            ToolSlot::Separator => {
+                slots[..i].iter().any(&button_visible)
+                    && slots[i + 1..].iter().any(&button_visible)
+            }
+        };
+        visible.push(draw);
+    }
+    let mut after_separator = false;
+    for (slot, draw) in slots.iter().zip(&mut visible) {
+        match slot {
+            ToolSlot::Separator => {
+                // Consecutive surviving separators collapse to one: after a
+                // drawn separator, further separators stay hidden until a
+                // button draws.
+                if after_separator {
+                    *draw = false;
+                } else {
+                    after_separator = true;
+                }
+            }
+            ToolSlot::Button(_) => {
+                if *draw {
+                    after_separator = false;
+                }
+            }
+        }
+    }
+    visible
+}
+
 /// Right-hand buttons, in right-to-left display order.
 const TOOLS_RIGHT: [ToolButton; 2] = [
     ToolButton {
@@ -31,7 +100,7 @@ const TOOLS_RIGHT: [ToolButton; 2] = [
 ];
 
 /// Left-hand buttons, grouped by task and kept in display order.
-const TOOLS_LEFT: [ToolSlot; 16] = [
+const TOOLS_LEFT: [ToolSlot; 17] = [
     ToolSlot::Button(ToolButton {
         command: Command::Open,
         icon: "OpenFile",
@@ -71,6 +140,11 @@ const TOOLS_LEFT: [ToolSlot; 16] = [
         tooltip: "Toggle the file list",
     }),
     ToolSlot::Button(ToolButton {
+        command: Command::ToggleTextureSidebar,
+        icon: "FileLayers",
+        tooltip: "Toggle the texture sidebar",
+    }),
+    ToolSlot::Button(ToolButton {
         command: Command::PrevImage,
         icon: "ChevronLeft",
         tooltip: "Previous image",
@@ -101,7 +175,12 @@ const TOOLS_LEFT: [ToolSlot; 16] = [
 impl app::PhotonApp {
     /// One button: enable state from `command_enabled`, dispatch through
     /// `run_command`, tooltip with the binding-table shortcut hint.
-    fn toolbar_button(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, button: &ToolButton) {
+    fn toolbar_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        button: &ToolButton,
+    ) -> egui::Response {
         let tooltip = format!(
             "{}{}",
             button.tooltip,
@@ -114,6 +193,7 @@ impl app::PhotonApp {
         if enabled && response.clicked() {
             self.run_command(button.command, ctx);
         }
+        response
     }
 
     /// Top menu bar (File / Edit / Image / View), driven by the command
@@ -206,23 +286,104 @@ impl app::PhotonApp {
         // whether the Batch Convert window is currently open.
         self.check_batch_status(ctx);
 
+        let spacing = ui.spacing().item_spacing.x;
+        let hidden = self.toolbar_hidden;
+        // Remember the real width of each drawn hide-order button so the
+        // reveal check below can test a currently hidden one for fit.
+        let remember_width = |app: &mut Self, command: Command, width: f32| {
+            if let Some(rank) = hide_rank(command) {
+                app.toolbar_hidden_widths[rank] = width;
+            }
+        };
+
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(crate::ui::metrics::WINDOW_RESIZE_EDGE);
+            let mut open_w = 0.0;
+            let mut save_w = 0.0;
+            let mut prev_w = 0.0;
+            let mut next_w = 0.0;
             for button in &TOOLS_RIGHT {
-                self.toolbar_button(ui, ctx, button);
+                if hidden_at(hidden, button.command) {
+                    continue;
+                }
+                let response = self.toolbar_button(ui, ctx, button);
+                remember_width(self, button.command, response.rect.width());
             }
-            ui.separator();
+            let sep_w = ui.separator().rect.width();
+            // The mouse-mode control lives on the info bar, so the left cluster
+            // stops at the right cluster itself.
+            let boundary = ui.min_rect().left();
+
+            let left_slots = left_slot_visibility(&TOOLS_LEFT, hidden);
+            let left_edge = ui.max_rect().left();
+            let mut content_right = left_edge;
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add_space(crate::ui::metrics::WINDOW_RESIZE_EDGE);
-                for slot in &TOOLS_LEFT {
-                    match slot {
-                        ToolSlot::Separator => {
-                            ui.separator();
-                        }
-                        ToolSlot::Button(button) => self.toolbar_button(ui, ctx, button),
+                for (draw, slot) in left_slots.iter().zip(&TOOLS_LEFT) {
+                    if !draw {
+                        continue;
                     }
+                    let response = match slot {
+                        ToolSlot::Separator => ui.separator(),
+                        ToolSlot::Button(button) => {
+                            let response = self.toolbar_button(ui, ctx, button);
+                            remember_width(self, button.command, response.rect.width());
+                            match button.command {
+                                Command::Open => open_w = response.rect.width(),
+                                Command::SaveImageAs => save_w = response.rect.width(),
+                                Command::PrevImage => prev_w = response.rect.width(),
+                                Command::NextImage => next_w = response.rect.width(),
+                                _ => {}
+                            }
+                            response
+                        }
+                    };
+                    content_right = content_right.max(response.rect.right());
                 }
             });
+
+            // The left cluster must stop short of the right cluster. Overflow
+            // hides one more button (next frame); enough slack to fit the last
+            // hidden one — with hysteresis so the boundary cannot oscillate —
+            // brings it back.
+            let overflow = content_right - (boundary - spacing);
+            if overflow > 0.0 {
+                self.toolbar_hidden = (self.toolbar_hidden + 1).min(HIDE_ORDER.len());
+            } else if self.toolbar_hidden > 0 {
+                let next_width = self.toolbar_hidden_widths[self.toolbar_hidden - 1];
+                if -overflow > next_width + spacing + 2.0 {
+                    self.toolbar_hidden -= 1;
+                }
+            }
+
+            // The minimum window width is the fully collapsed row — the
+            // essential buttons, the cluster separator and the two resize-edge
+            // insets — measured from the slot table so a reorder cannot
+            // desync it. The OS min size and the fit floor derive from it
+            // (`update_min_window`).
+            let collapsed_slots = left_slot_visibility(&TOOLS_LEFT, HIDE_ORDER.len());
+            let essential_width = |command: Command| match command {
+                Command::Open => open_w,
+                Command::SaveImageAs => save_w,
+                Command::PrevImage => prev_w,
+                Command::NextImage => next_w,
+                _ => 0.0,
+            };
+            let mut collapsed = sep_w + 2.0 * crate::ui::metrics::WINDOW_RESIZE_EDGE;
+            let mut widgets = 1usize;
+            for (draw, slot) in collapsed_slots.iter().zip(&TOOLS_LEFT) {
+                if !*draw {
+                    continue;
+                }
+                collapsed += match slot {
+                    ToolSlot::Separator => sep_w,
+                    ToolSlot::Button(button) => essential_width(button.command),
+                };
+                widgets += 1;
+            }
+            collapsed += spacing * (widgets - 1) as f32;
+            let margin_x = left_edge - ui.ctx().viewport_rect().left();
+            self.toolbar_min_width = collapsed + margin_x * 2.0 + 1.0;
         });
     }
 }
@@ -253,6 +414,118 @@ fn switch_open_menu_on_hover(ctx: &egui::Context, titles: &[(egui::Id, egui::Rec
 mod tests {
     use super::*;
     use egui_kittest::kittest::Queryable as _;
+
+    /// TOOLS_LEFT slot indices of the drawn widgets under `hidden_count`.
+    fn drawn_slots(hidden_count: usize) -> Vec<usize> {
+        left_slot_visibility(&TOOLS_LEFT, hidden_count)
+            .into_iter()
+            .enumerate()
+            .filter(|(_, draw)| *draw)
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    #[test]
+    fn full_width_shows_every_left_slot() {
+        assert_eq!(drawn_slots(0), (0..TOOLS_LEFT.len()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn hide_order_positions_match_the_slot_tables() {
+        // Every hide-order command must sit in one of the two tables, so the
+        // cut actually removes a drawn button.
+        for command in HIDE_ORDER {
+            let in_tools_left = TOOLS_LEFT.iter().any(|slot| {
+                matches!(slot, ToolSlot::Button(b) if b.command == command)
+            });
+            let in_tools_right = TOOLS_RIGHT.iter().any(|b| b.command == command);
+            assert!(
+                in_tools_left || in_tools_right,
+                "{command:?} is in HIDE_ORDER but not on the toolbar"
+            );
+        }
+        // The essentials are never hidden.
+        for essential in [
+            Command::Open,
+            Command::SaveImageAs,
+            Command::PrevImage,
+            Command::NextImage,
+        ] {
+            assert_eq!(hide_rank(essential), None, "{essential:?} is essential");
+        }
+    }
+
+    #[test]
+    fn save_sits_beside_open() {
+        let commands: Vec<Option<Command>> = TOOLS_LEFT
+            .iter()
+            .map(|slot| match slot {
+                ToolSlot::Button(b) => Some(b.command),
+                ToolSlot::Separator => None,
+            })
+            .collect();
+        let open = commands.iter().position(|c| *c == Some(Command::Open));
+        let save = commands.iter().position(|c| *c == Some(Command::SaveImageAs));
+        assert_eq!(open.map(|i| i + 1), save, "Save directly follows Open");
+    }
+
+    #[test]
+    fn fully_collapsed_row_keeps_essentials_with_merged_separators() {
+        // [Open][Save][sep][Prev][Next]: the one separator between the
+        // file group and previous/next survives; every other separator is
+        // orphaned or collapses with its group.
+        assert_eq!(drawn_slots(HIDE_ORDER.len()), vec![0, 1, 2, 11, 12]);
+    }
+
+    #[test]
+    fn partially_collapsed_row_drops_only_orphaned_separators() {
+        // Everything hidden except Paste (rank 9): the row is
+        // [Open][Save][sep][Paste][sep][Prev][Next] — the clipboard group's
+        // separator survives between Save and Paste, the sidebar toggles'
+        // pair collapses to one before Previous, the trailing one goes.
+        assert_eq!(drawn_slots(9), vec![0, 1, 2, 3, 4, 5, 11, 12]);
+    }
+
+    /// The real toolbar in its top panel at a width that forces hiding.
+    #[test]
+    fn narrow_toolbar_hides_optionals_and_keeps_essentials() {
+        use egui_kittest::kittest::Queryable as _;
+        let mut app = app::PhotonApp::new();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(300.0, 60.0))
+            .with_context_setup(app::PhotonApp::load_custom_font)
+            .with_accessibility_check(false)
+            .build_ui(move |ui| {
+                let ctx = ui.ctx().clone();
+                egui::Panel::top("toolbar").show(ui, |ui| app.ui_toolbar(ui, &ctx));
+            });
+        // One button hides per frame; run until the collapse settles.
+        harness.run_steps(32);
+        for (icon, name) in [
+            (app::icons::text("OpenFile"), "Open"),
+            (app::icons::text("Save"), "Save"),
+            (app::icons::text("ChevronLeft"), "Previous"),
+            (app::icons::text("ChevronRight"), "Next"),
+        ] {
+            assert!(
+                harness.query_by_label(&icon).is_some(),
+                "{name} stays visible on a narrow toolbar"
+            );
+        }
+        for (icon, name) in [
+            (app::icons::text("Copy"), "Copy"),
+            (app::icons::text("FullScreen"), "Fit"),
+            (app::icons::text("OpenPane"), "Sidebar toggle"),
+            (app::icons::text("FileLayers"), "Texture sidebar toggle"),
+            (app::icons::text("Switch"), "Batch convert"),
+            (app::icons::text("Info"), "Image Information"),
+        ] {
+            assert!(
+                harness.query_by_label(&icon).is_none(),
+                "{name} is hidden on a narrow toolbar"
+            );
+        }
+    }
 
     /// Photon's real menu bar in the same top panel the app uses.
     fn menu_bar_harness() -> egui_kittest::Harness<'static> {

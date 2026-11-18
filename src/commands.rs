@@ -27,6 +27,7 @@ pub(crate) enum Command {
     PrevImage,
     ToggleFullscreen,
     ToggleSidebar,
+    ToggleTextureSidebar,
     FitImage,
     ZoomActualSize,
     /// Draw the image opaque, ignoring its alpha channel (View).
@@ -108,6 +109,7 @@ impl Command {
             | Command::PrevImage
             | Command::ToggleFullscreen
             | Command::ToggleSidebar
+            | Command::ToggleTextureSidebar
             | Command::FitImage
             | Command::ZoomActualSize
             | Command::ToggleAlphaOpaque
@@ -201,6 +203,7 @@ impl Command {
             Command::NextFrame,
             Command::CycleMouseMode,
             Command::ToggleSidebar,
+            Command::ToggleTextureSidebar,
             Command::ToggleFullscreen,
         ]
     }
@@ -222,6 +225,7 @@ impl Command {
             Command::ToggleFullscreen => "Toggle Fullscreen",
             Command::ToggleSidebar => "Toggle Sidebar",
             Command::ToggleAlphaOpaque => "Ignore Transparency",
+            Command::ToggleTextureSidebar => "Toggle Texture Sidebar",
             Command::FitImage => "Fit Image",
             Command::ZoomActualSize => "Actual Size",
             Command::PlayPauseAnimation => "Play/Pause Animation",
@@ -259,6 +263,7 @@ impl Command {
             Command::ToggleFullscreen => "fullscreen",
             Command::ToggleSidebar => "sidebar",
             Command::ToggleAlphaOpaque => "ignore-transparency",
+            Command::ToggleTextureSidebar => "texture-sidebar",
             Command::FitImage => "fit",
             Command::ZoomActualSize => "actual-size",
             Command::PlayPauseAnimation => "play-pause",
@@ -340,6 +345,10 @@ pub(crate) fn default_bindings() -> &'static [(Command, Option<egui::KeyboardSho
         (
             Command::ToggleFullscreen,
             Some(KeyboardShortcut::new(Modifiers::NONE, Key::F11)),
+        ),
+        (
+            Command::ToggleTextureSidebar,
+            Some(KeyboardShortcut::new(Modifiers::NONE, Key::T)),
         ),
         (
             Command::UndoEdit,
@@ -531,6 +540,7 @@ impl PhotonApp {
                     self.scroll_to_target = true;
                 }
             }
+            Command::ToggleTextureSidebar => self.texture_sidebar_open = !self.texture_sidebar_open,
             Command::FitImage => self.needs_fit = true,
             Command::ZoomActualSize => {
                 self.zoom = 1.0;
@@ -585,6 +595,9 @@ impl PhotonApp {
                 })
             }
             Command::SaveImageAs => has_image,
+            // Enable-not-hide: the toggle sits disabled while the displayed
+            // image has no sub-images.
+            Command::ToggleTextureSidebar => self.texture_sidebar_has_data(),
             Command::RotateLeft
             | Command::RotateRight
             | Command::Rotate180
@@ -880,6 +893,53 @@ mod tests {
         assert!(app.info_open);
         app.run_command(Command::ImageInformation, &ctx);
         assert!(!app.info_open);
+    }
+
+    /// T toggles the texture inspection sidebar (manual-only panel).
+    #[test]
+    fn texture_sidebar_command_toggles_the_panel() {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        let mut app = PhotonApp::new();
+        let ctx = egui::Context::default();
+        assert!(!app.texture_sidebar_open);
+        app.run_command(Command::ToggleTextureSidebar, &ctx);
+        assert!(app.texture_sidebar_open);
+        app.run_command(Command::ToggleTextureSidebar, &ctx);
+        assert!(!app.texture_sidebar_open);
+        // The default binding table carries T.
+        assert!(default_bindings().contains(&(
+            Command::ToggleTextureSidebar,
+            Some(KeyboardShortcut::new(Modifiers::NONE, Key::T)),
+        )));
+        // Enable-not-hide: the command sits disabled without data to show
+        // (no image), enabled once a sub-imaged image is displayed.
+        assert!(!app.command_enabled(Command::ToggleTextureSidebar));
+        app.displayed_image = Some(std::sync::Arc::new(crate::render::RenderImage {
+            width: 16,
+            height: 16,
+            is_cubemap: false,
+            color_space: crate::image_loader::ColorSpace::Srgb,
+            hdr: false,
+            has_profile: false,
+            icc_lut: None,
+            frames: (0..3)
+                .map(|_| {
+                    std::sync::Arc::new(crate::render::RenderFrame {
+                        layers: vec![crate::render::Layer { tiles: Vec::new() }],
+                        delay: Some(std::time::Duration::from_millis(50)),
+                    })
+                })
+                .collect(),
+            animation: Some(crate::image_loader::AnimationInfo {
+                loop_count: crate::image_loader::LoopCount::Infinite,
+                truncated: false,
+                incomplete: false,
+                streaming: false,
+                total_frames: Some(3),
+            }),
+            window_start: 0,
+        }));
+        assert!(app.command_enabled(Command::ToggleTextureSidebar));
     }
 
     #[test]

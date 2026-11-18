@@ -192,6 +192,14 @@ impl app::PhotonApp {
             crate::ui::widgets::settings_separator(ui);
             crate::ui::widgets::setting_row(
                 ui,
+                "Texture sidebar",
+                Some("Which edge the texture inspection panel docks to."),
+                crate::ui::metrics::CONTROL_COLUMN,
+                |ui| self.texture_sidebar_side_control(ui),
+            );
+            crate::ui::widgets::settings_separator(ui);
+            crate::ui::widgets::setting_row(
+                ui,
                 "Text alignment",
                 Some("Filename alignment in the list."),
                 crate::ui::metrics::CONTROL_COLUMN,
@@ -218,6 +226,23 @@ impl app::PhotonApp {
                 crate::ui::widgets::combo_row(
                     ui,
                     &mut self.settings.sidebar_side,
+                    side,
+                    side.label(),
+                );
+            }
+        });
+    }
+
+    fn texture_sidebar_side_control(&mut self, ui: &mut egui::Ui) {
+        fluent_combo_box(
+            "texture_sidebar_side",
+            self.settings.texture_sidebar_side.label(),
+        )
+        .show_ui(ui, |ui| {
+            for side in [Side::Left, Side::Right] {
+                crate::ui::widgets::combo_row(
+                    ui,
+                    &mut self.settings.texture_sidebar_side,
                     side,
                     side.label(),
                 );

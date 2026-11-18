@@ -233,6 +233,14 @@ fn render_info_bar() {
     render("info_bar_animation.png", [900.0, 40.0], |ui| {
         egui::Panel::bottom("info").show(ui, |ui| anim.ui_info_bar(ui));
     });
+
+    // No image loaded: the zoom readout (which implies adjustability) and
+    // its leading separator stay hidden with the other readouts.
+    let mut empty = PhotonApp::new();
+    empty.mode = crate::app::MouseMode::Browse;
+    render("info_bar_empty.png", [900.0, 40.0], |ui| {
+        egui::Panel::bottom("info").show(ui, |ui| empty.ui_info_bar(ui));
+    });
 }
 
 // --- Main-window chrome -----------------------------------------------------
@@ -272,6 +280,14 @@ fn main_window_body(app: &mut PhotonApp, ui: &mut egui::Ui) {
         .resizable(true)
         .min_size(200.0)
         .show(ui, |ui| app.ui_sidebar(ui));
+    // Data-driven visibility, same gate as the real App::ui: no space
+    // reserved while the displayed image has no sub-images.
+    if app.texture_sidebar_visible() {
+        egui::Panel::right(crate::ui::texture_sidebar::PANEL_ID)
+            .resizable(true)
+            .min_size(200.0)
+            .show(ui, |ui| app.ui_texture_sidebar(ui));
+    }
     egui::CentralPanel::default().show(ui, |_| {});
 }
 
@@ -284,6 +300,37 @@ fn render_main_window() {
         let mut app = main_window_app();
         render(name, size, move |ui| main_window_body(&mut app, ui));
     }
+}
+
+/// Like [`render`], with enough steps for the toolbar's one-button-per-frame
+/// overflow collapse to settle at the target width.
+fn render_collapsed(path: &str, size: [f32; 2], mut body: impl FnMut(&mut egui::Ui)) {
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut harness = harness(size, body);
+    harness.run_steps(32);
+    save(harness, path);
+}
+
+/// The shrunken window: the toolbar hides its overflow buttons down to the
+/// collapsed essential row, and at the vertical minimum only the menu bar,
+/// toolbar and info bar remain (canvas height collapses to zero).
+#[test]
+fn render_main_window_collapsed() {
+    // Mid-collapse, sidebar closed so the toolbar owns the width.
+    let mut app = main_window_app();
+    app.sidebar_open = false;
+    render_collapsed("main_window_medium_narrow.png", [420.0, 360.0], |ui| {
+        main_window_body(&mut app, ui)
+    });
+    // At (or just above) the derived minimum width — the fully collapsed
+    // toolbar row plus margins — and the chrome-only height. The exact
+    // minimum is measured per frame from the slot table; this width must
+    // always fit it.
+    let mut app = main_window_app();
+    app.sidebar_open = false;
+    render_collapsed("main_window_min.png", [252.0, 110.0], |ui| {
+        main_window_body(&mut app, ui)
+    });
 }
 
 /// The empty state: no folder opened, so the overlay owns the canvas.
@@ -331,14 +378,56 @@ fn render_overlays() {
                 "file.tiff: unsupported pixel layout".to_owned(),
             ),
         ),
+        (
+            "overlay_directory_gone.png",
+            crate::app::StatusOverlay::DirectoryGone("renders".to_owned()),
+        ),
     ] {
-        let app = PhotonApp::new();
+        let mut app = PhotonApp::new();
         let state = state.clone();
         render(name, [960.0, 560.0], move |ui| {
             egui::CentralPanel::default().show(ui, |_| {});
             app.ui_status_overlay(ui.ctx(), state.clone());
         });
     }
+}
+
+/// The startup empty state carries no Open folder button — the affordance
+/// belongs to the emptied-folder overlay only (FolderEmpty). The plain
+/// startup state is captured by `render_main_window_empty`; this checks the
+/// emptied-folder variant's button is present and hit-testable (located only
+/// — clicking would open the real rfd picker).
+#[test]
+fn render_empty_state_open_folder_button() {
+    use egui_kittest::kittest::Queryable as _;
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = PhotonApp::new();
+    let mut harness = harness([960.0, 560.0], move |ui| {
+        egui::CentralPanel::default().show(ui, |_| {});
+        app.ui_status_overlay(ui.ctx(), crate::app::StatusOverlay::FolderEmpty);
+    });
+    harness.run_steps(4);
+    let rect = harness.get_by_label("Open folder…").rect();
+    assert!(rect.width() > 0.0, "the Open folder button is on screen");
+    save(harness, "overlay_empty_open_folder.png");
+}
+
+/// The startup no-folder state must NOT offer the Open folder… button.
+#[test]
+fn render_startup_empty_state_has_no_open_folder_button() {
+    use egui_kittest::kittest::Queryable as _;
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = PhotonApp::new();
+    let mut harness = harness([960.0, 560.0], move |ui| {
+        egui::CentralPanel::default().show(ui, |_| {});
+        app.ui_status_overlay(ui.ctx(), crate::app::StatusOverlay::NoImages);
+    });
+    harness.run_steps(4);
+    assert!(
+        harness.query_by_label("Open folder…").is_none(),
+        "the startup empty state has no Open folder button"
+    );
+    save(harness, "overlay_startup_no_button.png");
 }
 
 // ==== Mouse preferences page (Roadmap §10) ====
@@ -519,6 +608,247 @@ fn drag_batch_file_column_divider() {
     save(harness, "batch_file_columns_dragged.png");
 }
 
+// ==== Texture inspection sidebar ====
+// The card panel in its three populated families plus the empty state. Ready
+// thumbnails are injected through the same TextureHandle path the worker's
+// results take; the other cards show the unloaded placeholder.
+
+/// A fake animation image: 4 frames, one layer each (no GPU resources).
+fn fake_animation(total: usize) -> std::sync::Arc<crate::render::RenderImage> {
+    std::sync::Arc::new(crate::render::RenderImage {
+        width: 256,
+        height: 256,
+        is_cubemap: false,
+        color_space: crate::image_loader::ColorSpace::Srgb,
+        hdr: false,
+        has_profile: false,
+        icc_lut: None,
+        frames: (0..total)
+            .map(|_| {
+                std::sync::Arc::new(crate::render::RenderFrame {
+                    layers: vec![crate::render::Layer { tiles: Vec::new() }],
+                    delay: Some(std::time::Duration::from_millis(50)),
+                })
+            })
+            .collect(),
+        animation: Some(crate::image_loader::AnimationInfo {
+            loop_count: crate::image_loader::LoopCount::Infinite,
+            truncated: false,
+            incomplete: false,
+            streaming: false,
+            total_frames: Some(total),
+        }),
+        window_start: 0,
+    })
+}
+
+/// A fake layered still: one frame with `layers` layers (cubemap faces).
+fn fake_layers(layers: usize) -> std::sync::Arc<crate::render::RenderImage> {
+    std::sync::Arc::new(crate::render::RenderImage {
+        width: 512,
+        height: 512,
+        is_cubemap: layers == 6,
+        color_space: crate::image_loader::ColorSpace::Srgb,
+        hdr: false,
+        has_profile: false,
+        icc_lut: None,
+        frames: vec![std::sync::Arc::new(crate::render::RenderFrame {
+            layers: (0..layers)
+                .map(|_| crate::render::Layer { tiles: Vec::new() })
+                .collect(),
+            delay: None,
+        })],
+        animation: None,
+        window_start: 0,
+    })
+}
+
+/// A small checker thumbnail, as the worker's results would arrive.
+fn ready_thumb(
+    ui: &mut egui::Ui,
+    app: &mut PhotonApp,
+    path: &std::path::Path,
+    kind: crate::app::texture_sidebar::SubImageKind,
+    index: usize,
+    color: egui::Color32,
+) {
+    let size = 64;
+    let mut pixels = Vec::new();
+    for y in 0..size {
+        for x in 0..size {
+            let alt = (x / 8 + y / 8) % 2 == 0;
+            let [r, g, b, a] = if alt { color.to_array() } else { [40, 40, 40, 255] };
+            pixels.extend([r, g, b, a]);
+        }
+    }
+    let handle = ui.ctx().load_texture(
+        "subimage_thumbnail",
+        egui::ColorImage::from_rgba_unmultiplied([size, size], &pixels),
+        egui::TextureOptions::LINEAR,
+    );
+    let key = crate::app::texture_sidebar::ThumbKey {
+        path: path.to_path_buf(),
+        kind,
+        index,
+        layer: if kind == crate::app::texture_sidebar::SubImageKind::Mip {
+            app.current_layer
+        } else {
+            0
+        },
+    };
+    app.thumb_cache
+        .put(key, crate::app::texture_sidebar::ThumbState::Ready(handle));
+}
+
+#[test]
+fn render_texture_sidebar() {
+    use crate::app::texture_sidebar::{SubImageKind, SubimageInfo, ThumbState};
+
+    // Animation frames: first card loaded, the rest unloaded.
+    let mut app = PhotonApp::new();
+    let path = std::path::PathBuf::from("clips/loading_spinner.gif");
+    app.images = vec![path.clone()];
+    app.target_path = Some(path.clone());
+    app.displayed_image = Some(fake_animation(4));
+    app.animation_total = Some(4);
+    app.current_frame = 2;
+    app.texture_sidebar_open = true;
+    render("texture_sidebar_frames.png", [280.0, 560.0], |ui| {
+        ready_thumb(ui, &mut app, &path, SubImageKind::Frame, 0, egui::Color32::RED);
+        ready_thumb(ui, &mut app, &path, SubImageKind::Frame, 1, egui::Color32::GREEN);
+        egui::Panel::right(crate::ui::texture_sidebar::PANEL_ID)
+            .resizable(false)
+            .show(ui, |ui| app.ui_texture_sidebar(ui));
+    });
+
+    // Cubemap faces + mip levels on one DDS: both card families.
+    let mut app = PhotonApp::new();
+    let path = std::path::PathBuf::from("textures/albedo_cube.dds");
+    app.images = vec![path.clone()];
+    app.target_path = Some(path.clone());
+    app.displayed_image = Some(fake_layers(6));
+    app.current_layer = 1;
+    app.subimage_info = Some((
+        path.clone(),
+        SubimageInfo {
+            mips: Some(5),
+            pages: Vec::new(),
+        },
+    ));
+    app.texture_sidebar_open = true;
+    render("texture_sidebar_faces_mips.png", [280.0, 720.0], |ui| {
+        ready_thumb(ui, &mut app, &path, SubImageKind::Layer, 0, egui::Color32::BLUE);
+        ready_thumb(ui, &mut app, &path, SubImageKind::Mip, 0, egui::Color32::GRAY);
+        egui::Panel::right(crate::ui::texture_sidebar::PANEL_ID)
+            .resizable(false)
+            .show(ui, |ui| app.ui_texture_sidebar(ui));
+    });
+
+    // ICO pages: the decoder's "best" entry starts selected.
+    let mut app = PhotonApp::new();
+    let path = std::path::PathBuf::from("icons/app.ico");
+    app.images = vec![path.clone()];
+    app.target_path = Some(path.clone());
+    app.displayed_image = Some(fake_layers(1));
+    app.subimage_info = Some((
+        path.clone(),
+        SubimageInfo {
+            mips: None,
+            pages: vec![
+                crate::ico::IcoEntry {
+                    width: 16,
+                    height: 16,
+                    bpp: 32,
+                    length: 1,
+                    offset: 1,
+                },
+                crate::ico::IcoEntry {
+                    width: 32,
+                    height: 32,
+                    bpp: 32,
+                    length: 1,
+                    offset: 1,
+                },
+                crate::ico::IcoEntry {
+                    width: 256,
+                    height: 256,
+                    bpp: 32,
+                    length: 1,
+                    offset: 1,
+                },
+            ],
+        },
+    ));
+    app.texture_sidebar_open = true;
+    render("texture_sidebar_pages.png", [280.0, 500.0], |ui| {
+        ready_thumb(ui, &mut app, &path, SubImageKind::Page, 2, egui::Color32::YELLOW);
+        egui::Panel::right(crate::ui::texture_sidebar::PANEL_ID)
+            .resizable(false)
+            .show(ui, |ui| app.ui_texture_sidebar(ui));
+    });
+
+    // Narrow panel and the empty states.
+    let mut app = PhotonApp::new();
+    app.images = vec![std::path::PathBuf::from("photo.png")];
+    app.target_path = Some(std::path::PathBuf::from("photo.png"));
+    app.displayed_image = Some(fake_layers(1));
+    app.texture_sidebar_open = true;
+    render("texture_sidebar_narrow.png", [220.0, 400.0], |ui| {
+        egui::Panel::right(crate::ui::texture_sidebar::PANEL_ID)
+            .resizable(false)
+            .show(ui, |ui| app.ui_texture_sidebar(ui));
+    });
+    let mut app = PhotonApp::new();
+    app.texture_sidebar_open = true;
+    render("texture_sidebar_empty.png", [280.0, 400.0], |ui| {
+        egui::Panel::right(crate::ui::texture_sidebar::PANEL_ID)
+            .resizable(false)
+            .show(ui, |ui| app.ui_texture_sidebar(ui));
+    });
+}
+// ==== end Texture inspection sidebar ====
+
+/// The texture-sidebar toolbar toggle beside the file-list toggle: enabled
+/// with a sub-imaged image (panel shown), disabled for a still single image
+/// (panel collapsed despite the open flag — enable-not-hide).
+#[test]
+fn render_texture_sidebar_toggle_and_hidden_panel() {
+    use egui_kittest::kittest::Queryable as _;
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    // Sub-imaged image: the toggle is enabled and the panel shows.
+    let mut app = main_window_app();
+    app.displayed_image = Some(fake_animation(4));
+    app.animation_total = Some(4);
+    app.texture_sidebar_open = true;
+    assert!(app.texture_sidebar_visible(), "sub-imaged image shows the panel");
+    let mut h = harness([960.0, 560.0], move |ui| main_window_body(&mut app, ui));
+    h.run_steps(4);
+    assert!(
+        h.query_by_label(egui_phosphor::regular::STACK).is_some(),
+        "the texture-sidebar toggle is on the toolbar"
+    );
+    save(h, "texture_sidebar_toggle_enabled.png");
+
+    // Still single image: the toggle stays on the toolbar (disabled), the
+    // panel reserves no space.
+    let mut app = main_window_app();
+    app.displayed_image = Some(fake_layers(1));
+    app.texture_sidebar_open = true;
+    assert!(
+        !app.texture_sidebar_visible(),
+        "a still single image collapses the panel"
+    );
+    let mut h = harness([960.0, 560.0], move |ui| main_window_body(&mut app, ui));
+    h.run_steps(4);
+    assert!(
+        h.query_by_label(egui_phosphor::regular::STACK).is_some(),
+        "the toggle is disabled, not hidden"
+    );
+    save(h, "texture_sidebar_toggle_disabled.png");
+}
+
+
 // --- Image Information window ----------------------------------------------
 // The window body is a ctx-level `egui::Window`, so the harness closure draws
 // it. State is filled directly; the background probe is not involved.
@@ -564,7 +894,7 @@ fn long_exif_block() -> Vec<u8> {
 }
 
 fn sample_info_app() -> PhotonApp {
-    use crate::app::image_info::ImageInfo;
+    use crate::app::image_info::{ImageInfo, Resolution, ResolutionUnit};
     use std::time::{Duration, SystemTime};
 
     let path = std::path::PathBuf::from(
@@ -582,6 +912,7 @@ fn sample_info_app() -> PhotonApp {
             icc: Some(vec![0; 3132]),
             ..Default::default()
         },
+        resolution: Some(Resolution { x: 3780, y: 3780, unit: ResolutionUnit::Meter }),
         file_size: 24_576_000,
         modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000)),
         dds_compression: None,

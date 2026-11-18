@@ -223,10 +223,12 @@ impl std::error::Error for DecodeError {}
 
 /// Load an image and return its layers as RGBA pixels with dimensions.
 ///
+/// The format is detected from the file's magic bytes (`detect_format`), so a
+/// lying extension (`.png` that is really a JPEG) decodes by its content.
 /// `.dds` files are routed through `image_dds` (which wraps `ddsfile` for
-/// header parsing and decodes BC1–BC7 + uncompressed variants). All other
-/// supported formats go through the `image` crate as before and produce a
-/// single layer.
+/// header parsing and decodes BC1–BC7 + uncompressed variants) whenever the
+/// detected format is DDS; all other formats go through the `image` crate and
+/// produce a single layer.
 ///
 /// The `image`-crate path applies the image's Exif orientation before handing
 /// back pixels, so phone photos with a rotated sensor load upright and the
@@ -271,21 +273,65 @@ fn reader_for(
 /// compressed ([`DecodedFormat::Bc`]) for a direct GPU upload. Every other path
 /// (and all non-DDS formats) yields RGBA8 exactly as [`load_image`] does.
 pub fn load_image_opts(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeError> {
-    let extension = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase());
+    let detected = detect_format(path);
 
-    if extension.as_deref() == Some("dds") {
+    // DDS takes the `image_dds` route whenever the content or (when the magic
+    // bytes are silent, e.g. a corrupt header) the extension says DDS: the
+    // `image` crate's own DDS decoder is a strict subset (DXT1–DXT5 only).
+    if detected == Some(ImageFormat::Dds) {
         return load_dds(path, opts);
     }
 
-    let named = format_for(path, extension.as_deref());
-    let img_reader = reader_for(path, named)?;
+    load_generic(path, detected, opts)
+}
+
+/// The format a file is decoded/probed as: the sniffed magic bytes when they
+/// identify one, else the extension (TGA carries no header magic, so only the
+/// extension can name it). `None` when neither decides — the generic path then
+/// fails with today's unsupported-format classification.
+pub fn detect_format(path: &Path) -> Option<ImageFormat> {
+    if let Some(format) = sniff_format(path) {
+        return Some(format);
+    }
+    let extension = path.extension().and_then(|e| e.to_str())?;
+    ImageFormat::from_extension(extension)
+}
+
+/// Sniff a file's format from its first bytes (`image`'s magic-byte table,
+/// which covers every format Photon reads except TGA). `None` when the file
+/// cannot be opened or carries no recognised signature.
+pub fn sniff_format(path: &Path) -> Option<ImageFormat> {
+    let file = std::fs::File::open(path).ok()?;
+    let reader = std::io::BufReader::new(file);
+    ::image::ImageReader::new(reader)
+        .with_guessed_format()
+        .ok()?
+        .format()
+}
+
+/// Decode a non-DDS file through the `image` crate. `format` is the detected
+/// format (see [`detect_format`]); `None` falls back to an in-stream guess,
+/// which leaves the format unset and fails the decoder — the unsupported-
+/// format classification for genuinely unknown bytes.
+fn load_generic(
+    path: &Path,
+    format: Option<ImageFormat>,
+    opts: DecodeOptions,
+) -> Result<DecodedImage, DecodeError> {
+    let file = std::fs::File::open(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
+    let reader = std::io::BufReader::new(file);
+
+    let img_reader = match format {
+        Some(format) => ::image::ImageReader::with_format(reader, format),
+        None => ::image::ImageReader::new(reader)
+            .with_guessed_format()
+            .map_err(|e| DecodeError::UnknownFormat(e.to_string()))?,
+    };
 
     // A failed animation parse falls back to the still path below, which also
     // keeps 16-bit APNG and other still-only PNG variants working.
-    if let Some(decoded) = load_animation(path, img_reader.format(), opts) {
+    let detected = img_reader.format();
+    if let Some(decoded) = load_animation(path, detected, opts) {
         return Ok(decoded);
     }
 
@@ -317,7 +363,7 @@ pub fn load_image_opts(path: &Path, opts: DecodeOptions) -> Result<DecodedImage,
     img.apply_orientation(orientation);
 
     let (w, h) = (img.width(), img.height());
-    let color_space = color_space_for_extension(extension.as_deref());
+    let color_space = color_space_for_format(detected);
 
     // Linear-light sources (EXR/HDR) decode to f32; keep the HDR range as
     // half-float rather than clamping it through 8-bit.
@@ -718,9 +764,11 @@ fn pack_f16_rgba(pixels: &[f32]) -> Vec<u8> {
 
 /// The colour space an `image`-crate format carries. Radiance HDR and OpenEXR
 /// are linear-light; every other format Photon reads is display-encoded sRGB.
-fn color_space_for_extension(extension: Option<&str>) -> ColorSpace {
-    match extension {
-        Some("exr") | Some("hdr") => ColorSpace::Linear,
+/// The sniffed format decides, not the file name, so a renamed EXR keeps its
+/// HDR range.
+fn color_space_for_format(format: Option<ImageFormat>) -> ColorSpace {
+    match format {
+        Some(ImageFormat::OpenExr | ImageFormat::Hdr) => ColorSpace::Linear,
         _ => ColorSpace::Srgb,
     }
 }
@@ -850,8 +898,7 @@ fn load_dds(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeErro
 /// The colour space of a DDS's stored bytes: an `*_sRGB` DXGI format (which the
 /// legacy DXT FourCCs map to) is display-encoded; everything else — non-sRGB BC,
 /// uncompressed UNORM, float — is treated as linear-light.
-fn dds_color_space(dds: &image_dds::ddsfile::Dds) -> ColorSpace {
-    match dds.get_dxgi_format() {
+fn dds_color_space(dds: &image_dds::ddsfile::Dds) -> ColorSpace {    match dds.get_dxgi_format() {
         Some(f) if is_srgb_dxgi(f) => ColorSpace::Srgb,
         _ => ColorSpace::Linear,
     }
@@ -923,6 +970,124 @@ fn dds_layer_count(dds: &image_dds::ddsfile::Dds) -> u32 {
         .is_some_and(|h| h.misc_flag == image_dds::ddsfile::MiscFlag::TEXTURECUBE);
     let count = dds.get_num_array_layers().max(1);
     if dxgi_cube { count * 6 } else { count }
+}
+
+/// Dimensions of `size` at mipmap `level` (the GPU rule: halve and clamp at 1).
+pub(crate) fn mip_dimension(size: u32, level: usize) -> u32 {
+    size.checked_shr(level as u32).unwrap_or(0).max(1)
+}
+
+/// Mipmap levels declared by a DDS header, read without decoding any pixels.
+/// `None` when the file is missing, unreadable or not a DDS.
+pub(crate) fn dds_mip_count(path: &Path) -> Option<usize> {
+    let file = std::fs::File::open(path).ok()?;
+    let dds = image_dds::ddsfile::Dds::read(file).ok()?;
+    Some(dds.get_num_mipmap_levels() as usize)
+}
+
+/// Decode every array layer of a DDS at one mipmap level to a single-frame
+/// [`DecodedImage`] (RGBA8, or half-float for float/BC6H sources). Used by the
+/// texture sidebar to display and thumbnail non-zero mips; the native BC
+/// upload stays a mip-0-only path.
+pub fn load_dds_mip(path: &Path, mip: usize) -> Result<DecodedImage, DecodeError> {
+    let file = std::fs::File::open(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
+    let dds = image_dds::ddsfile::Dds::read(file)
+        .map_err(|e| DecodeError::InvalidData(format!("Failed to read DDS header: {}", e)))?;
+
+    let mips = dds.get_num_mipmap_levels() as usize;
+    if mip >= mips {
+        return Err(DecodeError::InvalidData(format!(
+            "mip level {} not found (header declares {})",
+            mip, mips
+        )));
+    }
+    let layer_count = dds_layer_count(&dds).min(MAX_DECODED_LAYERS);
+    let (w, h) = (dds.get_width(), dds.get_height());
+    let (mw, mh) = (mip_dimension(w, mip), mip_dimension(h, mip));
+    if mw == 0 || mh == 0 {
+        return Err(DecodeError::InvalidData("DDS has zero extent".to_string()));
+    }
+    let is_cubemap = dds_is_cubemap(&dds);
+    let color_space = dds_color_space(&dds);
+
+    if dds.get_dxgi_format().is_some_and(dxgi_is_float) {
+        let img = image_dds::SurfaceRgba32Float::decode_layers_mipmaps_dds(
+            &dds,
+            0..layer_count,
+            mip as u32..mip as u32 + 1,
+        )
+        .map_err(|e| DecodeError::InvalidData(format!("DDS mip decode failed: {}", e)))?
+        .into_image()
+        .map_err(|e| DecodeError::InvalidData(format!("DDS mip decode failed: {}", e)))?;
+        let layers = split_mip_layers_f32(img.into_raw(), mw, mh)?;
+        Ok(DecodedImage {
+            frames: vec![Frame {
+                layers,
+                delay: None,
+            }],
+            width: mw,
+            height: mh,
+            is_cubemap,
+            format: DecodedFormat::Float16,
+            color_space,
+            icc_lut: None,
+            animation: None,
+        })
+    } else {
+        let img = image_dds::SurfaceRgba8::decode_layers_mipmaps_dds(
+            &dds,
+            0..layer_count,
+            mip as u32..mip as u32 + 1,
+        )
+        .map_err(|e| DecodeError::InvalidData(format!("DDS mip decode failed: {}", e)))?
+        .into_image()
+        .map_err(|e| DecodeError::InvalidData(format!("DDS mip decode failed: {}", e)))?;
+        let layers = split_mip_layers_rgba8(img.into_raw(), mw, mh)?;
+        Ok(DecodedImage {
+            frames: vec![Frame {
+                layers,
+                delay: None,
+            }],
+            width: mw,
+            height: mh,
+            is_cubemap,
+            format: DecodedFormat::Rgba8,
+            color_space,
+            icc_lut: None,
+            animation: None,
+        })
+    }
+}
+
+/// Split a mip-level decode (all layers stacked) into per-layer buffers. The
+/// float form packs each RGBA32F layer to half-float.
+fn split_mip_layers_rgba8(raw: Vec<u8>, w: u32, h: u32) -> Result<Vec<Vec<u8>>, DecodeError> {
+    let layer_bytes = w as usize * h as usize * 4;
+    if layer_bytes == 0 || !raw.len().is_multiple_of(layer_bytes) {
+        return Err(DecodeError::InvalidData(format!(
+            "DDS mip decode produced {} bytes, not a multiple of {}x{}x4",
+            raw.len(),
+            w,
+            h
+        )));
+    }
+    Ok(raw.chunks_exact(layer_bytes).map(<[u8]>::to_vec).collect())
+}
+
+fn split_mip_layers_f32(raw: Vec<f32>, w: u32, h: u32) -> Result<Vec<Vec<u8>>, DecodeError> {
+    let layer_floats = w as usize * h as usize * 4;
+    if layer_floats == 0 || !raw.len().is_multiple_of(layer_floats) {
+        return Err(DecodeError::InvalidData(format!(
+            "DDS mip decode produced {} components, not a multiple of {}x{}x4",
+            raw.len(),
+            w,
+            h
+        )));
+    }
+    Ok(raw
+        .chunks_exact(layer_floats)
+        .map(pack_f16_rgba)
+        .collect())
 }
 
 #[cfg(test)]
@@ -1295,13 +1460,13 @@ mod tests {
 
     #[test]
     fn color_space_is_srgb_except_hdr_formats() {
-        assert_eq!(color_space_for_extension(Some("png")), ColorSpace::Srgb);
-        assert_eq!(color_space_for_extension(Some("jpg")), ColorSpace::Srgb);
-        assert_eq!(color_space_for_extension(Some("jpeg")), ColorSpace::Srgb);
-        assert_eq!(color_space_for_extension(Some("dds")), ColorSpace::Srgb);
-        assert_eq!(color_space_for_extension(Some("exr")), ColorSpace::Linear);
-        assert_eq!(color_space_for_extension(Some("hdr")), ColorSpace::Linear);
-        assert_eq!(color_space_for_extension(None), ColorSpace::Srgb);
+        use ::image::ImageFormat as F;
+        assert_eq!(color_space_for_format(Some(F::Png)), ColorSpace::Srgb);
+        assert_eq!(color_space_for_format(Some(F::Jpeg)), ColorSpace::Srgb);
+        assert_eq!(color_space_for_format(Some(F::Dds)), ColorSpace::Srgb);
+        assert_eq!(color_space_for_format(Some(F::OpenExr)), ColorSpace::Linear);
+        assert_eq!(color_space_for_format(Some(F::Hdr)), ColorSpace::Linear);
+        assert_eq!(color_space_for_format(None), ColorSpace::Srgb);
     }
 
     #[test]
@@ -1944,6 +2109,158 @@ mod tests {
         );
     }
 
+    // --- Mipmap levels (texture sidebar) ---
+
+    #[test]
+    fn mip_dimension_halves_and_clamps_at_one() {
+        assert_eq!(mip_dimension(8, 0), 8);
+        assert_eq!(mip_dimension(8, 1), 4);
+        assert_eq!(mip_dimension(8, 3), 1);
+        assert_eq!(mip_dimension(8, 4), 1, "clamped at 1 past the last level");
+        assert_eq!(mip_dimension(1, 0), 1);
+        assert_eq!(mip_dimension(5, 1), 2);
+    }
+
+    /// Build an RGBA8 DXGI DDS with a full 3-level mip chain (8x8, 4x4, 2x2)
+    /// whose mip `level` is filled with `fill`.
+    fn write_mip_chain_dds(path: &std::path::Path, fills: [u8; 3]) {
+        let data: Vec<u8> = [0u32, 1, 2]
+            .iter()
+            .flat_map(|&level| {
+                let dim = mip_dimension(8, level as usize) as usize;
+                vec![fills[level as usize]; dim * dim * 4]
+            })
+            .collect();
+        let dds = image_dds::ddsfile::Dds::new_dxgi(image_dds::ddsfile::NewDxgiParams {
+            height: 8,
+            width: 8,
+            depth: None,
+            format: image_dds::ddsfile::DxgiFormat::R8G8B8A8_UNorm,
+            mipmap_levels: Some(3),
+            array_layers: Some(1),
+            caps2: None,
+            is_cubemap: false,
+            resource_dimension: image_dds::ddsfile::D3D10ResourceDimension::Texture2D,
+            alpha_mode: image_dds::ddsfile::AlphaMode::Unknown,
+        })
+        .expect("build dds");
+        write_dds_with_data(path, dds, data);
+    }
+
+    #[test]
+    fn dds_mip_count_reads_the_header_without_decoding() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("mips.dds");
+        write_mip_chain_dds(&path, [10, 20, 30]);
+        assert_eq!(dds_mip_count(&path), Some(3));
+        assert_eq!(dds_mip_count(&dir.path().join("missing.dds")), None);
+        assert_eq!(dds_mip_count(dir.path().join("nope.png").as_path()), None);
+    }
+
+    #[test]
+    fn load_dds_mip_decodes_the_requested_level() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("mips.dds");
+        write_mip_chain_dds(&path, [10, 20, 30]);
+
+        for (mip, (dim, fill)) in [(0usize, (8u32, 10u8)), (1, (4, 20)), (2, (2, 30))] {
+            let decoded = load_dds_mip(&path, mip).expect("load mip");
+            assert_eq!((decoded.width, decoded.height), (dim, dim), "mip {mip}");
+            assert_eq!(decoded.frames.len(), 1);
+            assert_eq!(decoded.frames[0].layers.len(), 1);
+            assert_eq!(
+                decoded.frames[0].layers[0],
+                vec![fill; (dim * dim * 4) as usize]
+            );
+            assert_eq!(decoded.format, DecodedFormat::Rgba8);
+        }
+
+        let err = match load_dds_mip(&path, 3) {
+            Ok(_) => panic!("mip past the last level must fail"),
+            Err(e) => e,
+        };
+        assert!(matches!(err, DecodeError::InvalidData(_)));
+        assert!(err.is_unsupported_format());
+    }
+
+    /// A 2-layer texture array with a mip chain: a mip decode returns both
+    /// layers at that level, in file order.
+    #[test]
+    fn load_dds_mip_returns_all_array_layers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("array_mips.dds");
+        // layer byte fills differ per (layer, mip).
+        let mut data = Vec::new();
+        for layer in 0u8..2 {
+            for level in 0u32..2 {
+                let dim = mip_dimension(4, level as usize) as usize;
+                data.extend(std::iter::repeat(layer * 10 + level as u8 * 1 + 1).take(dim * dim * 4));
+            }
+        }
+        let dds = image_dds::ddsfile::Dds::new_dxgi(image_dds::ddsfile::NewDxgiParams {
+            height: 4,
+            width: 4,
+            depth: None,
+            format: image_dds::ddsfile::DxgiFormat::R8G8B8A8_UNorm,
+            mipmap_levels: Some(2),
+            array_layers: Some(2),
+            caps2: None,
+            is_cubemap: false,
+            resource_dimension: image_dds::ddsfile::D3D10ResourceDimension::Texture2D,
+            alpha_mode: image_dds::ddsfile::AlphaMode::Unknown,
+        })
+        .expect("build dds");
+        write_dds_with_data(&path, dds, data);
+
+        let decoded = load_dds_mip(&path, 1).expect("load mip 1");
+        assert_eq!((decoded.width, decoded.height), (2, 2));
+        assert_eq!(decoded.frames[0].layers.len(), 2);
+        assert_eq!(decoded.frames[0].layers[0], vec![2u8; 2 * 2 * 4]);
+        assert_eq!(decoded.frames[0].layers[1], vec![12u8; 2 * 2 * 4]);
+    }
+
+    /// A float DDS keeps the HDR path at non-zero mips: half-float layers with
+    /// the values preserved through the f32 -> f16 round-trip.
+    #[test]
+    fn load_dds_mip_float_stays_float16() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("hdr_mips.dds");
+        // mip 0: 8x8, mip 1: 4x4; pattern value 2.0 everywhere.
+        let mut data = Vec::new();
+        for level in 0u32..2 {
+            let dim = mip_dimension(8, level as usize);
+            for _ in 0..dim * dim * 4 {
+                data.extend_from_slice(&2.0f32.to_le_bytes());
+            }
+        }
+        let dds = image_dds::ddsfile::Dds::new_dxgi(image_dds::ddsfile::NewDxgiParams {
+            height: 8,
+            width: 8,
+            depth: None,
+            format: image_dds::ddsfile::DxgiFormat::R32G32B32A32_Float,
+            mipmap_levels: Some(2),
+            array_layers: Some(1),
+            caps2: None,
+            is_cubemap: false,
+            resource_dimension: image_dds::ddsfile::D3D10ResourceDimension::Texture2D,
+            alpha_mode: image_dds::ddsfile::AlphaMode::Unknown,
+        })
+        .expect("build dds");
+        write_dds_with_data(&path, dds, data);
+
+        let decoded = load_dds_mip(&path, 1).expect("load mip 1");
+        assert_eq!(decoded.format, DecodedFormat::Float16);
+        assert_eq!(decoded.color_space, ColorSpace::Linear);
+        assert_eq!((decoded.width, decoded.height), (4, 4));
+        let got: Vec<f32> = decoded.frames[0].layers[0]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| half::f16::from_le_bytes(*b).to_f32())
+            .collect();
+        assert_eq!(got, vec![2.0f32; 4 * 4 * 4]);
+    }
+
     #[test]
     fn load_frame_animation_frame0_and_out_of_range() {
         let path = fixture("anim_3frame.gif");
@@ -1954,5 +2271,265 @@ mod tests {
         assert!(matches!(err, DecodeError::InvalidData(_)));
         let msg = err.to_string();
         assert!(msg.contains("frame 99 not found"));
+    }
+
+    // --- Content-based format detection (Roadmap §5) ---
+
+    /// Encode RGB pixels to a JPEG in memory.
+    fn encode_rgb_jpeg(pixels: &[u8], w: u32, h: u32) -> Vec<u8> {
+        use ::image::codecs::jpeg::JpegEncoder;
+        use ::image::{ExtendedColorType, ImageEncoder};
+        let mut out = Vec::new();
+        JpegEncoder::new(&mut out)
+            .write_image(pixels, w, h, ExtendedColorType::Rgb8)
+            .expect("encode jpeg");
+        out
+    }
+
+    /// Encode RGBA pixels to a TGA in memory (the format the magic-byte
+    /// sniffer cannot recognise).
+    fn encode_rgba_tga(pixels: &[u8], w: u32, h: u32) -> Vec<u8> {
+        use ::image::codecs::tga::TgaEncoder;
+        use ::image::{ExtendedColorType, ImageEncoder};
+        let mut out = Vec::new();
+        TgaEncoder::new(&mut out)
+            .write_image(pixels, w, h, ExtendedColorType::Rgba8)
+            .expect("encode tga");
+        out
+    }
+
+    /// A JPEG named `.png` decodes by its content: correct dimensions and
+    /// approximately the encoded pixels.
+    #[test]
+    fn jpeg_content_decodes_despite_a_lying_png_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("photo.png");
+        let pixels: Vec<u8> = [200, 10, 30, 5, 100, 250].repeat(2); // 2x2 RGB
+        std::fs::write(&path, encode_rgb_jpeg(&pixels, 2, 2)).expect("write");
+
+        let decoded = load_image(&path).expect("lying extension must still decode");
+        assert_eq!((decoded.width, decoded.height), (2, 2));
+        assert!(matches!(decoded.format, DecodedFormat::Rgba8));
+        // JPEG is lossy; the tint must survive, not the exact bytes.
+        assert!(
+            (decoded.frames[0].layers[0][0] as i32 - 200).abs() <= 8
+                && (decoded.frames[0].layers[0][2] as i32 - 30).abs() <= 8,
+            "decoded as JPEG pixels, got {:?}",
+            &decoded.frames[0].layers[0][..4]
+        );
+    }
+
+    /// A file with no (or an unknown) extension still decodes when the magic
+    /// bytes identify it.
+    #[test]
+    fn content_decodes_without_any_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pixels: Vec<u8> = [10, 20, 30, 255].repeat(4);
+        for name in ["noext", "odd.txt"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, encode_rgba_png(&pixels, 2, 2, None)).expect("write");
+            let decoded = load_image(&path).expect("content decides, not the extension");
+            assert_eq!((decoded.width, decoded.height), (2, 2), "{name}");
+        }
+    }
+
+    /// A TGA (no header magic) still decodes via its extension — the fallback
+    /// when the sniff is silent.
+    #[test]
+    fn tga_decodes_through_its_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("still.tga");
+        let pixels: Vec<u8> = [10, 20, 30, 255, 40, 50, 60, 255].repeat(2);
+        std::fs::write(&path, encode_rgba_tga(&pixels, 2, 2)).expect("write");
+
+        assert_eq!(sniff_format(&path), None, "TGA carries no magic bytes");
+        let decoded = load_image(&path).expect("extension fallback must decode TGA");
+        assert_eq!((decoded.width, decoded.height), (2, 2));
+        assert_eq!(decoded.frames[0].layers[0], pixels);
+    }
+
+    /// Unknown bytes keep today's failure and classification: the decoder runs
+    /// with no format and fails as an unsupported-format error.
+    #[test]
+    fn unknown_bytes_still_fail_as_unsupported_format() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for name in ["blob.png", "blob"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"this is not an image format at all").expect("write");
+            let err = match load_image(&path) {
+                Ok(_) => panic!("{name} must fail"),
+                Err(e) => e,
+            };
+            assert!(
+                matches!(err, DecodeError::UnsupportedFormat(_)),
+                "{name}: {err:?}"
+            );
+            assert!(err.is_unsupported_format(), "{name}: {err:?}");
+        }
+    }
+
+    /// A real DDS named `.png` routes to the `image_dds` path: the BC blocks
+    /// stay compressed when allowed, exactly as for a `.dds` file.
+    #[test]
+    fn dds_content_routes_to_the_dds_path_regardless_of_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("tex.png");
+        let blocks: Vec<u8> = (0..32u8).collect();
+        let dds = new_dxgi_dds(8, 8, image_dds::ddsfile::DxgiFormat::BC1_UNorm);
+        write_dds_with_data(&path, dds, blocks);
+
+        let decoded = load_image_opts(
+            &path,
+            DecodeOptions {
+                allow_bc: true,
+                max_dim: 16384,
+                animation: AnimationMode::AllFrames,
+            },
+        )
+        .expect("load_image_opts ok");
+        assert_eq!(decoded.format, DecodedFormat::Bc(BcKind::Bc1));
+        assert_eq!(decoded.color_space, ColorSpace::Linear);
+    }
+
+    /// A JPEG named `.dds` falls back to its content instead of failing the
+    /// DDS header parse.
+    #[test]
+    fn lying_dds_extension_decodes_the_real_format() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("photo.dds");
+        std::fs::write(&path, encode_rgb_jpeg(&[9, 9, 9], 1, 1)).expect("write");
+
+        let decoded = load_image(&path).expect("lying .dds must decode by content");
+        assert_eq!((decoded.width, decoded.height), (1, 1));
+    }
+
+    /// An EXR named `.png` keeps its linear colour space and HDR range: the
+    /// sniffed format, not the file name, picks the colour space.
+    #[test]
+    fn hdr_content_keeps_linear_despite_a_lying_extension() {
+        use ::image::codecs::openexr::OpenExrEncoder;
+        use ::image::{ExtendedColorType, ImageEncoder};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scene.png");
+        let pixels: [f32; 3] = [2.0, 0.5, 0.25];
+        // f32 pixels as the byte buffer `write_image` expects (Rgb32F, 1x1).
+        let bytes: Vec<u8> = pixels.iter().flat_map(|f| f.to_le_bytes()).collect();
+        let mut out = std::io::Cursor::new(Vec::new());
+        OpenExrEncoder::new(&mut out)
+            .write_image(&bytes, 1, 1, ExtendedColorType::Rgb32F)
+            .expect("encode exr");
+        std::fs::write(&path, out.into_inner()).expect("write");
+
+        assert_eq!(sniff_format(&path), Some(ImageFormat::OpenExr));
+        let decoded = load_image(&path).expect("lying extension must still decode");
+        assert_eq!(decoded.color_space, ColorSpace::Linear);
+        assert_eq!(decoded.format, DecodedFormat::Float16);
+        // The >1.0 value survives the f16 HDR path.
+        let value =
+            half::f16::from_le_bytes(decoded.frames[0].layers[0][0..2].try_into().expect("f16"))
+                .to_f32();
+        assert_eq!(value, 2.0);
+    }
+
+    /// A renamed GIF still animates: the frame stream sniffs the content, not
+    /// the extension.
+    #[test]
+    fn renamed_gif_still_animates() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("anim.jpg");
+        let gif = encode_animated_gif(
+            &[[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]],
+            2,
+            2,
+            40,
+        );
+        std::fs::write(&path, gif).expect("write");
+
+        assert_eq!(sniff_format(&path), Some(ImageFormat::Gif));
+        let decoded = load_image_opts(&path, all_frames()).expect("load_image_opts ok");
+        assert_eq!(decoded.frames.len(), 3);
+        assert!(decoded.animation.is_some());
+    }
+
+    /// `detect_format`: content first, extension fallback, `None` when both
+    /// are silent.
+    #[test]
+    fn detect_format_sniffs_then_falls_back_to_the_extension() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let path = dir.path().join("lying.png");
+        std::fs::write(&path, encode_rgb_jpeg(&[1, 2, 3], 1, 1)).expect("write");
+        assert_eq!(detect_format(&path), Some(ImageFormat::Jpeg));
+
+        let path = dir.path().join("plain.tga");
+        std::fs::write(&path, encode_rgba_tga(&[1, 2, 3, 255], 1, 1)).expect("write");
+        assert_eq!(detect_format(&path), Some(ImageFormat::Tga));
+
+        let path = dir.path().join("garbage");
+        std::fs::write(&path, b"not an image").expect("write");
+        assert_eq!(detect_format(&path), None);
+
+        let path = dir.path().join("garbage.png");
+        std::fs::write(&path, b"not an image").expect("write");
+        assert_eq!(detect_format(&path), Some(ImageFormat::Png));
+    }
+
+    #[test]
+    fn load_frame_falls_back_to_the_still_decoder() {
+        // A plain PNG never opens an animation stream; frame indices other
+        // than 0 hit the "not found" arm, not the animation path.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("plain.png");
+        std::fs::write(&path, encode_rgba_png(&[1, 2, 3, 255, 4, 5, 6, 255], 2, 1, None))
+            .expect("write fixture");
+        let (rgba, w, h) = load_frame(&path, 0).expect("still frame");
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(rgba, vec![1, 2, 3, 255, 4, 5, 6, 255]);
+        // A still has one frame; the still decoder returns it for any index.
+        // The only caller passes current_frame, which is 0 for stills.
+        assert_eq!(load_frame(&path, 1).expect("still frame"), (rgba, 2, 1));
+        // A missing file surfaces as FileNotFound, not InvalidData.
+        assert!(matches!(
+            load_frame(&dir.path().join("gone.png"), 0),
+            Err(DecodeError::FileNotFound(_))
+        ));
+    }
+
+    #[test]
+    fn decode_error_display_covers_every_arm() {
+        let cases: &[(DecodeError, &str)] = &[
+            (
+                DecodeError::UnsupportedFormat("no".into()),
+                "Failed to decode image: no",
+            ),
+            (
+                DecodeError::UnknownFormat("huh".into()),
+                "Failed to guess format: huh",
+            ),
+            (DecodeError::OutOfMemory, "Out of memory while decoding image"),
+            (DecodeError::ColorNotSupported, "Image colour type is not supported"),
+            (DecodeError::ReadError, "Failed to read image data"),
+            (DecodeError::WriteError, "Failed to write image data"),
+            (
+                DecodeError::InvalidData("bad".into()),
+                "Failed to decode image: bad",
+            ),
+            (
+                DecodeError::FileNotFound("gone".into()),
+                "Failed to open file: gone",
+            ),
+            (DecodeError::Aborted, "Image decoding was aborted"),
+            (DecodeError::GrayscaleOnly, "Only grayscale images are supported"),
+            (
+                DecodeError::OtherComponentsRequired,
+                "Image requires other colour components",
+            ),
+            (DecodeError::SizeNotSupported, "Image dimensions are not supported"),
+            (DecodeError::CantGetInformation, "Could not read image information"),
+        ];
+        for (err, expected) in cases {
+            assert_eq!(&err.to_string(), expected, "{err:?}");
+        }
     }
 }

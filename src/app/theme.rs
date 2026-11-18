@@ -391,7 +391,7 @@ impl crate::app::PhotonApp {
     /// system theme the palette was derived from, so `sync_system_theme` can
     /// detect OS theme changes.
     pub(crate) fn apply_current_theme(&mut self, ctx: &egui::Context) {
-        let system = ctx.system_theme();
+        let system = self.reported_system_theme(ctx);
         let sys_palette = match self.settings.appearance {
             Appearance::Dark => self.system_theme.pick(true),
             Appearance::Light => self.system_theme.pick(false),
@@ -411,6 +411,29 @@ impl crate::app::PhotonApp {
         };
     }
 
+    /// The OS dark/light report: winit's, or the XDG settings portal's on
+    /// Linux where winit has none (`app/system_theme.rs`).
+    fn reported_system_theme(&mut self, ctx: &egui::Context) -> Option<egui::Theme> {
+        self.poll_portal_theme();
+        ctx.system_theme().or(self.portal_system_theme)
+    }
+
+    /// Drain the portal watcher's pending reports.
+    fn poll_portal_theme(&mut self) {
+        let Some(rx) = self.portal_theme_rx.as_ref() else {
+            return;
+        };
+        loop {
+            match rx.try_recv() {
+                Ok(update) => self.portal_system_theme = update,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                // The watcher died (no session bus, or the portal vanished):
+                // keep the last report rather than snapping back to unknown.
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+            }
+        }
+    }
+
     /// Follow the OS theme while `Appearance::System` is selected: re-apply
     /// whenever the reported theme changes, including unknown → known. A
     /// flip also re-reads the live OS theme — the platform palette usually
@@ -420,7 +443,7 @@ impl crate::app::PhotonApp {
             self.last_system_theme = None;
             return;
         }
-        let system = ctx.system_theme();
+        let system = self.reported_system_theme(ctx);
         if self.last_system_theme != system {
             self.system_theme = crate::app::system_theme::SystemTheme::read();
             self.apply_current_theme(ctx);
@@ -723,6 +746,37 @@ mod tests {
             pass(Some(egui::Theme::Light), &mut app),
             Palette::nord_light()
         );
+    }
+
+    /// On Linux the winit report is always None; the XDG portal's value
+    /// (drained into `portal_system_theme`) must drive the follow-system
+    /// re-apply in its place.
+    #[test]
+    fn portal_report_drives_follow_system_when_winit_reports_nothing() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::PhotonApp::new();
+        app.settings.appearance = Appearance::System;
+        app.settings.palette = PaletteFamily::Nord;
+
+        let pass = |app: &mut crate::app::PhotonApp| {
+            ctx.begin_pass(egui::RawInput::default());
+            app.sync_system_theme(&ctx);
+            let active = palette(&ctx);
+            let mut output = ctx.end_pass();
+            output.textures_delta.clear();
+            active
+        };
+
+        // The watcher's initial report lands.
+        app.portal_system_theme = Some(egui::Theme::Light);
+        assert_eq!(pass(&mut app), Palette::nord_light());
+        // A portal update re-applies that frame.
+        app.portal_system_theme = Some(egui::Theme::Dark);
+        assert_eq!(pass(&mut app), Palette::nord_dark());
+        // Losing the report (portal gone, scheme "no preference") falls back
+        // to the dark variant.
+        app.portal_system_theme = None;
+        assert_eq!(pass(&mut app), Palette::nord_dark());
     }
 
     /// Palette colour never changes geometry: every variant applies egui's
