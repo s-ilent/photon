@@ -30,8 +30,8 @@ const TOOLS_RIGHT: [ToolButton; 2] = [
     },
 ];
 
-/// Left-hand buttons, in display order.
-const TOOLS_LEFT: [ToolSlot; 18] = [
+/// Left-hand buttons, grouped by task and kept in display order.
+const TOOLS_LEFT: [ToolSlot; 16] = [
     ToolSlot::Button(ToolButton {
         command: Command::Open,
         icon: "OpenFile",
@@ -70,7 +70,6 @@ const TOOLS_LEFT: [ToolSlot; 18] = [
         icon: "OpenPane",
         tooltip: "Toggle the file list",
     }),
-    ToolSlot::Separator,
     ToolSlot::Button(ToolButton {
         command: Command::PrevImage,
         icon: "ChevronLeft",
@@ -92,7 +91,6 @@ const TOOLS_LEFT: [ToolSlot; 18] = [
         icon: "Zoom",
         tooltip: "Actual size",
     }),
-    ToolSlot::Separator,
     ToolSlot::Button(ToolButton {
         command: Command::ToggleAlphaOpaque,
         icon: "AlphaOpaque",
@@ -209,25 +207,13 @@ impl app::PhotonApp {
         self.check_batch_status(ctx);
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(crate::ui::metrics::WINDOW_RESIZE_EDGE);
             for button in &TOOLS_RIGHT {
                 self.toolbar_button(ui, ctx, button);
             }
             ui.separator();
-            // The mouse-mode button is icon-only; the live mode name lives in
-            // the tooltip, so it stays outside the static table.
-            let tooltip = format!(
-                "Mouse mode: {}{}",
-                self.mode.name(),
-                Command::CycleMouseMode.shortcut_hint(ctx, &self.bindings)
-            );
-            if crate::ui::widgets::icon_button(ui, "Mouse", true)
-                .on_hover_text(&tooltip)
-                .clicked()
-            {
-                self.run_command(Command::CycleMouseMode, ctx);
-            }
-
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add_space(crate::ui::metrics::WINDOW_RESIZE_EDGE);
                 for slot in &TOOLS_LEFT {
                     match slot {
                         ToolSlot::Separator => {

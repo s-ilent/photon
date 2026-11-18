@@ -1,15 +1,27 @@
 use crate::app;
+use crate::commands::Command;
+use crate::ui::metrics;
 use eframe::egui;
 
 impl app::PhotonApp {
     pub(crate) fn ui_info_bar(&mut self, ui: &mut egui::Ui) {
-        // The mouse readout is laid out first (right-to-left) so it always
-        // gets its space; the readouts fill what remains (the toolbar's
-        // pattern) and clip at its edge instead of overlapping it.
+        let ctx = ui.ctx().clone();
+        let show_zoom_slider = ui.available_width() >= metrics::ZOOM_SLIDER_BREAKPOINT;
+        // Fixed controls are allocated first from the right; the status readouts
+        // then clip within whatever width remains.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // Far right: the live mouse mode, plain like the other readouts
-            // (UI-DESIGN §6). The toolbar keeps the cycle control.
-            ui.label(format!("Mouse: {}", self.mode.name()));
+            ui.add_space(metrics::WINDOW_RESIZE_EDGE);
+            let mode_tooltip = format!(
+                "Cycle mouse mode{}",
+                Command::CycleMouseMode.shortcut_hint(&ctx, &self.bindings)
+            );
+            if ui
+                .button(format!("Mouse: {}", self.mode.name()))
+                .on_hover_text(mode_tooltip)
+                .clicked()
+            {
+                self.run_command(Command::CycleMouseMode, &ctx);
+            }
 
             // Animation transport: frame counter plus play/pause and step,
             // pinned beside the mouse readout so a long total is never
@@ -102,7 +114,22 @@ impl app::PhotonApp {
                 }
             }
 
+            ui.separator();
+            let fullscreen_tooltip = format!(
+                "Toggle Fullscreen{}",
+                Command::ToggleFullscreen.shortcut_hint(&ctx, &self.bindings)
+            );
+            if crate::ui::widgets::icon_button(ui, "FullScreen", true)
+                .on_hover_text(fullscreen_tooltip)
+                .clicked()
+            {
+                self.run_command(Command::ToggleFullscreen, &ctx);
+            }
+            ui.separator();
+            self.ui_zoom_control(ui, &ctx, show_zoom_slider);
+
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add_space(metrics::WINDOW_RESIZE_EDGE);
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
 
                 if self.is_pasted {
@@ -135,11 +162,6 @@ impl app::PhotonApp {
                         .on_hover_text("Float source, tonemapped to display range");
                     ui.separator();
                 }
-                ui.label(format!(
-                    "Zoom: {}",
-                    app::view::zoom_percent_label(self.zoom)
-                ));
-
                 if let Some(status) = &self.save_status
                     && std::time::Instant::now() < status.expires
                 {
@@ -195,5 +217,57 @@ impl app::PhotonApp {
                 }
             });
         });
+    }
+
+    fn ui_zoom_control(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, show_slider: bool) {
+        egui::ComboBox::from_id_salt("info_bar_zoom_preset")
+            .width(metrics::ZOOM_MENU_WIDTH)
+            .selected_text(format!(
+                "Zoom: {}",
+                app::view::zoom_percent_label(self.zoom)
+            ))
+            .show_ui(ui, |ui| {
+                let fit = Command::FitImage;
+                if ui
+                    .add_enabled(self.command_enabled(fit), egui::Button::new("Fit Image"))
+                    .clicked()
+                {
+                    ui.close();
+                    self.run_command(fit, ctx);
+                }
+                let actual = Command::ZoomActualSize;
+                if ui
+                    .add_enabled(
+                        self.command_enabled(actual),
+                        egui::Button::new("Actual Size"),
+                    )
+                    .clicked()
+                {
+                    ui.close();
+                    self.run_command(actual, ctx);
+                }
+            });
+
+        if show_slider && let Some((width, height)) = self.image_dimensions {
+            let canvas = (ctx.content_rect().size() - self.chrome).max(egui::Vec2::splat(1.0));
+            let limits = app::view::zoom_limits(canvas, egui::vec2(width as f32, height as f32));
+            let mut zoom = app::view::clamp_to_limits(self.zoom, limits);
+            let response = ui
+                .scope(|ui| {
+                    ui.spacing_mut().slider_width = metrics::ZOOM_SLIDER_WIDTH;
+                    ui.add_enabled(
+                        !self.zoom_lock.is_locked(),
+                        egui::Slider::new(&mut zoom, limits.0..=limits.1)
+                            .logarithmic(true)
+                            .show_value(false),
+                    )
+                })
+                .inner
+                .on_hover_text("Drag to adjust zoom");
+            if response.changed() {
+                // Preserve the pan offset while scaling around the image centre.
+                self.zoom = zoom;
+            }
+        }
     }
 }

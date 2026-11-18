@@ -30,6 +30,11 @@ pub(crate) const WINDOW_CONTROL_RESTORE_SIZE: f32 = 10.0;
 pub(crate) const WINDOW_CONTROL_RESTORE_BACK_OFFSET: f32 = 3.0;
 pub(crate) const WINDOW_CONTROL_RESTORE_FRONT_OFFSET: f32 = 1.0;
 
+/// Footer zoom controls adapt to the app width; narrow windows keep the preset menu.
+pub(crate) const ZOOM_SLIDER_WIDTH: f32 = 112.0;
+pub(crate) const ZOOM_SLIDER_BREAKPOINT: f32 = 900.0;
+pub(crate) const ZOOM_MENU_WIDTH: f32 = 104.0;
+
 /// Button padding: Fluent's controls are wide and short; egui's 0.34 default
 /// (4, 1) reads cramped beside them.
 pub(crate) const BUTTON_PAD_X: f32 = 10.0;

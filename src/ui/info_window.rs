@@ -90,6 +90,13 @@ impl PhotonApp {
 /// The window body. Read-only over `PhotonApp`; reports a Refresh click so the
 /// caller can re-probe after the borrow ends.
 fn info_window_body(ui: &mut egui::Ui, app: &PhotonApp) -> bool {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| info_window_contents(ui, app))
+        .inner
+}
+
+fn info_window_contents(ui: &mut egui::Ui, app: &PhotonApp) -> bool {
     if app.target_path.is_none() {
         if app.is_pasted {
             pasted_section(ui, app);
@@ -191,13 +198,9 @@ fn info_window_body(ui: &mut egui::Ui, app: &PhotonApp) -> bool {
             ui.label("Exif block unreadable.");
         } else {
             egui::CollapsingHeader::new(format!("Exif tags ({})", rows.len())).show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(240.0)
-                    .show(ui, |ui| {
-                        for (index, row) in rows.iter().enumerate() {
-                            exif_row(ui, row, index % 2 == 1);
-                        }
-                    });
+                for (index, row) in rows.iter().enumerate() {
+                    exif_row(ui, row, index % 2 == 1);
+                }
             });
         }
     }
