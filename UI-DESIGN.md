@@ -16,10 +16,10 @@ The classic desktop three-region model:
 
 | Region | Widget | Contents |
 | --- | --- | --- |
-| Top | `MenuBar` + `TopBottomPanel::top` | Menu bar, toolbar buttons |
+| Top | Windows: custom title/menu row + toolbar; macOS/Linux: native titlebar + menu row + toolbar | App identity and registry-driven menus, then grouped command buttons |
 | Left | `SidePanel::left` | File list — navigation only |
 | Centre | `CentralPanel` | The image canvas — the workspace |
-| Bottom | `TopBottomPanel::bottom` | Info bar: index, filename, dimensions, zoom, colour space, pixel readout, animation transport, status messages |
+| Bottom | `TopBottomPanel::bottom` | Info bar: index, filename, dimensions, colour space, pixel readout, status; responsive zoom controls, fullscreen, animation transport and clickable mouse-mode indicator on the right |
 
 Rules:
 
@@ -27,6 +27,13 @@ Rules:
 - The canvas stays uncluttered; overlays carry transient state only (loading,
   error), one at a time.
 - Panels are toggled, not rebuilt; toggling preserves their state.
+- On Windows the title/menu row is custom-drawn and draggable, with minimize,
+  maximize/restore, close and resize affordances; macOS/Linux retain native
+  window decorations and keep the menu row in the app content.
+- The bottom bar reserves the right edge for mouse mode and animation controls;
+  the zoom slider appears at widths of 900 points or more and collapses below
+  that, while the percentage preset menu and fullscreen action remain available
+  at the 640×480 minimum.
 - Layout state persists across restarts so the app looks like the last
   session: the sidebar width and open/closed state, and whether Preferences,
   Image Information and Convert are open. Stored in `config.ron`; the sidebar
@@ -151,12 +158,15 @@ cannot honour Photon's rules below, a token-drawn equivalent in
 
 - Bottom-bar status messages are plain text — no colour; colour is reserved
   for extreme errors.
+- The right side of the bottom bar groups the zoom slider (when space allows),
+  zoom-percentage preset menu, fullscreen action, animation transport and a
+  clickable mouse-mode indicator. Fit Image and Actual Size remain available
+  from the zoom menu as well as their existing command surfaces.
 - Animation playback is readout, not chrome: the frame counter is plain text,
   and the previous / play-pause / next controls are icon buttons with
-  tooltips. They appear only while an animated image is displayed, pinned to
-  the right edge beside the mouse-mode readout so a long total can never be
-  clipped; the transport is disabled until a preloaded first frame has been
-  upgraded.
+  tooltips. They appear only while an animated image is displayed beside the
+  mouse-mode indicator, and are disabled until a preloaded first frame has
+  been upgraded.
 - One status line at a time; a new message replaces the old.
 - Load failures land in the centre overlay, classified unsupported-format vs
   error. No dialog storms.
