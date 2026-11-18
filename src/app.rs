@@ -25,6 +25,8 @@ pub(crate) mod cli;
 mod clipboard;
 mod config;
 mod loader;
+#[cfg(windows)]
+mod mica;
 // Gesture → action mapping for the mouse modes (Roadmap §10): the canvas
 // resolves every drag / wheel / double-click through the active preset.
 mod mouse_map;
@@ -460,6 +462,12 @@ pub struct PhotonApp {
     pub(crate) initial_window_center_pending: bool,
     /// egui texture and physical pixel size for the custom Windows titlebar icon.
     pub(crate) titlebar_icon: Option<(u32, egui::TextureHandle)>,
+    /// Whether DWM accepted the Windows Mica backdrop attribute; None means pending.
+    #[cfg(windows)]
+    pub(crate) mica_backdrop: Option<bool>,
+    /// Last DWM dark/light mode requested for Mica, kept in step with Photon.
+    #[cfg(windows)]
+    pub(crate) mica_dark_mode: Option<bool>,
     /// The Preferences window's selected page (index into its page list).
     pub(crate) preferences_page: usize,
     /// Effective shortcut table: defaults with `settings.shortcut_overrides`
@@ -552,6 +560,11 @@ impl PhotonApp {
             initial_window_fit_pending: true,
             #[cfg(windows)]
             initial_window_center_pending: true,
+            titlebar_icon: None,
+            #[cfg(windows)]
+            mica_backdrop: None,
+            #[cfg(windows)]
+            mica_dark_mode: None,
             preferences_page: 0,
             bindings: crate::commands::effective_bindings(&[]),
             binding_capture: None,

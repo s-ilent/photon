@@ -128,6 +128,9 @@ impl eframe::App for app::PhotonApp {
         self.sync_system_theme(&ctx);
 
         #[cfg(windows)]
+        self.apply_mica_backdrop(_frame, app::theme::palette(&ctx).dark);
+
+        #[cfg(windows)]
         if std::mem::replace(&mut self.initial_window_center_pending, false) {
             self.center_window(&ctx);
         }
@@ -186,11 +189,43 @@ impl eframe::App for app::PhotonApp {
 
         self.save_config_if_changed();
 
-        egui::Panel::top("menubar").show(ui, |ui| self.ui_menu_bar(ui, &ctx));
+        #[cfg(windows)]
+        let mica_active = self.mica_backdrop == Some(true);
+        #[cfg(not(windows))]
+        let mica_active = false;
+        let chrome_frame = |style: &egui::Style| {
+            let frame = egui::Frame::side_top_panel(style);
+            if mica_active {
+                frame.fill(egui::Color32::TRANSPARENT)
+            } else {
+                frame
+            }
+        };
 
-        egui::Panel::top("toolbar").show(ui, |ui| self.ui_toolbar(ui, &ctx));
+        if cfg!(windows) {
+            let palette = app::theme::palette(&ctx);
+            let titlebar_fill = if mica_active {
+                egui::Color32::TRANSPARENT
+            } else {
+                palette.bg
+            };
+            egui::Panel::top("titlebar")
+                .exact_size(ui::metrics::TITLEBAR_HEIGHT)
+                .frame(egui::Frame::new().fill(titlebar_fill).inner_margin(
+                    egui::Margin::symmetric(ui::metrics::TITLEBAR_SIDE_PAD as i8, 0),
+                ))
+                .show(ui, |ui| ui::titlebar::show(self, ui, &ctx));
+        } else {
+            egui::Panel::top("menubar").show(ui, |ui| self.ui_menu_bar(ui, &ctx));
+        }
 
-        egui::Panel::bottom("info").show(ui, |ui| self.ui_info_bar(ui));
+        egui::Panel::top("toolbar")
+            .frame(chrome_frame(ui.style()))
+            .show(ui, |ui| self.ui_toolbar(ui, &ctx));
+
+        egui::Panel::bottom("info")
+            .frame(chrome_frame(ui.style()))
+            .show(ui, |ui| self.ui_info_bar(ui));
 
         if self.sidebar_open {
             let panel = match self.settings.sidebar_side {
@@ -205,6 +240,7 @@ impl eframe::App for app::PhotonApp {
                 .resizable(true)
                 .min_size(ui::sidebar::MIN_WIDTH)
                 .default_size(width)
+                .frame(chrome_frame(ui.style()))
                 .show(ui, |ui| self.ui_sidebar(ui));
             // Commit on drag end only, so a resize does not rewrite config.ron
             // every frame.
@@ -219,16 +255,25 @@ impl eframe::App for app::PhotonApp {
             }
         }
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            if self.is_loading_dir {
-                self.ui_status_overlay(
-                    &ctx,
-                    app::StatusOverlay::Loading("Loading Directory…".to_string()),
-                );
-            } else {
-                self.draw_image_workspace(ui);
-            }
-        });
+        // Mica is the window's base material; the canvas and image/checkerboard paint over it.
+        let central_frame = egui::Frame::central_panel(ui.style());
+        let central_frame = if mica_active {
+            central_frame.fill(egui::Color32::TRANSPARENT)
+        } else {
+            central_frame
+        };
+        egui::CentralPanel::default()
+            .frame(central_frame)
+            .show(ui, |ui| {
+                if self.is_loading_dir {
+                    self.ui_status_overlay(
+                        &ctx,
+                        app::StatusOverlay::Loading("Loading Directory…".to_string()),
+                    );
+                } else {
+                    self.draw_image_workspace(ui);
+                }
+            });
 
         // Tool windows are native OS child windows (viewports), rendered
         // after the panels so their state edits land as complete passes.
@@ -236,6 +281,23 @@ impl eframe::App for app::PhotonApp {
         self.batch.save_options.preserve_metadata = self.settings.preserve_metadata;
         ui::batch_window::show(&ctx, &mut self.batch, &self.images);
         self.show_settings_viewport(&ctx);
+        if cfg!(windows) {
+            ui::titlebar::handle_resize(&ctx);
+        }
+    }
+
+    #[cfg(windows)]
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        if self.mica_backdrop == Some(true) {
+            [0.0; 4]
+        } else {
+            visuals.window_fill().to_normalized_gamma_f32()
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        egui::Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32()
     }
 }
 
@@ -322,9 +384,10 @@ fn main() -> eframe::Result<()> {
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_inner_size([1024.0, 768.0])
-                .with_min_inner_size([640.0, 480.0])
+                .with_min_inner_size(app::view::MIN_WINDOW_SIZE)
                 .with_resizable(true)
-                .with_decorations(true)
+                .with_decorations(!cfg!(windows))
+                .with_transparent(cfg!(windows))
                 .with_icon(app_icon()),
             wgpu_options: WgpuConfiguration {
                 surface: egui_wgpu::SurfaceConfig {

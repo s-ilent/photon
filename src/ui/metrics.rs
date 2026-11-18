@@ -10,6 +10,26 @@
 /// than anything else.
 pub(crate) const CONTROL_HEIGHT: f32 = 32.0;
 
+/// Integrated Windows titlebar row and its interactive dimensions.
+pub(crate) const TITLEBAR_HEIGHT: f32 = 44.0;
+pub(crate) const TITLEBAR_SIDE_PAD: f32 = 6.0;
+pub(crate) const WINDOW_RESIZE_EDGE: f32 = 6.0;
+pub(crate) const TITLEBAR_ICON_SIZE: f32 = 20.0;
+pub(crate) const TITLEBAR_ICON_LEFT_INSET: f32 = 4.0;
+pub(crate) const TITLEBAR_ICON_TITLE_GAP: f32 = 12.0;
+pub(crate) const TITLEBAR_TITLE_WIDTH: f32 = 64.0;
+pub(crate) const TITLEBAR_BRAND_MENU_GAP: f32 = 24.0;
+pub(crate) const TITLEBAR_MENU_BUTTON_PAD_X: f32 = 2.0;
+pub(crate) const WINDOW_CONTROL_WIDTH: f32 = 44.0;
+pub(crate) const WINDOW_CONTROL_STROKE: f32 = 1.2;
+pub(crate) const WINDOW_CONTROL_ICON_SIZE: f32 = 12.0;
+pub(crate) const WINDOW_CONTROL_CLOSE_FONT_SIZE: f32 = 16.0;
+pub(crate) const WINDOW_CONTROL_MINIMIZE_HALF_WIDTH: f32 = 6.0;
+pub(crate) const WINDOW_CONTROL_MINIMIZE_Y: f32 = 4.0;
+pub(crate) const WINDOW_CONTROL_RESTORE_SIZE: f32 = 10.0;
+pub(crate) const WINDOW_CONTROL_RESTORE_BACK_OFFSET: f32 = 3.0;
+pub(crate) const WINDOW_CONTROL_RESTORE_FRONT_OFFSET: f32 = 1.0;
+
 /// Button padding: Fluent's controls are wide and short; egui's 0.34 default
 /// (4, 1) reads cramped beside them.
 pub(crate) const BUTTON_PAD_X: f32 = 10.0;
