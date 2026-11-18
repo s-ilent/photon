@@ -452,6 +452,14 @@ pub struct PhotonApp {
     /// Set when a new image is displayed; the canvas consumes it to resize the
     /// OS window to the image per `settings.fit_window` (Roadmap.md §3).
     pub(crate) pending_window_fit: bool,
+    /// Windows starts by sizing the window to its first displayed image.
+    #[cfg(windows)]
+    pub(crate) initial_window_fit_pending: bool,
+    /// Windows initially places the app window at the screen centre.
+    #[cfg(windows)]
+    pub(crate) initial_window_center_pending: bool,
+    /// egui texture and physical pixel size for the custom Windows titlebar icon.
+    pub(crate) titlebar_icon: Option<(u32, egui::TextureHandle)>,
     /// The Preferences window's selected page (index into its page list).
     pub(crate) preferences_page: usize,
     /// Effective shortcut table: defaults with `settings.shortcut_overrides`
@@ -540,6 +548,10 @@ impl PhotonApp {
             edit_undo: edit::UndoStack::new(),
             zoom_lock: view::ZoomLock::new(),
             pending_window_fit: false,
+            #[cfg(windows)]
+            initial_window_fit_pending: true,
+            #[cfg(windows)]
+            initial_window_center_pending: true,
             preferences_page: 0,
             bindings: crate::commands::effective_bindings(&[]),
             binding_capture: None,

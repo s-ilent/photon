@@ -127,6 +127,11 @@ impl eframe::App for app::PhotonApp {
         // and on every later change.
         self.sync_system_theme(&ctx);
 
+        #[cfg(windows)]
+        if std::mem::replace(&mut self.initial_window_center_pending, false) {
+            self.center_window(&ctx);
+        }
+
         ctx.input(|i| {
             for event in &i.events {
                 if let egui::Event::Key {

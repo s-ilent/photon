@@ -542,8 +542,8 @@ impl PhotonApp {
 /// Fit-window / zoom-to-desktop actions (Roadmap §3).
 impl PhotonApp {
     /// Resize the OS window so the canvas can show the displayed image at
-    /// 100%, then recentre it. No-op when the mode is `DontFit` or nothing is
-    /// loaded.
+    /// 100%, then recentre it. On Windows the first displayed image is fitted
+    /// regardless of `settings.fit_window`; later images follow that setting.
     ///
     /// The resize happens only when the image plus the measured chrome fits
     /// the monitor on both axes. An image taller or wider than the screen
@@ -559,12 +559,21 @@ impl PhotonApp {
     /// locked zoom still wins, and `needs_fit` is consumed so the same-frame
     /// stale-rect fit cannot overwrite the zoom.
     pub(crate) fn fit_window_to_image(&mut self, ctx: &egui::Context) {
-        if self.settings.fit_window == view::FitWindow::DontFit {
-            return;
-        }
         let Some((width, height)) = self.image_dimensions else {
             return;
         };
+        #[cfg(windows)]
+        let initial_fit = std::mem::replace(&mut self.initial_window_fit_pending, false);
+        #[cfg(not(windows))]
+        let initial_fit = false;
+        let fit_window = if initial_fit {
+            view::FitWindow::AlwaysResize
+        } else {
+            self.settings.fit_window
+        };
+        if fit_window == view::FitWindow::DontFit {
+            return;
+        }
         let window = ctx.viewport_rect().size();
         let monitor = monitor_size(ctx, window);
         let image = egui::vec2(width as f32, height as f32);
@@ -573,7 +582,7 @@ impl PhotonApp {
             window,
             self.chrome,
             monitor,
-            self.settings.fit_window,
+            fit_window,
         );
         let Some(target) = target else {
             // The image cannot be shown at 100% inside the screen: send no
