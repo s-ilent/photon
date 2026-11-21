@@ -300,7 +300,7 @@ impl Command {
 pub(crate) fn default_bindings() -> &'static [(Command, Option<egui::KeyboardShortcut>)] {
     use egui::{Key, KeyboardShortcut, Modifiers};
 
-    static BINDINGS: [(Command, Option<KeyboardShortcut>); 32] = [
+    static BINDINGS: [(Command, Option<KeyboardShortcut>); 33] = [
         (
             Command::Open,
             Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::O)),

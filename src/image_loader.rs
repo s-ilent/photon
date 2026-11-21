@@ -341,7 +341,7 @@ fn load_generic(
             // The extension may lie (a PNG saved as .tga, or the reverse);
             // retry once with the content's own format when it differs.
             let sniffed = reader_for(path, None).ok().and_then(|r| r.format());
-            match sniffed.filter(|f| Some(*f) != named) {
+            match sniffed.filter(|f| Some(*f) != format) {
                 Some(format) => reader_for(path, Some(format))
                     .and_then(|r| {
                         r.into_decoder()

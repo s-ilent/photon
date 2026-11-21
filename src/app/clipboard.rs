@@ -118,8 +118,6 @@ pub(crate) fn current_rgba(app: &PhotonApp) -> Option<(Vec<u8>, u32, u32)> {
                 return Some((rgba.clone(), w, h));
             }
         }
-            }
-        }
 
         // The current frame is outside the resident window (or this was a
         // cache hit): decode just that frame.

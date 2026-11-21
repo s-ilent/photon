@@ -105,6 +105,7 @@ fn font_from(sys: &native_theme::SystemTheme) -> Option<FontChoice> {
         family: font.family.to_string(),
         weight: font.weight,
     })
+}
 
 use eframe::egui;
 
@@ -204,7 +205,9 @@ mod tests {
         if let Some(p) = sys.light {
             assert!(!p.dark);
         }
+    }
 
+    #[test]
     fn color_scheme_values_map_to_themes() {
         assert_eq!(theme_from_color_scheme(1), Some(egui::Theme::Dark));
         assert_eq!(theme_from_color_scheme(2), Some(egui::Theme::Light));

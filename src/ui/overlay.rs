@@ -46,7 +46,7 @@ impl PhotonApp {
                         ));
                     }
                     StatusOverlay::DirectoryGone(name) => {
-                        ui.label(egui::RichText::new(icons::FOLDER_MINUS).size(32.0));
+                        crate::ui::widgets::minus_line(ui, palette.warning);
                         ui.add_space(8.0);
                         ui.add(overlay_label(
                             &format!("Folder no longer available: {}", name),
