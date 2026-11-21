@@ -825,7 +825,7 @@ fn render_texture_sidebar_toggle_and_hidden_panel() {
     let mut h = harness([960.0, 560.0], move |ui| main_window_body(&mut app, ui));
     h.run_steps(4);
     assert!(
-        h.query_by_label(egui_phosphor::regular::STACK).is_some(),
+        h.query_by_label(&crate::app::icons::text("FileLayers")).is_some(),
         "the texture-sidebar toggle is on the toolbar"
     );
     save(h, "texture_sidebar_toggle_enabled.png");
@@ -842,7 +842,7 @@ fn render_texture_sidebar_toggle_and_hidden_panel() {
     let mut h = harness([960.0, 560.0], move |ui| main_window_body(&mut app, ui));
     h.run_steps(4);
     assert!(
-        h.query_by_label(egui_phosphor::regular::STACK).is_some(),
+        h.query_by_label(&crate::app::icons::text("FileLayers")).is_some(),
         "the toggle is disabled, not hidden"
     );
     save(h, "texture_sidebar_toggle_disabled.png");

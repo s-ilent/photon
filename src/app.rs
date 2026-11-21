@@ -68,6 +68,10 @@ pub(crate) mod theme;
 // `image_pixel_at`/`html_hex` into the cursor pixel readout, `tile_offsets`
 // into the tile-repeat view, and `FitMode` is user-selectable.
 pub(crate) mod view;
+// Window placement and sizing rules (Preferences → View → Window): the
+// position and size policies, the Remember geometry, and the Win32 work-area
+// queries behind them.
+pub(crate) mod window_rules;
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Priority {
@@ -503,15 +507,23 @@ pub struct PhotonApp {
     /// Holds the current magnification across navigation (Roadmap.md §3).
     /// Gated by `settings.lock_zoom`; capturing the zoom is an explicit action.
     pub(crate) zoom_lock: view::ZoomLock,
-    /// Set when a new image is displayed; the canvas consumes it to resize the
-    /// OS window to the image per `settings.fit_window` (Roadmap.md §3).
+    /// Set when a new image is displayed; the canvas consumes it to apply the
+    /// window rules (Preferences → View → Window).
     pub(crate) pending_window_fit: bool,
-    /// Windows starts by sizing the window to its first displayed image.
+    /// Whether the launch-time window rules have been applied. The first
+    /// displayed image is the launch event for image-derived sizes.
+    pub(crate) window_rules_applied: bool,
+    /// Set when the user drags the window, so a position rule does not undo a
+    /// deliberate move on the next image.
+    pub(crate) window_moved_by_user: bool,
+    /// Last geometry seen while the window was settled, for the Remember modes.
+    pub(crate) window_geometry_seen: Option<window_rules::WindowGeometry>,
+    /// Whether the window was maximized on the previous frame, so a restore can
+    /// be detected and the restored rectangle saved.
+    pub(crate) window_was_maximized: bool,
+    /// The main window's native handle, for the Win32 work-area queries.
     #[cfg(windows)]
-    pub(crate) initial_window_fit_pending: bool,
-    /// Windows initially places the app window at the screen centre.
-    #[cfg(windows)]
-    pub(crate) initial_window_center_pending: bool,
+    pub(crate) window_hwnd: Option<*mut std::ffi::c_void>,
     /// egui texture and physical pixel size for the custom Windows titlebar icon.
     pub(crate) titlebar_icon: Option<(u32, egui::TextureHandle)>,
     /// Whether DWM accepted the Windows Mica backdrop attribute; None means pending.
@@ -638,10 +650,12 @@ impl PhotonApp {
             edit_undo: edit::UndoStack::new(),
             zoom_lock: view::ZoomLock::new(),
             pending_window_fit: false,
+            window_rules_applied: false,
+            window_moved_by_user: false,
+            window_geometry_seen: None,
+            window_was_maximized: false,
             #[cfg(windows)]
-            initial_window_fit_pending: true,
-            #[cfg(windows)]
-            initial_window_center_pending: true,
+            window_hwnd: None,
             titlebar_icon: None,
             #[cfg(windows)]
             mica_backdrop: None,

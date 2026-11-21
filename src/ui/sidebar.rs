@@ -263,14 +263,14 @@ mod tests {
 
     #[test]
     fn file_type_icon_maps_extensions_and_lowercases() {
-        assert_eq!(file_type_icon(std::path::Path::new("a.png")), icons::FILE_PNG);
-        assert_eq!(file_type_icon(std::path::Path::new("a.PNG")), icons::FILE_PNG);
-        assert_eq!(file_type_icon(std::path::Path::new("a.jpg")), icons::FILE_JPG);
-        assert_eq!(file_type_icon(std::path::Path::new("a.JPEG")), icons::FILE_JPG);
-        assert_eq!(file_type_icon(std::path::Path::new("a.dds")), icons::CUBE);
-        assert_eq!(file_type_icon(std::path::Path::new("a.hdr")), icons::SUN_HORIZON);
-        assert_eq!(file_type_icon(std::path::Path::new("a.EXR")), icons::SUN_HORIZON);
-        assert_eq!(file_type_icon(std::path::Path::new("a.webp")), icons::FILE);
-        assert_eq!(file_type_icon(std::path::Path::new("noext")), icons::FILE);
+        assert_eq!(file_type_icon(std::path::Path::new("a.png")), "FileImage");
+        assert_eq!(file_type_icon(std::path::Path::new("a.PNG")), "FileImage");
+        assert_eq!(file_type_icon(std::path::Path::new("a.jpg")), "FilePhoto");
+        assert_eq!(file_type_icon(std::path::Path::new("a.JPEG")), "FilePhoto");
+        assert_eq!(file_type_icon(std::path::Path::new("a.dds")), "FileLayers");
+        assert_eq!(file_type_icon(std::path::Path::new("a.hdr")), "FileHdr");
+        assert_eq!(file_type_icon(std::path::Path::new("a.EXR")), "FileHdr");
+        assert_eq!(file_type_icon(std::path::Path::new("a.webp")), "FileGeneric");
+        assert_eq!(file_type_icon(std::path::Path::new("noext")), "FileGeneric");
     }
 }

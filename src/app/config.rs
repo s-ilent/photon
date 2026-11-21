@@ -162,7 +162,18 @@ mod tests {
             apply_icc: false,
             animate_images: false,
             preserve_metadata: false,
-            fit_window: crate::app::view::FitWindow::AlwaysResize,
+            window_position: crate::app::window_rules::WindowPosition::RememberLast,
+            window_size: crate::app::window_rules::WindowSize::Custom,
+            window_rules_apply: crate::app::window_rules::WindowRulesApply::OnEveryImage,
+            window_custom_width: 1280.0,
+            window_custom_height: 720.0,
+            window_last_geometry: Some(crate::app::window_rules::WindowGeometry {
+                x: 40.0,
+                y: 60.0,
+                width: 1280.0,
+                height: 720.0,
+            }),
+            window_restored_geometry: None,
             sort_mode: SortMode::FileSizeSmallest,
             sidebar_side: crate::app::Side::Right,
             sidebar_align: crate::app::Side::Right,
@@ -455,24 +466,52 @@ mod tests {
     }
 
     #[test]
-    fn fit_window_all_variants_roundtrip() {
-        for mode in [
-            crate::app::view::FitWindow::DontFit,
-            crate::app::view::FitWindow::EnlargeIfSmaller,
-            crate::app::view::FitWindow::AlwaysResize,
-        ] {
+    fn window_rules_all_variants_roundtrip() {
+        use crate::app::window_rules::{WindowPosition, WindowRulesApply, WindowSize};
+        for mode in WindowPosition::ALL {
             let settings = AppSettings {
-                fit_window: mode,
+                window_position: mode,
                 ..AppSettings::default()
             };
             let parsed = parse_config(&serialize_settings(&settings));
-            assert_eq!(parsed.fit_window, mode);
+            assert_eq!(parsed.window_position, mode);
+        }
+        for mode in WindowSize::ALL {
+            let settings = AppSettings {
+                window_size: mode,
+                ..AppSettings::default()
+            };
+            let parsed = parse_config(&serialize_settings(&settings));
+            assert_eq!(parsed.window_size, mode);
+        }
+        for mode in WindowRulesApply::ALL {
+            let settings = AppSettings {
+                window_rules_apply: mode,
+                ..AppSettings::default()
+            };
+            let parsed = parse_config(&serialize_settings(&settings));
+            assert_eq!(parsed.window_rules_apply, mode);
         }
     }
 
     #[test]
+    fn legacy_fit_window_is_ignored_and_defaults_apply() {
+        // The old `fit_window` field is gone; a config carrying it must still
+        // load, with the new window rules at their defaults.
+        let parsed = parse_config("(fit_window: always_resize)");
+        assert_eq!(
+            parsed.window_size,
+            crate::app::window_rules::WindowSize::FitToImage
+        );
+        assert_eq!(
+            parsed.window_position,
+            crate::app::window_rules::WindowPosition::Centre
+        );
+    }
+
+    #[test]
     fn enum_wire_names_pin_the_snake_case_tokens() {
-        use crate::app::view::{FitMode, FitWindow};
+        use crate::app::view::FitMode;
 
         // Serialization must emit exactly this token for this variant and
         // parsing the token back must select it. A rename silently falls
@@ -503,9 +542,18 @@ mod tests {
             ("fit_mode", "dont_fit", AppSettings { fit_mode: FitMode::DontFit, ..d.clone() }),
             ("fit_mode", "reduce_only", AppSettings { fit_mode: FitMode::ReduceOnly, ..d.clone() }),
             ("fit_mode", "always_fit", AppSettings { fit_mode: FitMode::AlwaysFit, ..d.clone() }),
-            ("fit_window", "dont_fit", AppSettings { fit_window: FitWindow::DontFit, ..d.clone() }),
-            ("fit_window", "enlarge_if_smaller", AppSettings { fit_window: FitWindow::EnlargeIfSmaller, ..d.clone() }),
-            ("fit_window", "always_resize", AppSettings { fit_window: FitWindow::AlwaysResize, ..d }),
+            ("window_position", "os_default", AppSettings { window_position: crate::app::window_rules::WindowPosition::OsDefault, ..d.clone() }),
+            ("window_position", "centre", AppSettings { window_position: crate::app::window_rules::WindowPosition::Centre, ..d.clone() }),
+            ("window_position", "remember_last", AppSettings { window_position: crate::app::window_rules::WindowPosition::RememberLast, ..d.clone() }),
+            ("window_position", "follow_cursor", AppSettings { window_position: crate::app::window_rules::WindowPosition::FollowCursor, ..d.clone() }),
+            ("window_size", "fit_to_image", AppSettings { window_size: crate::app::window_rules::WindowSize::FitToImage, ..d.clone() }),
+            ("window_size", "fit_to_screen", AppSettings { window_size: crate::app::window_rules::WindowSize::FitToScreen, ..d.clone() }),
+            ("window_size", "remember_last", AppSettings { window_size: crate::app::window_rules::WindowSize::RememberLast, ..d.clone() }),
+            ("window_size", "maximized", AppSettings { window_size: crate::app::window_rules::WindowSize::Maximized, ..d.clone() }),
+            ("window_size", "custom", AppSettings { window_size: crate::app::window_rules::WindowSize::Custom, ..d.clone() }),
+            ("window_rules_apply", "on_launch", AppSettings { window_rules_apply: crate::app::window_rules::WindowRulesApply::OnLaunch, ..d.clone() }),
+            ("window_rules_apply", "on_every_image", AppSettings { window_rules_apply: crate::app::window_rules::WindowRulesApply::OnEveryImage, ..d.clone() }),
+            ("window_rules_apply", "when_image_does_not_fit", AppSettings { window_rules_apply: crate::app::window_rules::WindowRulesApply::WhenImageDoesNotFit, ..d }),
         ];
         for (field, token, settings) in cases {
             let text = serialize_settings(&settings);

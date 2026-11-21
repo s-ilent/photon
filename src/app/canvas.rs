@@ -1,6 +1,7 @@
 use crate::app::edit;
 use crate::app::image_op::{self, ImageOp};
 use crate::app::view;
+use crate::app::window_rules;
 use crate::app::{HoveredPixel, MouseAction, MouseGesture, PhotonApp, StatusOverlay};
 use eframe::egui;
 use std::sync::Arc;
@@ -55,7 +56,7 @@ impl PhotonApp {
         // A freshly displayed image resizes the OS window to it per the
         // configured fit-window mode (Roadmap §3); consumes the load trigger.
         if std::mem::take(&mut self.pending_window_fit) {
-            self.fit_window_to_image(ui.ctx());
+            self.apply_window_rules(ui.ctx());
         }
 
         if self.needs_fit {
@@ -565,57 +566,63 @@ impl PhotonApp {
         }
     }
 
-    /// Resize the OS window so the canvas can show the displayed image at
-    /// 100%, then recentre it. On Windows the first displayed image is fitted
-    /// regardless of `settings.fit_window`; later images follow that setting.
+    /// Apply the window rules (Preferences → View → Window) for a newly
+    /// displayed image: size first, then position, as two independent steps so
+    /// a size policy never moves the window and a position policy never
+    /// resizes it.
     ///
-    /// The target is the image plus the measured chrome, clamped to the
-    /// monitor (`AlwaysResize` also floors it at the minimum window size): an
-    /// image larger than the screen grows the window as far as the monitor
-    /// allows, and the zoom below fits the image to that clamped canvas with
-    /// `settings.fit_mode` (the default reduce-only shows the whole image).
-    ///
-    /// The resulting zoom is computed for the TARGET canvas — the OS applies
-    /// the resize a frame later, so `response.rect` still holds the old
-    /// canvas. A locked zoom still wins, and `needs_fit` is consumed so the
-    /// same-frame stale-rect fit cannot overwrite the zoom.
-    pub(crate) fn fit_window_to_image(&mut self, ctx: &egui::Context) {
+    /// The zoom is computed for the TARGET canvas — the OS applies the resize a
+    /// frame later, so `response.rect` still holds the old canvas. A locked
+    /// zoom still wins, and `needs_fit` is consumed so the same-frame
+    /// stale-rect fit cannot overwrite the zoom.
+    pub(crate) fn apply_window_rules(&mut self, ctx: &egui::Context) {
         let Some((width, height)) = self.image_dimensions else {
             return;
         };
-        #[cfg(windows)]
-        let initial_fit = std::mem::replace(&mut self.initial_window_fit_pending, false);
-        #[cfg(not(windows))]
-        let initial_fit = false;
-        let fit_window = if initial_fit {
-            view::FitWindow::AlwaysResize
-        } else {
-            self.settings.fit_window
-        };
-        if fit_window == view::FitWindow::DontFit {
-            return;
-        }
+        let image = egui::vec2(width as f32, height as f32);
         let window = ctx.viewport_rect().size();
         let monitor = monitor_size(ctx, window);
-        let image = egui::vec2(width as f32, height as f32);
-        let target = view::fit_window_target(
-            image,
-            window,
-            self.chrome,
-            monitor,
-            self.min_window,
-            fit_window,
-        );
-        let Some(target) = target else {
-            // Only reachable for a degenerate monitor report (no usable screen
-            // size): send no resize and fit to the current canvas.
-            let canvas = view::canvas_for_window(window, self.chrome);
-            let fit = view::fit_zoom(canvas, image, self.settings.fit_mode);
-            self.zoom = self.zoom_lock.apply(fit);
-            self.pan = egui::Vec2::ZERO;
-            self.needs_fit = false;
-            return;
+        let ppp = ctx.pixels_per_point();
+        let maximized = ctx.input(|i| i.viewport().maximized).unwrap_or(false);
+
+        // The launch event is the first displayed image; later images follow
+        // the configured cadence.
+        let launch = !self.window_rules_applied;
+        self.window_rules_applied = true;
+        let apply = match self.settings.window_rules_apply {
+            window_rules::WindowRulesApply::OnLaunch => launch,
+            window_rules::WindowRulesApply::OnEveryImage => true,
+            window_rules::WindowRulesApply::WhenImageDoesNotFit => {
+                let canvas = view::canvas_for_window(window, self.chrome);
+                launch || image.x > canvas.x || image.y > canvas.y
+            }
         };
+        if !apply {
+            return;
+        }
+
+        // --- Size -----------------------------------------------------------
+        // Maximized is exclusive: sending InnerSize while maximized can
+        // un-maximize the window (winit documents both setters as doing so).
+        let size = self.settings.window_size;
+        let mut target = window;
+        if size == window_rules::WindowSize::Maximized {
+            if !maximized {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            }
+            self.window_was_maximized = true;
+        } else {
+            if maximized {
+                // Leave maximize before sizing; the resize lands next frame.
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+                self.window_was_maximized = false;
+            }
+            target = self.window_size_target(ctx, image, window, monitor, ppp);
+            if (target.x - window.x).abs() >= 1.0 || (target.y - window.y).abs() >= 1.0 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
+            }
+        }
+
         // Fit for the canvas the resize will produce. This also applies when
         // the window already matches, so a freshly loaded image shows at 100%.
         let target_canvas = view::canvas_for_window(target, self.chrome);
@@ -623,31 +630,194 @@ impl PhotonApp {
         self.zoom = self.zoom_lock.apply(fit);
         self.pan = egui::Vec2::ZERO;
         self.needs_fit = false;
-        // Only touch the window if the size actually changed (avoids churn on
-        // every navigation when the window already matches).
-        if (target.x - window.x).abs() >= 1.0 || (target.y - window.y).abs() >= 1.0 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
-            self.center_window_sized(ctx, target);
+
+        // --- Position -------------------------------------------------------
+        // A deliberate move by the user outranks the rule until the next
+        // launch; the flag is cleared here so one drag suppresses one apply.
+        if std::mem::take(&mut self.window_moved_by_user) {
+            return;
         }
+        if size == window_rules::WindowSize::Maximized {
+            return;
+        }
+        self.apply_window_position(ctx, target, ppp);
+    }
+
+    /// The window size the configured policy asks for, clamped to the monitor
+    /// work area and floored at the derived minimum window.
+    fn window_size_target(
+        &self,
+        ctx: &egui::Context,
+        image: egui::Vec2,
+        window: egui::Vec2,
+        monitor: egui::Vec2,
+        ppp: f32,
+    ) -> egui::Vec2 {
+        let area = self.work_area(ctx, ppp);
+        let limit = area.map_or(monitor, |area| area.size());
+        match self.settings.window_size {
+            window_rules::WindowSize::FitToImage => view::fit_window_target(
+                image,
+                window,
+                self.chrome,
+                limit,
+                self.min_window,
+                view::FitWindow::AlwaysResize,
+            )
+            .unwrap_or(window),
+            window_rules::WindowSize::FitToScreen => limit,
+            window_rules::WindowSize::RememberLast => self
+                .settings
+                .window_restored_geometry
+                .filter(|g| g.is_usable())
+                .map(|g| g.size())
+                .map_or(window, |size| {
+                    egui::vec2(size.x.min(limit.x), size.y.min(limit.y))
+                }),
+            window_rules::WindowSize::Custom => egui::vec2(
+                self.settings
+                    .window_custom_width
+                    .clamp(self.min_window.x, limit.x.max(self.min_window.x)),
+                self.settings
+                    .window_custom_height
+                    .clamp(self.min_window.y, limit.y.max(self.min_window.y)),
+            ),
+            // Handled by the caller.
+            window_rules::WindowSize::Maximized => window,
+        }
+    }
+
+    /// Place the window per the configured position policy. `size` is the
+    /// target inner size, because a resize sent this frame lands a frame later.
+    fn apply_window_position(&self, ctx: &egui::Context, size: egui::Vec2, ppp: f32) {
+        if !window_rules::positioning_supported() {
+            return;
+        }
+        let position = self.settings.window_position;
+        if position == window_rules::WindowPosition::OsDefault {
+            return;
+        }
+        let area = self.work_area(ctx, ppp);
+        let pos = match position {
+            window_rules::WindowPosition::OsDefault => return,
+            window_rules::WindowPosition::Centre => {
+                area.map(|area| window_rules::centred_in(area, size))
+            }
+            window_rules::WindowPosition::FollowCursor => window_rules::work_area_at_cursor(ppp)
+                .or(area)
+                .map(|area| window_rules::centred_in(area, size)),
+            window_rules::WindowPosition::RememberLast => {
+                self.settings
+                    .window_last_geometry
+                    .filter(|g| g.is_usable())
+                    // A remembered position can belong to a display that is no
+                    // longer attached; fall back to centring rather than
+                    // stranding the window off screen.
+                    .filter(|g| {
+                        window_rules::is_on_some_monitor(
+                            egui::Rect::from_min_size(g.pos(), g.size()),
+                            ppp,
+                        )
+                    })
+                    .map(|g| g.pos())
+            }
+        };
+        let Some(pos) = pos else {
+            return;
+        };
+        // A remembered position can belong to a display that is gone; clamp it
+        // into the current work area rather than stranding the window.
+        let pos = match area {
+            Some(area) => window_rules::clamp_into(area, size, pos),
+            None => pos,
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+    }
+
+    /// The work area of the monitor this window is on, in points.
+    fn work_area(&self, ctx: &egui::Context, ppp: f32) -> Option<egui::Rect> {
+        #[cfg(windows)]
+        if let Some(hwnd) = self.window_hwnd {
+            if let Some(area) = window_rules::work_area_for_window(hwnd, ppp) {
+                return Some(area);
+            }
+        }
+        // Fallback: the reported monitor size with the desktop origin at zero.
+        ctx.input(|i| i.viewport().monitor_size)
+            .map(|size| egui::Rect::from_min_size(egui::Pos2::ZERO, size))
+    }
+
+    /// Track the window rectangle for the Remember modes and detect a user
+    /// drag. Called once per frame after the panels are laid out.
+    ///
+    /// Geometry is only committed when the window has settled (not being
+    /// dragged, not maximized), so a drag does not rewrite config.ron per
+    /// frame — the same discipline as the sidebar width.
+    pub(crate) fn track_window_geometry(&mut self, ctx: &egui::Context) {
+        let (outer, maximized, dragging) = ctx.input(|i| {
+            let viewport = i.viewport();
+            (
+                viewport.outer_rect,
+                viewport.maximized.unwrap_or(false),
+                i.pointer.any_down(),
+            )
+        });
+        let Some(outer) = outer else {
+            return;
+        };
+        let geometry = window_rules::WindowGeometry {
+            x: outer.min.x,
+            y: outer.min.y,
+            width: outer.width(),
+            height: outer.height(),
+        };
+        if !geometry.is_usable() {
+            return;
+        }
+
+        // A drag in progress is the user moving the window; remember that so
+        // the next image does not snap it back.
+        if dragging
+            && self.window_geometry_seen.is_some_and(|seen| {
+                (seen.x - geometry.x).abs() > 1.0 || (seen.y - geometry.y).abs() > 1.0
+            })
+        {
+            self.window_moved_by_user = true;
+        }
+
+        if maximized {
+            self.window_was_maximized = true;
+            self.window_geometry_seen = Some(geometry);
+            return;
+        }
+        // A restore from maximize: the first non-maximized rectangle is the
+        // restored size, which is what the Remember modes should store.
+        if self.window_was_maximized {
+            self.window_was_maximized = false;
+            self.settings.window_restored_geometry = Some(geometry);
+        }
+        if !dragging {
+            self.settings.window_last_geometry = Some(geometry);
+            if self.settings.window_restored_geometry.is_none() {
+                self.settings.window_restored_geometry = Some(geometry);
+            }
+        }
+        self.window_geometry_seen = Some(geometry);
     }
 
     /// Move the OS window to the centre of the monitor.
     ///
-    /// Assumes the monitor's origin is the desktop origin (true on a single
-    /// monitor; a window on a secondary monitor is recentred on the primary).
-    /// Wayland ignores client window positioning, so this is a no-op there.
+    /// Uses the monitor work area when the platform reports it, so a secondary
+    /// monitor is centred on itself rather than on the primary. Wayland ignores
+    /// client window positioning, so this is a no-op there.
     pub(crate) fn center_window(&self, ctx: &egui::Context) {
-        self.center_window_sized(ctx, ctx.viewport_rect().size());
-    }
-
-    /// Centre a window that will have inner size `size`. A resize sent this
-    /// frame lands a frame later, so the caller must pass the target size
-    /// rather than the current viewport rect.
-    ///
-    /// Wayland clients cannot position their own windows: compositors ignore
-    /// `OuterPosition`, so this is a no-op there. It works on X11, Windows and
-    /// macOS.
-    fn center_window_sized(&self, ctx: &egui::Context, size: egui::Vec2) {
+        let size = ctx.viewport_rect().size();
+        let ppp = ctx.pixels_per_point();
+        if let Some(area) = self.work_area(ctx, ppp) {
+            let pos = window_rules::clamp_into(area, size, window_rules::centred_in(area, size));
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+            return;
+        }
         let monitor = monitor_size(ctx, size);
         let pos = view::centered_window_pos(size, monitor);
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(

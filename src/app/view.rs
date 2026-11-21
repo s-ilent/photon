@@ -69,15 +69,8 @@ pub(crate) enum FitWindow {
     AlwaysResize,
 }
 
-impl FitWindow {
-    pub(crate) fn label(&self) -> &'static str {
-        match self {
-            FitWindow::DontFit => "Don't resize the window",
-            FitWindow::EnlargeIfSmaller => "Enlarge the window if smaller than the image",
-            FitWindow::AlwaysResize => "Always resize the window",
-        }
-    }
-}
+// The label is gone with the settings field: the window size policy
+// (`window_rules::WindowSize`) replaced it in Preferences.
 
 /// The zoom scalar that fits `image` inside `available` under `mode`.
 ///
@@ -777,16 +770,6 @@ mod tests {
     #[test]
     fn fit_window_default_is_dont_fit() {
         assert_eq!(FitWindow::default(), FitWindow::DontFit);
-    }
-
-    #[test]
-    fn fit_window_labels() {
-        assert_eq!(FitWindow::DontFit.label(), "Don't resize the window");
-        assert_eq!(
-            FitWindow::EnlargeIfSmaller.label(),
-            "Enlarge the window if smaller than the image"
-        );
-        assert_eq!(FitWindow::AlwaysResize.label(), "Always resize the window");
     }
 
     #[test]

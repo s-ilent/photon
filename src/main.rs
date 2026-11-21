@@ -131,9 +131,16 @@ impl eframe::App for app::PhotonApp {
         #[cfg(windows)]
         self.apply_mica_backdrop(_frame, app::theme::palette(&ctx).dark);
 
+        // The window rules (Preferences → View → Window) own placement and
+        // sizing; nothing centres the window unconditionally any more.
         #[cfg(windows)]
-        if std::mem::replace(&mut self.initial_window_center_pending, false) {
-            self.center_window(&ctx);
+        if self.window_hwnd.is_none() {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(handle) = _frame.window_handle()
+                && let RawWindowHandle::Win32(handle) = handle.as_raw()
+            {
+                self.window_hwnd = Some(handle.hwnd.get() as *mut std::ffi::c_void);
+            }
         }
 
         ctx.input(|i| {
@@ -319,6 +326,9 @@ impl eframe::App for app::PhotonApp {
             (viewport.y - (central.response.rect.height() - central_margin.y)).max(0.0),
         );
         self.update_min_window(&ctx);
+        // Remember the window rectangle for the Remember modes, and notice a
+        // deliberate drag so a position rule does not undo it.
+        self.track_window_geometry(&ctx);
 
         // Tool windows are native OS child windows (viewports), rendered
         // after the panels so their state edits land as complete passes.

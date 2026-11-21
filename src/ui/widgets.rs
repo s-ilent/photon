@@ -333,6 +333,11 @@ fn icon_button_inner(ui: &mut egui::Ui, icon: &str, enabled: bool) -> egui::Resp
             color,
         );
     }
+    // The glyph is painted, not a widget, so register the label explicitly:
+    // accessibility and the UI tests address toolbar buttons by their glyph.
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, enabled, glyph.to_string())
+    });
     response
 }
 

@@ -243,17 +243,12 @@ impl app::PhotonApp {
                             }
                             ui.separator();
                             let has_image = self.image_dimensions.is_some();
-                            let can_window_fit = has_image
-                                && self.settings.fit_window != app::view::FitWindow::DontFit;
                             if ui
-                                .add_enabled(
-                                    can_window_fit,
-                                    egui::Button::new("Fit Window to Image"),
-                                )
+                                .add_enabled(has_image, egui::Button::new("Fit Window to Image"))
                                 .clicked()
                             {
                                 ui.close();
-                                self.fit_window_to_image(ctx);
+                                self.pending_window_fit = true;
                             }
                             if ui
                                 .add_enabled(has_image, egui::Button::new("Centre Window"))
@@ -493,7 +488,7 @@ mod tests {
         let mut app = app::PhotonApp::new();
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(300.0, 60.0))
-            .with_context_setup(app::PhotonApp::load_custom_font)
+            .with_context_setup(app::PhotonApp::load_fonts)
             .with_accessibility_check(false)
             .build_ui(move |ui| {
                 let ctx = ui.ctx().clone();
@@ -512,8 +507,10 @@ mod tests {
                 "{name} stays visible on a narrow toolbar"
             );
         }
+        // At 300 pt the row collapses to `toolbar_hidden == 8`, which cuts the
+        // first eight hide-order ranks: Copy (rank 9) and Paste (rank 10) are
+        // still drawn, so they are not in this list.
         for (icon, name) in [
-            (app::icons::text("Copy"), "Copy"),
             (app::icons::text("FullScreen"), "Fit"),
             (app::icons::text("OpenPane"), "Sidebar toggle"),
             (app::icons::text("FileLayers"), "Texture sidebar toggle"),

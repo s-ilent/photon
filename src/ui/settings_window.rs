@@ -263,6 +263,121 @@ impl app::PhotonApp {
         });
     }
 
+    /// Window placement and sizing (Preferences → View → Window). Position
+    /// modes are hidden where the platform cannot place windows (Wayland).
+    fn window_card(&mut self, ui: &mut egui::Ui) {
+        use app::window_rules::{WindowPosition, WindowRulesApply, WindowSize};
+        crate::ui::widgets::settings_card(ui, "Window", |ui| {
+            let can_position = app::window_rules::positioning_supported();
+            crate::ui::widgets::setting_row(
+                ui,
+                "Position",
+                Some(if can_position {
+                    "Where the window is placed when the rules apply."
+                } else {
+                    "This platform lets the compositor place windows."
+                }),
+                crate::ui::metrics::CONTROL_COLUMN_WIDE,
+                |ui| {
+                    ui.add_enabled_ui(can_position, |ui| {
+                        fluent_combo_box("window_position", self.settings.window_position.label())
+                            .show_ui(ui, |ui| {
+                                for mode in WindowPosition::ALL {
+                                    crate::ui::widgets::combo_row(
+                                        ui,
+                                        &mut self.settings.window_position,
+                                        mode,
+                                        mode.label(),
+                                    );
+                                }
+                            });
+                    });
+                },
+            );
+            crate::ui::widgets::settings_separator(ui);
+            crate::ui::widgets::setting_row(
+                ui,
+                "Size",
+                Some("How the window is sized when the rules apply."),
+                crate::ui::metrics::CONTROL_COLUMN_WIDE,
+                |ui| {
+                    fluent_combo_box("window_size", self.settings.window_size.label()).show_ui(
+                        ui,
+                        |ui| {
+                            for mode in WindowSize::ALL {
+                                crate::ui::widgets::combo_row(
+                                    ui,
+                                    &mut self.settings.window_size,
+                                    mode,
+                                    mode.label(),
+                                );
+                            }
+                        },
+                    );
+                },
+            );
+            if self.settings.window_size == WindowSize::Custom {
+                crate::ui::widgets::settings_separator(ui);
+                crate::ui::widgets::setting_row(
+                    ui,
+                    "Custom size",
+                    Some("Width and height in points; clamped to the minimum window."),
+                    crate::ui::metrics::CONTROL_COLUMN_WIDE,
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.settings.window_custom_width)
+                                    .range(320.0..=16384.0)
+                                    .speed(1.0)
+                                    .suffix(" w"),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut self.settings.window_custom_height)
+                                    .range(240.0..=16384.0)
+                                    .speed(1.0)
+                                    .suffix(" h"),
+                            );
+                        });
+                    },
+                );
+            }
+            crate::ui::widgets::settings_separator(ui);
+            crate::ui::widgets::setting_row(
+                ui,
+                "Apply",
+                Some("When the position and size rules run."),
+                crate::ui::metrics::CONTROL_COLUMN_WIDE,
+                |ui| {
+                    fluent_combo_box(
+                        "window_rules_apply",
+                        self.settings.window_rules_apply.label(),
+                    )
+                    .show_ui(ui, |ui| {
+                        for mode in WindowRulesApply::ALL {
+                            crate::ui::widgets::combo_row(
+                                ui,
+                                &mut self.settings.window_rules_apply,
+                                mode,
+                                mode.label(),
+                            );
+                        }
+                    });
+                },
+            );
+            crate::ui::widgets::settings_separator(ui);
+            // Apply the rules now, so a change can be checked without
+            // reopening an image.
+            let has_image = self.image_dimensions.is_some();
+            if ui
+                .add_enabled(has_image, egui::Button::new("Apply now"))
+                .on_hover_text("Apply the window rules to the current image.")
+                .clicked()
+            {
+                self.pending_window_fit = true;
+            }
+        });
+    }
+
     /// How images meet the viewport.
     fn view_page(&mut self, ui: &mut egui::Ui) {
         crate::ui::widgets::settings_card(ui, "Opening images", |ui| {
@@ -272,10 +387,6 @@ impl app::PhotonApp {
                     "Fit each image to the canvas when switching.",
                 ),
                 ("Fit mode", "How a smaller canvas treats a larger image."),
-                (
-                    "Resize window to image",
-                    "Grow or shrink the OS window to the image.",
-                ),
             ];
             for (index, (title, desc)) in rows.iter().enumerate() {
                 if index > 0 {
@@ -291,57 +402,36 @@ impl app::PhotonApp {
                             crate::ui::widgets::checkbox(ui, &mut self.settings.scale_to_fit, "");
                         },
                     ),
-                    1 => {
-                        crate::ui::widgets::setting_row(
-                            ui,
-                            title,
-                            Some(desc),
-                            crate::ui::metrics::CONTROL_COLUMN_WIDE,
-                            |ui| {
-                                fluent_combo_box("fit_mode", self.settings.fit_mode.label())
-                                    .show_ui(ui, |ui| {
-                                        for mode in [
-                                            app::view::FitMode::DontFit,
-                                            app::view::FitMode::ReduceOnly,
-                                            app::view::FitMode::AlwaysFit,
-                                        ] {
-                                            crate::ui::widgets::combo_row(
-                                                ui,
-                                                &mut self.settings.fit_mode,
-                                                mode,
-                                                mode.label(),
-                                            );
-                                        }
-                                    });
-                            },
-                        )
-                    }
                     _ => crate::ui::widgets::setting_row(
                         ui,
                         title,
                         Some(desc),
                         crate::ui::metrics::CONTROL_COLUMN_WIDE,
                         |ui| {
-                            fluent_combo_box("fit_window", self.settings.fit_window.label())
-                                .show_ui(ui, |ui| {
+                            fluent_combo_box("fit_mode", self.settings.fit_mode.label()).show_ui(
+                                ui,
+                                |ui| {
                                     for mode in [
-                                        app::view::FitWindow::DontFit,
-                                        app::view::FitWindow::EnlargeIfSmaller,
-                                        app::view::FitWindow::AlwaysResize,
+                                        app::view::FitMode::DontFit,
+                                        app::view::FitMode::ReduceOnly,
+                                        app::view::FitMode::AlwaysFit,
                                     ] {
                                         crate::ui::widgets::combo_row(
                                             ui,
-                                            &mut self.settings.fit_window,
+                                            &mut self.settings.fit_mode,
                                             mode,
                                             mode.label(),
                                         );
                                     }
-                                });
+                                },
+                            );
                         },
                     ),
                 }
             }
         });
+        ui.add_space(crate::ui::metrics::SECTION_GAP);
+        self.window_card(ui);
         ui.add_space(crate::ui::metrics::SECTION_GAP);
         crate::ui::widgets::settings_card(ui, "Zoom and scaling", |ui| {
             let mut lock_zoom = self.settings.lock_zoom;

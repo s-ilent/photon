@@ -156,9 +156,23 @@ pub struct AppSettings {
     pub zoom_reset: ZoomReset,
     /// How an image is fitted to the window on load / re-fit; see `FitMode`.
     pub fit_mode: crate::app::view::FitMode,
-    /// How the OS window is resized to the image on load (Roadmap §3); see
-    /// `FitWindow`. Explicit View-menu actions apply it too.
-    pub fit_window: crate::app::view::FitWindow,
+    /// Where the OS window is placed when the window rules apply.
+    pub window_position: crate::app::window_rules::WindowPosition,
+    /// How the OS window is sized when the window rules apply.
+    pub window_size: crate::app::window_rules::WindowSize,
+    /// When the window rules are applied (launch, every image, only when the
+    /// image does not fit).
+    pub window_rules_apply: crate::app::window_rules::WindowRulesApply,
+    /// `WindowSize::Custom` width in points.
+    pub window_custom_width: f32,
+    /// `WindowSize::Custom` height in points.
+    pub window_custom_height: f32,
+    /// Last window rectangle, saved for the Remember modes. Written only when
+    /// the window settles, never per frame.
+    pub window_last_geometry: Option<crate::app::window_rules::WindowGeometry>,
+    /// The restored (non-maximized) rectangle, so closing while maximized does
+    /// not persist a maximized size.
+    pub window_restored_geometry: Option<crate::app::window_rules::WindowGeometry>,
     /// Hold the current magnification across navigation (Roadmap §3). When on,
     /// switching images keeps the locked zoom and recentres instead of applying
     /// the `zoom_reset` policy.
@@ -257,7 +271,13 @@ impl Default for AppSettings {
             tile_repeat: false,
             zoom_reset: ZoomReset::default(),
             fit_mode: crate::app::view::FitMode::ReduceOnly,
-            fit_window: crate::app::view::FitWindow::DontFit,
+            window_position: crate::app::window_rules::WindowPosition::default(),
+            window_size: crate::app::window_rules::WindowSize::default(),
+            window_rules_apply: crate::app::window_rules::WindowRulesApply::default(),
+            window_custom_width: 1024.0,
+            window_custom_height: 768.0,
+            window_last_geometry: None,
+            window_restored_geometry: None,
             lock_zoom: false,
             exposure: 0.0,
             apply_icc: true,
