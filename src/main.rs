@@ -334,7 +334,8 @@ impl eframe::App for app::PhotonApp {
         // after the panels so their state edits land as complete passes.
         // The batch engine shares the saver's metadata setting.
         self.batch.save_options.preserve_metadata = self.settings.preserve_metadata;
-        ui::batch_window::show(&ctx, &mut self.batch, &self.images);
+        let batch_pos = self.child_viewport_pos(&ctx, egui::vec2(640.0, 560.0));
+        ui::batch_window::show(&ctx, &mut self.batch, &self.images, batch_pos);
         self.show_settings_viewport(&ctx);
         if cfg!(windows) {
             ui::titlebar::handle_resize(&ctx);

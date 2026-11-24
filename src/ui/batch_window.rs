@@ -348,7 +348,12 @@ impl PhotonApp {
 /// window (viewport), not an in-app pane — its title bar, resizing and close
 /// button belong to the window manager. Called from `main` each frame, after
 /// the panels, so the body's state edits land as complete passes.
-pub(crate) fn show(ctx: &egui::Context, batch: &mut BatchState, images: &[PathBuf]) {
+pub(crate) fn show(
+    ctx: &egui::Context,
+    batch: &mut BatchState,
+    images: &[PathBuf],
+    pos: Option<egui::Pos2>,
+) {
     if !batch.open {
         return;
     }
@@ -359,6 +364,11 @@ pub(crate) fn show(ctx: &egui::Context, batch: &mut BatchState, images: &[PathBu
         .with_inner_size([640.0, 560.0])
         .with_min_inner_size([380.0, 260.0])
         .with_active(true);
+    // Open beside the main window, on its monitor, rather than wherever the
+    // OS would place an unpositioned child.
+    if let Some(pos) = pos {
+        builder = builder.with_position(pos);
+    }
     if ctx.embed_viewports() {
         // No native child windows on this platform: drop the OS-window
         // contract so the embedded fallback follows its host canvas.

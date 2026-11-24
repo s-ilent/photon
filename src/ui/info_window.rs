@@ -22,6 +22,11 @@ impl PhotonApp {
             .with_inner_size([440.0, 620.0])
             .with_min_inner_size([320.0, 240.0])
             .with_active(false);
+        // Open beside the main window, on its monitor, rather than wherever
+        // the OS would place an unpositioned child.
+        if let Some(pos) = self.child_viewport_pos(ctx, egui::vec2(440.0, 620.0)) {
+            builder = builder.with_position(pos);
+        }
         if ctx.embed_viewports() {
             builder.min_inner_size = None;
         }

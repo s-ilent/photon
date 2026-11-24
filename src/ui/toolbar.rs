@@ -20,7 +20,13 @@ enum ToolSlot {
 /// The essentials (Open, Save, previous/next, mouse mode) are never hidden;
 /// every command stays reachable through the menus, so hiding loses no
 /// function.
-pub(crate) const HIDE_ORDER: [Command; 11] = [
+///
+/// This list covers the **left** cluster only. The right cluster is pinned:
+/// hiding a right-hand button would move the boundary the left cluster is
+/// measured against, which feeds straight back into the hide decision and
+/// makes the row flicker between two states. Right-aligned buttons therefore
+/// hide left-aligned ones, and never themselves.
+pub(crate) const HIDE_ORDER: [Command; 9] = [
     Command::SaveSelectionAs,
     Command::OpenBatchConvert,
     Command::ZoomActualSize,
@@ -28,8 +34,6 @@ pub(crate) const HIDE_ORDER: [Command; 11] = [
     Command::ToggleSidebar,
     Command::ToggleTextureSidebar,
     Command::ToggleAlphaOpaque,
-    Command::ImageInformation,
-    Command::ToggleSettings,
     Command::Copy,
     Command::Paste,
 ];
@@ -341,12 +345,17 @@ impl app::PhotonApp {
             // hides one more button (next frame); enough slack to fit the last
             // hidden one — with hysteresis so the boundary cannot oscillate —
             // brings it back.
+            //
+            // The reveal only fires once that button's width has actually been
+            // measured. A rank that has never been drawn has a remembered
+            // width of 0, which would satisfy any slack test, reveal the
+            // button, overflow again, and flicker forever.
             let overflow = content_right - (boundary - spacing);
             if overflow > 0.0 {
                 self.toolbar_hidden = (self.toolbar_hidden + 1).min(HIDE_ORDER.len());
             } else if self.toolbar_hidden > 0 {
                 let next_width = self.toolbar_hidden_widths[self.toolbar_hidden - 1];
-                if -overflow > next_width + spacing + 2.0 {
+                if next_width > 0.0 && -overflow > next_width + spacing + 2.0 {
                     self.toolbar_hidden -= 1;
                 }
             }
@@ -427,16 +436,27 @@ mod tests {
 
     #[test]
     fn hide_order_positions_match_the_slot_tables() {
-        // Every hide-order command must sit in one of the two tables, so the
-        // cut actually removes a drawn button.
+        // Every hide-order command must sit in the left table, so the cut
+        // actually removes a drawn button.
         for command in HIDE_ORDER {
             let in_tools_left = TOOLS_LEFT.iter().any(|slot| {
                 matches!(slot, ToolSlot::Button(b) if b.command == command)
             });
-            let in_tools_right = TOOLS_RIGHT.iter().any(|b| b.command == command);
             assert!(
-                in_tools_left || in_tools_right,
-                "{command:?} is in HIDE_ORDER but not on the toolbar"
+                in_tools_left,
+                "{command:?} is in HIDE_ORDER but not in the left cluster"
+            );
+        }
+        // The right cluster is pinned: hiding one of its buttons would move
+        // the boundary the left cluster is measured against and make the row
+        // flicker. Right-aligned buttons hide left-aligned ones, never
+        // themselves.
+        for button in &TOOLS_RIGHT {
+            assert_eq!(
+                hide_rank(button.command),
+                None,
+                "{:?} is right-aligned and must never be hidden",
+                button.command
             );
         }
         // The essentials are never hidden.
@@ -474,11 +494,12 @@ mod tests {
 
     #[test]
     fn partially_collapsed_row_drops_only_orphaned_separators() {
-        // Everything hidden except Paste (rank 9): the row is
-        // [Open][Save][sep][Paste][sep][Prev][Next] — the clipboard group's
-        // separator survives between Save and Paste, the sidebar toggles'
-        // pair collapses to one before Previous, the trailing one goes.
-        assert_eq!(drawn_slots(9), vec![0, 1, 2, 3, 4, 5, 11, 12]);
+        // Everything hidden except Paste (rank 8): the row is
+        // [Open][Save][sep][Paste][sep][Prev][Next] — Copy (slot 3) is hidden,
+        // the clipboard group's separator survives between Save and Paste, the
+        // sidebar toggles' pair collapses to one before Previous, the trailing
+        // one goes.
+        assert_eq!(drawn_slots(8), vec![0, 1, 2, 4, 5, 11, 12]);
     }
 
     /// The real toolbar in its top panel at a width that forces hiding.
@@ -508,18 +529,60 @@ mod tests {
             );
         }
         // At 300 pt the row collapses to `toolbar_hidden == 8`, which cuts the
-        // first eight hide-order ranks: Copy (rank 9) and Paste (rank 10) are
-        // still drawn, so they are not in this list.
+        // first eight hide-order ranks: Paste (rank 8) is still drawn, so it
+        // is not in this list.
         for (icon, name) in [
             (app::icons::text("FullScreen"), "Fit"),
             (app::icons::text("OpenPane"), "Sidebar toggle"),
             (app::icons::text("FileLayers"), "Texture sidebar toggle"),
             (app::icons::text("Switch"), "Batch convert"),
-            (app::icons::text("Info"), "Image Information"),
         ] {
             assert!(
                 harness.query_by_label(&icon).is_none(),
                 "{name} is hidden on a narrow toolbar"
+            );
+        }
+    }
+
+    /// The right cluster is pinned, so the hide count must reach a fixed point
+    /// instead of flickering between two values. This is the regression test
+    /// for the toolbar oscillation at the minimum window width.
+    #[test]
+    fn narrow_toolbar_settles_instead_of_oscillating() {
+        use egui_kittest::kittest::Queryable as _;
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let mut app = app::PhotonApp::new();
+        // The harness owns the app, so publish the hide count each frame.
+        let hidden = Rc::new(Cell::new(0usize));
+        let seen = Rc::clone(&hidden);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(300.0, 60.0))
+            .with_context_setup(app::PhotonApp::load_fonts)
+            .with_accessibility_check(false)
+            .build_ui(move |ui| {
+                let ctx = ui.ctx().clone();
+                egui::Panel::top("toolbar").show(ui, |ui| app.ui_toolbar(ui, &ctx));
+                seen.set(app.toolbar_hidden);
+            });
+        // Let the collapse settle, then require the state to be stable across
+        // further frames: a flicker would show up as a changed hide count.
+        harness.run_steps(32);
+        let settled = hidden.get();
+        harness.run_steps(16);
+        assert_eq!(
+            hidden.get(),
+            settled,
+            "the hide count must not oscillate once the row has collapsed"
+        );
+        // The pinned right cluster is always drawn.
+        for (icon, name) in [
+            (app::icons::text("Info"), "Image Information"),
+            (app::icons::text("Settings"), "Preferences"),
+        ] {
+            assert!(
+                harness.query_by_label(&icon).is_some(),
+                "{name} is right-aligned and must stay visible"
             );
         }
     }

@@ -747,6 +747,28 @@ impl PhotonApp {
             .map(|size| egui::Rect::from_min_size(egui::Pos2::ZERO, size))
     }
 
+    /// Where a child viewport of `size` should open: centred on the main
+    /// window and clamped into that window's monitor work area.
+    ///
+    /// A child viewport with no position is placed by the OS, which puts it on
+    /// whichever display it likes — commonly the primary one, not the display
+    /// Photon is on. Deriving the position from the main window's rectangle
+    /// keeps Preferences, Image Information and Convert beside the app.
+    pub(crate) fn child_viewport_pos(
+        &self,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+    ) -> Option<egui::Pos2> {
+        let ppp = ctx.pixels_per_point();
+        let area = self.work_area(ctx, ppp)?;
+        let outer = ctx.input(|i| i.viewport().outer_rect)?;
+        Some(window_rules::clamp_into(
+            area,
+            size,
+            window_rules::centred_in(outer, size),
+        ))
+    }
+
     /// Track the window rectangle for the Remember modes and detect a user
     /// drag. Called once per frame after the panels are laid out.
     ///
