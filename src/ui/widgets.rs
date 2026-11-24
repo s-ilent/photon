@@ -358,7 +358,16 @@ pub(crate) fn settings_card<R>(
         .inner_margin(egui::Margin::same(metrics::CARD_MARGIN as i8))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(egui::RichText::new(title).strong().size(body));
+            // Not bare `.strong()`: that resolves through
+            // `Visuals::strong_text_color()` = `widgets.active.text_color()`,
+            // the colour for the accent pressed fill, which does not read on
+            // the card surface.
+            ui.label(
+                egui::RichText::new(title)
+                    .strong()
+                    .size(body)
+                    .color(palette.fg),
+            );
             ui.add_space(metrics::ROW_GAP);
             add(ui)
         })

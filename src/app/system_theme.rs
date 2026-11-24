@@ -58,6 +58,41 @@ impl SystemTheme {
     }
 }
 
+/// Windows' `UISettings::GetColorValue(Background)` reports the *system*
+/// background, which Windows 11 returns as pure black in dark mode. That is
+/// not the WinUI app surface a window fill wants, and the reader also copies
+/// it into `surface_color`, so `bg`, `surface` and `well` all collapse to
+/// black. Substitute the WinUI 11 solid background and card surface for a
+/// pure-black read; every other platform passes through untouched.
+#[cfg(target_os = "windows")]
+fn platform_surfaces(
+    bg: egui::Color32,
+    surface: egui::Color32,
+    dark: bool,
+) -> (egui::Color32, egui::Color32) {
+    const WINUI_DARK_BG: egui::Color32 = egui::Color32::from_rgb(0x20, 0x20, 0x20);
+    const WINUI_DARK_SURFACE: egui::Color32 = egui::Color32::from_rgb(0x2d, 0x2d, 0x2d);
+    if dark && bg == egui::Color32::BLACK {
+        let surface = if surface == egui::Color32::BLACK {
+            WINUI_DARK_SURFACE
+        } else {
+            surface
+        };
+        (WINUI_DARK_BG, surface)
+    } else {
+        (bg, surface)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn platform_surfaces(
+    bg: egui::Color32,
+    surface: egui::Color32,
+    _dark: bool,
+) -> (egui::Color32, egui::Color32) {
+    (bg, surface)
+}
+
 /// Map a resolved theme's defaults onto Photon's twelve tokens. The reader
 /// supplies no hover/recessed fills, so those derive like the bundled
 /// families' tints: hover is a 15% accent tint over `bg` (the Breeze
@@ -70,7 +105,11 @@ fn palette_from(theme: &native_theme::theme::ResolvedTheme, dark: bool) -> Palet
         let lerp = |x: u8, y: u8| (x as f32 * (1.0 - t) + y as f32 * t).round() as u8;
         egui::Color32::from_rgb(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()))
     };
-    let bg = color(d.background_color);
+    let (bg, surface) = platform_surfaces(
+        color(d.background_color),
+        color(d.surface_color),
+        dark,
+    );
     let accent = color(d.accent_color);
     let well = if dark {
         mix(bg, egui::Color32::BLACK, 0.35)
@@ -79,7 +118,7 @@ fn palette_from(theme: &native_theme::theme::ResolvedTheme, dark: bool) -> Palet
     };
     Palette {
         bg,
-        surface: color(d.surface_color),
+        surface,
         surface_hover: mix(bg, accent, 0.15),
         well,
         stroke: color(d.border.color),
@@ -214,5 +253,25 @@ mod tests {
         // 0 = no preference; anything else is out of contract.
         assert_eq!(theme_from_color_scheme(0), None);
         assert_eq!(theme_from_color_scheme(7), None);
+    }
+
+    /// Windows 11 reports a pure-black system background in dark mode, which
+    /// would collapse `bg`, `surface` and `well` onto black. The substitution
+    /// must fire only for that read, and never touch a real colour.
+    #[test]
+    fn black_system_background_is_replaced_on_windows() {
+        let black = egui::Color32::BLACK;
+        let (bg, surface) = platform_surfaces(black, black, true);
+        if cfg!(target_os = "windows") {
+            assert_ne!(bg, black, "dark bg must not stay black");
+            assert_ne!(surface, black, "dark surface must not stay black");
+            assert_ne!(bg, surface, "bg and surface must stay distinguishable");
+        } else {
+            assert_eq!((bg, surface), (black, black), "other platforms pass through");
+        }
+        // A real colour is never rewritten, and light mode is never touched.
+        let real = egui::Color32::from_rgb(0x20, 0x20, 0x20);
+        assert_eq!(platform_surfaces(real, real, true), (real, real));
+        assert_eq!(platform_surfaces(black, black, false), (black, black));
     }
 }
