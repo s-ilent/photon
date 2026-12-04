@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
@@ -35,8 +36,15 @@ pub enum AnimationMode {
 pub enum ColorSpace {
     /// Bytes are already display-encoded (sRGB); drawn as-is.
     Srgb,
-    /// Linear-light data; the shader encodes it for display.
+    /// Linear-light data relative to SDR reference white; the shader encodes
+    /// it for SDR display and scales it for HDR presentation.
     Linear,
+    /// Linear scRGB (BT.709 primaries) where 1.0 is the 80-nit scRGB
+    /// reference. Common for HDR game captures stored as float JXL.
+    Scrgb,
+    /// PQ-encoded (SMPTE ST 2084) BT.2020 samples in half-float; the shader
+    /// decodes them to linear before tonemapping or HDR presentation.
+    Pq,
 }
 
 /// Block-compressed layouts kept compressed for direct GPU upload (mip 0).
@@ -273,6 +281,32 @@ fn reader_for(
 /// compressed ([`DecodedFormat::Bc`]) for a direct GPU upload. Every other path
 /// (and all non-DDS formats) yields RGBA8 exactly as [`load_image`] does.
 pub fn load_image_opts(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeError> {
+    load_image_inner(path, opts, false)
+}
+
+/// Viewer variant of [`load_image_opts`]: HDR JXL sources keep their float
+/// range ([`ColorSpace::Pq`], `Float16`). Every other caller gets RGBA8 so
+/// batch/clipboard/save never see a half-float buffer.
+pub fn load_image_for_viewer(
+    path: &Path,
+    opts: DecodeOptions,
+) -> Result<DecodedImage, DecodeError> {
+    load_image_inner(path, opts, true)
+}
+
+fn load_image_inner(
+    path: &Path,
+    opts: DecodeOptions,
+    allow_hdr: bool,
+) -> Result<DecodedImage, DecodeError> {
+    // JPEG XL is not representable in `image::ImageFormat`, so it routes before
+    // the `image`/DDS decision. The magic bytes decide; the extension is the
+    // fallback for a truncated or damaged header so the error is a decode
+    // failure rather than "unknown format".
+    if is_jxl(path) {
+        return load_jxl(path, allow_hdr);
+    }
+
     let detected = detect_format(path);
 
     // DDS takes the `image_dds` route whenever the content or (when the magic
@@ -283,6 +317,349 @@ pub fn load_image_opts(path: &Path, opts: DecodeOptions) -> Result<DecodedImage,
     }
 
     load_generic(path, detected, opts)
+}
+
+/// Whether `path` is a JPEG XL file. Accepts both the bare codestream
+/// (`FF 0A`) and the ISO BMFF container (`....JXL ....`).
+pub fn is_jxl(path: &Path) -> bool {
+    const CONTAINER: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x0C, b'J', b'X', b'L', b' ', 0x0D, 0x0A, 0x87, 0x0A,
+    ];
+    let mut head = [0u8; 12];
+    let read = std::fs::File::open(path)
+        .and_then(|mut file| file.read(&mut head))
+        .unwrap_or(0);
+    if read >= 2 && head[0] == 0xFF && head[1] == 0x0A {
+        return true;
+    }
+    if read == head.len() && head == CONTAINER {
+        return true;
+    }
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("jxl"))
+}
+
+/// Decode a still to linear f32 RGB in BT.2020, normalised so 1.0 equals
+/// `peak_nits`. Returns `(rgb, width, height, peak_nits)`.
+///
+/// This is the HDR save source. JXL PQ sources are decoded through the PQ EOTF;
+/// EXR/HDR/float-DDS sources are linear BT.709 at 203 nits white and are
+/// matrix-converted and rescaled. Values above the chosen peak do not occur
+/// because the peak is derived from the content.
+pub fn load_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeError> {
+    if is_jxl(path) {
+        return load_jxl_linear_f32(path);
+    }
+    if detect_format(path) == Some(ImageFormat::Dds) {
+        return load_dds_linear_f32(path);
+    }
+
+    let image =
+        ::image::open(path).map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
+    let rgba = image.into_rgba32f();
+    let (width, height) = (rgba.width(), rgba.height());
+    let raw = rgba.as_raw();
+    // 8/16-bit images come out of `into_rgba32f` gamma-encoded; EXR, Radiance
+    // HDR and float DDS are already linear. Decode the former before scaling.
+    let srgb = detect_format(path)
+        .is_some_and(|format| color_space_for_format(Some(format)) == ColorSpace::Srgb);
+    let mut white = 0.0f32;
+    let mut linear = Vec::with_capacity(raw.len());
+    for px in raw.as_chunks::<4>().0 {
+        let convert = |value: f32| {
+            if srgb {
+                srgb_to_linear_f32(value)
+            } else {
+                value
+            }
+        };
+        let (r, g, b) = (convert(px[0]), convert(px[1]), convert(px[2]));
+        white = white.max(r).max(g).max(b);
+        linear.extend_from_slice(&[r, g, b]);
+    }
+    let peak = (white * 203.0).max(1000.0);
+    let scale = 203.0 / peak;
+    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+    for px in linear.as_chunks::<3>().0 {
+        let converted = bt709_to_bt2020([px[0] * scale, px[1] * scale, px[2] * scale]);
+        rgb.extend_from_slice(&converted);
+    }
+    Ok((rgb, width, height, peak))
+}
+
+fn load_jxl_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeError> {
+    let file = std::fs::File::open(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
+    let mut image = jxl_oxide::JxlImage::builder()
+        .alloc_tracker(jxl_oxide::AllocTracker::with_limit(1usize << 31))
+        .read(std::io::BufReader::new(file))
+        .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
+    let pq = image.hdr_type().is_some();
+    let scrgb = jxl_linear_float(&image);
+    let declared_peak = image.image_header().metadata.tone_mapping.intensity_target;
+    image.request_color_encoding(if pq {
+        jxl_oxide::EnumColourEncoding::bt2100_pq(jxl_oxide::RenderingIntent::Perceptual)
+    } else if scrgb {
+        jxl_oxide::EnumColourEncoding::srgb_linear(jxl_oxide::RenderingIntent::Perceptual)
+    } else {
+        jxl_oxide::EnumColourEncoding::srgb(jxl_oxide::RenderingIntent::Perceptual)
+    });
+
+    let render = image
+        .render_frame(0)
+        .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
+    let mut stream = render.stream();
+    let width = stream.width();
+    let height = stream.height();
+    let channels = stream.channels() as usize;
+    if width == 0 || height == 0 || channels == 0 {
+        return Err(DecodeError::InvalidData(
+            "JPEG XL frame has no pixels".to_owned(),
+        ));
+    }
+    let mut samples = vec![0f32; width as usize * height as usize * channels];
+    stream.write_to_buffer(&mut samples);
+
+    let (peak, scale) = if pq {
+        let mut peak = if declared_peak.is_finite() && declared_peak > 255.0 {
+            declared_peak
+        } else {
+            1000.0
+        };
+        let mut max_nits = 0.0f32;
+        for px in samples.chunks_exact(channels) {
+            for c in &px[..3.min(channels)] {
+                max_nits = max_nits.max(pq_eotf_f32(*c) * 10000.0);
+            }
+        }
+        peak = peak.max(max_nits).max(1000.0);
+        (peak, 10000.0 / peak)
+    } else if scrgb {
+        let mut max_value = 0.0f32;
+        for px in samples.chunks_exact(channels) {
+            for c in &px[..3.min(channels)] {
+                max_value = max_value.max(*c);
+            }
+        }
+        let peak = (max_value * 80.0).max(1000.0);
+        (peak, 80.0 / peak)
+    } else {
+        (203.0, 1.0)
+    };
+
+    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+    for px in samples.chunks_exact(channels) {
+        let (r, g, b) = match channels {
+            1 => (px[0], px[0], px[0]),
+            2 => (px[0], px[0], px[0]),
+            _ => (px[0], px[1], px[2]),
+        };
+        let converted = if pq {
+            [
+                pq_eotf_f32(r) * scale,
+                pq_eotf_f32(g) * scale,
+                pq_eotf_f32(b) * scale,
+            ]
+        } else if scrgb {
+            bt709_to_bt2020([r * scale, g * scale, b * scale])
+        } else {
+            bt709_to_bt2020([
+                srgb_to_linear_f32(r) * scale,
+                srgb_to_linear_f32(g) * scale,
+                srgb_to_linear_f32(b) * scale,
+            ])
+        };
+        rgb.extend_from_slice(&converted);
+    }
+    Ok((rgb, width, height, peak))
+}
+
+fn load_dds_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeError> {
+    let decoded = load_dds(path, DecodeOptions::cpu())?;
+    if decoded.format != DecodedFormat::Float16 {
+        return Err(DecodeError::UnsupportedFormat(
+            "DDS is not a float/HDR source".to_owned(),
+        ));
+    }
+    let layer = decoded
+        .frames
+        .first()
+        .and_then(|frame| frame.layers.first())
+        .ok_or_else(|| DecodeError::InvalidData("DDS has no pixel layer".to_owned()))?;
+    let (width, height) = (decoded.width, decoded.height);
+    let mut white = 0.0f32;
+    let mut floats = Vec::with_capacity(width as usize * height as usize * 4);
+    for px in layer.as_chunks::<8>().0 {
+        let mut channels = [0f32; 4];
+        for (i, channel) in channels.iter_mut().enumerate() {
+            let bytes = [px[i * 2], px[i * 2 + 1]];
+            *channel = half::f16::from_le_bytes(bytes).to_f32();
+        }
+        white = white.max(channels[0]).max(channels[1]).max(channels[2]);
+        floats.extend_from_slice(&channels);
+    }
+    let peak = (white * 203.0).max(1000.0);
+    let scale = 203.0 / peak;
+    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+    for px in floats.as_chunks::<4>().0 {
+        let converted = bt709_to_bt2020([px[0] * scale, px[1] * scale, px[2] * scale]);
+        rgb.extend_from_slice(&converted);
+    }
+    Ok((rgb, width, height, peak))
+}
+
+/// ST 2084 EOTF, 0..1 PQ code -> 0..1 where 1.0 is 10,000 nits.
+fn pq_eotf_f32(code: f32) -> f32 {
+    const M1: f32 = 0.159_301_76;
+    const M2: f32 = 78.843_75;
+    const C1: f32 = 0.835_937_5;
+    const C2: f32 = 18.851_562;
+    const C3: f32 = 18.687_5;
+    let e = code.max(0.0).powf(1.0 / M2);
+    let num = (e - C1).max(0.0);
+    let den = (C2 - C3 * e).max(1e-6);
+    (num / den).powf(1.0 / M1)
+}
+
+fn srgb_to_linear_f32(value: f32) -> f32 {
+    if value <= 0.04045 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Linear BT.709 -> linear BT.2020 (D65). The gamuts nest, so this only
+/// re-expresses the primaries.
+fn bt709_to_bt2020(rgb: [f32; 3]) -> [f32; 3] {
+    let [r, g, b] = rgb;
+    [
+        0.627_404 * r + 0.329_286 * g + 0.043_313 * b,
+        0.069_097 * r + 0.919_54 * g + 0.011_361 * b,
+        0.016_391 * r + 0.088_013 * g + 0.895_595 * b,
+    ]
+}
+
+
+///
+/// SDR sources are converted to sRGB and returned as RGBA8. Wide-range
+/// sources (PQ or HLG) are requested as PQ/BT.2020 and kept as half-float
+/// (`ColorSpace::Pq`), so the shader can decode them instead of losing the
+/// range to an 8-bit path. Animation is not wired into `AnimationStream` yet;
+/// an animated JXL shows its first keyframe.
+/// Whether a JXL is float linear (the scRGB game-capture convention, where
+/// 1.0 is the 80-nit scRGB reference rather than SDR white). `hdr_type()`
+/// reports only PQ/HLG, so a linear float JXL otherwise looks like SDR.
+fn jxl_linear_float(image: &jxl_oxide::JxlImage) -> bool {
+    let metadata = &image.image_header().metadata;
+    let float = matches!(
+        metadata.bit_depth,
+        jxl_oxide::image::BitDepth::FloatSample { .. }
+    );
+    let linear = matches!(
+        &metadata.colour_encoding,
+        jxl_oxide::color::ColourEncoding::Enum(encoding)
+            if encoding.tf == jxl_oxide::color::TransferFunction::Linear
+    );
+    float && linear
+}
+
+fn load_jxl(path: &Path, allow_hdr: bool) -> Result<DecodedImage, DecodeError> {
+    let file = std::fs::File::open(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
+    let mut image = jxl_oxide::JxlImage::builder()
+        .alloc_tracker(jxl_oxide::AllocTracker::with_limit(1usize << 31))
+        .read(std::io::BufReader::new(file))
+        .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
+
+    let pq = image.hdr_type().is_some();
+    let scrgb = jxl_linear_float(&image);
+    let keep_hdr = allow_hdr && (pq || scrgb);
+    // A CMYK image needs a real CMS; requesting sRGB asks jxl-oxide to run
+    // moxcms/lcms2 before the pixels reach us. PQ is requested as PQ to keep
+    // absolute nits; scRGB captures are requested linear so the shader can
+    // use their 80-nit reference directly. A non-viewer caller gets SDR.
+    image.request_color_encoding(if pq && allow_hdr {
+        jxl_oxide::EnumColourEncoding::bt2100_pq(jxl_oxide::RenderingIntent::Perceptual)
+    } else if scrgb && allow_hdr {
+        jxl_oxide::EnumColourEncoding::srgb_linear(jxl_oxide::RenderingIntent::Perceptual)
+    } else {
+        jxl_oxide::EnumColourEncoding::srgb(jxl_oxide::RenderingIntent::Perceptual)
+    });
+
+    let render = image
+        .render_frame(0)
+        .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
+    let mut stream = render.stream();
+    let width = stream.width();
+    let height = stream.height();
+    let channels = stream.channels() as usize;
+    if width == 0 || height == 0 || channels == 0 {
+        return Err(DecodeError::InvalidData(
+            "JPEG XL frame has no pixels".to_owned(),
+        ));
+    }
+
+    let mut samples = vec![0f32; width as usize * height as usize * channels];
+    stream.write_to_buffer(&mut samples);
+
+    let pixels = width as usize * height as usize;
+    if keep_hdr {
+        let mut bytes = Vec::with_capacity(pixels * 8);
+        for px in samples.chunks_exact(channels) {
+            let (r, g, b, a) = match channels {
+                1 => (px[0], px[0], px[0], 1.0),
+                2 => (px[0], px[0], px[0], px[1]),
+                3 => (px[0], px[1], px[2], 1.0),
+                _ => (px[0], px[1], px[2], px[3]),
+            };
+            for component in [r, g, b, a] {
+                bytes.extend_from_slice(&half::f16::from_f32(component).to_le_bytes());
+            }
+        }
+        Ok(DecodedImage {
+            frames: vec![Frame {
+                layers: vec![bytes],
+                delay: None,
+            }],
+            width,
+            height,
+            is_cubemap: false,
+            format: DecodedFormat::Float16,
+            color_space: if pq {
+                ColorSpace::Pq
+            } else {
+                ColorSpace::Scrgb
+            },
+            icc_lut: None,
+            animation: None,
+        })
+    } else {
+        let mut bytes = Vec::with_capacity(pixels * 4);
+        for px in samples.chunks_exact(channels) {
+            let (r, g, b, a) = match channels {
+                1 => (px[0], px[0], px[0], 1.0),
+                2 => (px[0], px[0], px[0], px[1]),
+                3 => (px[0], px[1], px[2], 1.0),
+                _ => (px[0], px[1], px[2], px[3]),
+            };
+            for component in [r, g, b, a] {
+                bytes.push((component.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+            }
+        }
+        Ok(DecodedImage {
+            frames: vec![Frame {
+                layers: vec![bytes],
+                delay: None,
+            }],
+            width,
+            height,
+            is_cubemap: false,
+            format: DecodedFormat::Rgba8,
+            color_space: ColorSpace::Srgb,
+            icc_lut: None,
+            animation: None,
+        })
+    }
 }
 
 /// The format a file is decoded/probed as: the sniffed magic bytes when they
@@ -1093,6 +1470,106 @@ fn split_mip_layers_f32(raw: Vec<f32>, w: u32, h: u32) -> Result<Vec<Vec<u8>>, D
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "diagnostic: set PHOTON_JXL_INSPECT to a .jxl path"]
+    fn inspect_jxl_path() {
+        let path = std::env::var("PHOTON_JXL_INSPECT").expect("PHOTON_JXL_INSPECT");
+        let mut image = jxl_oxide::JxlImage::builder()
+            .open(&path)
+            .expect("open JXL");
+        let hdr = image.hdr_type();
+        let (w, h) = (image.width(), image.height());
+        let header = image.image_header();
+        let metadata = &header.metadata;
+        println!(
+            "hdr={hdr:?} size={w}x{h} intensity_target={} bit_depth={:?} colour={:?}",
+            metadata.tone_mapping.intensity_target,
+            metadata.bit_depth,
+            metadata.colour_encoding,
+        );
+
+        image.request_color_encoding(if hdr.is_some() {
+            jxl_oxide::EnumColourEncoding::bt2100_pq(jxl_oxide::RenderingIntent::Perceptual)
+        } else {
+            jxl_oxide::EnumColourEncoding::srgb(jxl_oxide::RenderingIntent::Perceptual)
+        });
+        let render = image.render_frame(0).expect("render");
+        let mut stream = render.stream();
+        let channels = stream.channels() as usize;
+        let mut samples = vec![0f32; w as usize * h as usize * channels];
+        stream.write_to_buffer(&mut samples);
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        let mut sum = 0.0f64;
+        let mut count = 0u64;
+        for px in samples.chunks_exact(channels) {
+            for c in &px[..3.min(channels)] {
+                min = min.min(*c);
+                max = max.max(*c);
+                sum += f64::from(*c);
+                count += 1;
+            }
+        }
+        let mean = sum / count as f64;
+        println!("code min={min} max={max} mean={mean}");
+        if hdr.is_some() {
+            println!(
+                "nits min={} max={} mean={}",
+                crate::image_loader::pq_eotf_f32(min) * 10000.0,
+                crate::image_loader::pq_eotf_f32(max) * 10000.0,
+                crate::image_loader::pq_eotf_f32(mean as f32) * 10000.0,
+            );
+        }
+
+        let decoded = load_image_for_viewer(
+            std::path::Path::new(&path),
+            DecodeOptions::cpu(),
+        )
+        .expect("Photon decode");
+        println!(
+            "photon: format={:?} color={:?} bytes={}",
+            decoded.format,
+            decoded.color_space,
+            decoded.frames[0].layers[0].len()
+        );
+
+        let (rgb, w, h, peak) = load_linear_f32(std::path::Path::new(&path))
+            .expect("Photon linear f32");
+        println!(
+            "photon linear: {w}x{h} peak={peak} first={:?}",
+            &rgb[..3.min(rgb.len())]
+        );
+    }
+
+    /// A committed JXL fixture decodes without the AGPL encoder feature:
+    /// the decoder path stays testable in the default build.
+    #[test]
+    fn jxl_sdr_fixture_decodes_to_rgba8() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_sdr.jxl");
+        let decoded = load_image(&path).expect("JXL SDR fixture should decode");
+        assert_eq!((decoded.width, decoded.height), (4, 4));
+        assert_eq!(decoded.format, DecodedFormat::Rgba8);
+        assert_eq!(decoded.color_space, ColorSpace::Srgb);
+        assert_eq!(decoded.frames[0].layers[0].len(), 4 * 4 * 4);
+    }
+
+    /// A PQ fixture reaches the viewer as half-float/PQ, while the non-viewer
+    /// callers (batch, clipboard, save) still get the SDR conversion.
+    #[test]
+    fn jxl_pq_fixture_keeps_pq_for_the_viewer() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_pq.jxl");
+
+        let viewer = load_image_for_viewer(&path, DecodeOptions::cpu())
+            .expect("JXL PQ fixture should decode for the viewer");
+        assert_eq!(viewer.format, DecodedFormat::Float16);
+        assert_eq!(viewer.color_space, ColorSpace::Pq);
+        assert_eq!(viewer.frames[0].layers[0].len(), 4 * 4 * 8);
+
+        let sdr = load_image(&path).expect("JXL PQ fixture should decode to SDR");
+        assert_eq!(sdr.format, DecodedFormat::Rgba8);
+        assert_eq!(sdr.color_space, ColorSpace::Srgb);
+    }
 
     /// A real TGA decodes: TGA carries no magic bytes, so a content-sniffing
     /// reader can never find it — the extension must select the decoder.

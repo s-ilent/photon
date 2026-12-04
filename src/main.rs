@@ -199,7 +199,12 @@ impl eframe::App for app::PhotonApp {
         self.save_config_if_changed();
 
         #[cfg(windows)]
-        let mica_active = self.mica_backdrop == Some(true);
+        let hdr_active = self
+            .render_state
+            .as_ref()
+            .is_some_and(|state| state.linear_framebuffer);
+        #[cfg(windows)]
+        let mica_active = self.mica_backdrop == Some(true) && !hdr_active;
         #[cfg(not(windows))]
         let mica_active = false;
         let chrome_frame = |style: &egui::Style| {
@@ -435,6 +440,11 @@ fn main() -> eframe::Result<()> {
         }
     };
 
+    // The surface format is chosen when the window is created, before the app
+    // exists, so the HDR preference has to be read here. `load_config()` runs
+    // again inside the app and remains the live copy.
+    let startup_settings = app::config::load_settings();
+
     eframe::run_native(
         "Photon",
         eframe::NativeOptions {
@@ -453,6 +463,11 @@ fn main() -> eframe::Result<()> {
                     present_mode: wgpu::PresentMode::Mailbox,
                     // 0.34 left the queued-frame count to wgpu's default.
                     desired_maximum_frame_latency: None,
+                    hdr: match startup_settings.hdr_mode {
+                        app::HdrMode::Auto => None,
+                        app::HdrMode::On => Some(true),
+                        app::HdrMode::Off => Some(false),
+                    },
                 },
                 // Raise the texture-size ceiling where the adapter supports
                 // it (most desktop GPUs do 16384; the worker's oversized

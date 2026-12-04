@@ -210,7 +210,11 @@ what EXR/HDR/RAW and the ICC output profile (§9) key off.
 decode to half-float (`Rgba16Float` textures, no device feature needed) so
 values above 1.0 survive; the shader applies exposure (EV, persisted setting)
 then Reinhard before the display encode. Open: a tonemap-operator selector
-(ACES etc.), and HDR-aware copy/save (currently 8-bit via `load_image`).
+(ACES etc.), wide-gamut SDR, and HDR copy. HDR save writes lossless PQ JXL when
+`jxl-encode` is on; the SDR fallback stays 8-bit. A scRGB HDR surface is
+available through the vendored `egui-wgpu` hook (`Settings -> View -> HDR
+output`, Auto by default, restart to apply); Windows scRGB uses the 80-nit
+reference and scales SDR content by the reported SDR white level.
 
 ## 6. Panorama creator
 
@@ -240,7 +244,9 @@ Photon ships the `image` crate formats, DDS (`image_dds`) and EXR. Add:
 
 - [ ] **Quick wins** (mostly `image` crate already): QOI, Radiance HDR, TGA,
       PCX, ICO, PBM/PGM/PPM.
-- [ ] **JXL** decode (`jxl-oxide`); **SVG/SVGZ** raster (`resvg`).
+- [x] **JXL** decode (`jxl-oxide`; SDR and PQ/HLG), plus optional JXL output
+      behind the non-default `jxl-encode` feature (`jxl-encoder`, AGPL).
+      **SVG/SVGZ** raster (`resvg`) remains.
 - [ ] **Lossless JPEG transform** — rotate/flip/90/180/270 without re-encode,
       marker policy keep-all / keep-comment / strip (`turbojpeg` transforms);
       also exposed as a shortcut-level *lossless rotate*.

@@ -1,5 +1,38 @@
 # Vendored forks
 
+## egui-wgpu 0.37.0 — `vendor/egui-wgpu`
+
+**Why.** Stock `egui-wgpu` 0.37 cannot request an HDR surface: `SurfaceConfig`
+carries only the present mode and frame latency, `RenderState::create` always
+takes the SDR format, and the renderer picks the gamma shader entry for a
+non-sRGB target. An `Rgba16Float` scRGB surface would therefore receive
+gamma-encoded values. The vendored copy adds the minimal hook set.
+
+**The patch.**
+1. `SurfaceConfig` gains `hdr: Option<bool>` (default `None` = auto); the two
+   constants set it to `None`.
+2. `RenderState` gains `color_space`, `linear_framebuffer`,
+   `linear_white_scale` and `display_hdr_info`.
+3. `RenderState::create` looks for `Rgba16Float` with
+   `EXTENDED_SRGB_LINEAR` in the surface's `format_capabilities` when `hdr` is
+   set, falls back to the normal SDR format with a warning, and reads
+   `Surface::display_hdr_info`. On Windows it also computes
+   `linear_white_scale = sdr_white_nits / 80`, because scRGB 1.0 is 80 nits.
+4. `Renderer::new_with_linear` selects `fs_main_linear_framebuffer` for a
+   linear target and carries `linear_white_scale` in the egui uniform; the
+   shader multiplies its linear output by it. `Renderer::new` keeps the old
+   behaviour.
+5. `winit.rs` writes `color_space` into `SurfaceConfiguration`, converts the
+   gamma-space clear colour to linear and applies the white scale, and forces
+   `CompositeAlphaMode::Opaque` for a linear target.
+6. The clear alpha is forced to 1.0 on a linear target.
+
+**Upgrading.** Re-apply the six changes to a new upstream `egui-wgpu`, or
+upstream them. The upstreamable shape is `SurfaceConfig` fields plus a
+linear-target flag and reference-white scale; the crate has no other
+Photon-specific edits. Then drop the patch entry and `vendor/egui-wgpu` once
+the release carries the hook.
+
 ## egui-phosphor 0.14.0 — `vendor/egui-phosphor` (optional, `phosphor-icons`)
 
 **Why.** The `phosphor-icons` feature swaps every chrome glyph from the

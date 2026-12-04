@@ -155,6 +155,8 @@ impl app::PhotonApp {
                     let label = match color_space {
                         crate::image_loader::ColorSpace::Srgb => "sRGB",
                         crate::image_loader::ColorSpace::Linear => "Linear",
+                        crate::image_loader::ColorSpace::Scrgb => "scRGB",
+                        crate::image_loader::ColorSpace::Pq => "PQ",
                     };
                     crate::ui::widgets::chip(ui, label).on_hover_text(
                         "Image colour space; linear sources are encoded for display",
@@ -162,8 +164,16 @@ impl app::PhotonApp {
                     ui.separator();
                 }
                 if self.current_hdr {
-                    crate::ui::widgets::chip(ui, "HDR")
-                        .on_hover_text("Float source, tonemapped to display range");
+                    let hdr_note = if self
+                        .render_state
+                        .as_ref()
+                        .is_some_and(|state| state.linear_framebuffer)
+                    {
+                        "Float source, presented in HDR"
+                    } else {
+                        "Float source, tonemapped to SDR"
+                    };
+                    crate::ui::widgets::chip(ui, "HDR").on_hover_text(hdr_note);
                     ui.separator();
                 }
                 if let Some(status) = &self.save_status

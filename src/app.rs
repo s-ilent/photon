@@ -15,7 +15,7 @@ use crate::render;
 
 pub(crate) use mouse_map::{MouseAction, MouseGesture, MousePreset, MousePresets};
 pub(crate) use settings::AppSettings;
-pub(crate) use settings::{Appearance, EXPOSURE_RANGE, PaletteFamily, Side, SortMode, ZoomReset};
+pub(crate) use settings::{Appearance, EXPOSURE_RANGE, HdrMode, PaletteFamily, Side, SortMode, ZoomReset};
 
 // Animation playback clock (Roadmap §2): advances the displayed frame and
 // schedules the next repaint; state lives on PhotonApp.
@@ -23,7 +23,7 @@ mod animation;
 mod canvas;
 pub(crate) mod cli;
 mod clipboard;
-mod config;
+pub(crate) mod config;
 mod loader;
 #[cfg(windows)]
 mod mica;

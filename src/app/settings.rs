@@ -45,6 +45,33 @@ impl Appearance {
     pub const ALL: [Appearance; 3] = [Appearance::Dark, Appearance::Light, Appearance::System];
 }
 
+/// How HDR presentation is selected at startup.
+///
+/// `Auto` follows the display's reported HDR headroom and the surface's
+/// scRGB support. `On`/`Off` force the choice for testing or when the
+/// platform reports the display incorrectly. The surface format is fixed
+/// when the window is created, so a change applies on restart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HdrMode {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl HdrMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            HdrMode::Auto => "Auto",
+            HdrMode::On => "On",
+            HdrMode::Off => "Off",
+        }
+    }
+
+    pub const ALL: [HdrMode; 3] = [HdrMode::Auto, HdrMode::On, HdrMode::Off];
+}
+
 /// The colour family. Each family has a light and a dark variant; the
 /// appearance setting picks which one is used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -143,7 +170,7 @@ pub struct AppSettings {
         rename = "dark_mode",
         default,
         skip_serializing,
-        deserialize_with = "deserialize_legacy_dark_mode"
+        deserialize_with = "deserialize_legacy_bool"
     )]
     pub legacy_dark_mode: Option<bool>,
     pub font_size: f32,
@@ -181,6 +208,20 @@ pub struct AppSettings {
     /// (Roadmap §5b / shader M4). Ignored for non-HDR images. Clamped to
     /// `EXPOSURE_RANGE` when loaded from config.
     pub exposure: f32,
+    /// Present HDR sources on an HDR display through an scRGB surface
+    /// (`Rgba16Float` + `ExtendedSrgbLinear`). `Auto` follows the display's
+    /// reported headroom; `On`/`Off` force it. Applied at startup, so a change
+    /// needs a restart. Default `Auto`.
+    pub hdr_mode: HdrMode,
+    /// Pre-`hdr_mode` config field (`hdr_output: bool`). Read for migration
+    /// and consumed by `config::parse_config`; never written back.
+    #[serde(
+        rename = "hdr_output",
+        default,
+        skip_serializing,
+        deserialize_with = "deserialize_legacy_bool"
+    )]
+    pub legacy_hdr_output: Option<bool>,
     /// Convert embedded RGB ICC profiles to sRGB for display (Roadmap §9).
     /// Screen only: copy/save stay in the source colour space. Default on.
     pub apply_icc: bool,
@@ -225,9 +266,9 @@ pub struct AppSettings {
     pub mouse_presets: crate::app::MousePresets,
 }
 
-/// Read the old `dark_mode: bool` field. Old configs write a bare bool; a
-/// missing field keeps the default (`None`).
-fn deserialize_legacy_dark_mode<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+/// Read an old `field: bool` config value into an `Option<bool>`. Old configs
+/// write a bare bool; a missing field keeps the default (`None`).
+fn deserialize_legacy_bool<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -280,6 +321,8 @@ impl Default for AppSettings {
             window_restored_geometry: None,
             lock_zoom: false,
             exposure: 0.0,
+            hdr_mode: HdrMode::Auto,
+            legacy_hdr_output: None,
             apply_icc: true,
             alpha_opaque: false,
             animate_images: true,

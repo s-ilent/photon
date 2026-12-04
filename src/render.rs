@@ -41,8 +41,18 @@ struct Globals {
     icc: f32,
     /// 1.0 when transparency is ignored: the drawn alpha is forced to 1.0.
     alpha_opaque: f32,
-    /// Pads the uniform to its 16-byte WGSL size.
-    _pad: [f32; 2],
+    /// 1.0 when the source bytes are PQ-encoded BT.2020.
+    pq_source: f32,
+    /// 1.0 when the target is a linear (scRGB) surface.
+    linear_target: f32,
+    /// SDR reference white in nits, used to scale PQ luminance.
+    sdr_white_nits: f32,
+    /// Highlight headroom above SDR white on the HDR display.
+    hdr_headroom: f32,
+    /// SDR-white-relative linear -> surface units (scRGB 80-nit scale).
+    linear_white_scale: f32,
+    /// 1.0 when the source is linear scRGB (1.0 = 80 nits).
+    scrgb_source: f32,
 }
 
 /// Shared GPU state: pipeline and bind group layouts. Built once at startup
@@ -754,6 +764,16 @@ pub(crate) struct DrawImageCallback {
     pub(crate) apply_icc: bool,
     /// The View toggle: draw the image opaque whatever its alpha channel says.
     pub(crate) alpha_opaque: bool,
+    /// True when the swapchain target carries linear light (scRGB).
+    pub(crate) linear_target: bool,
+    /// SDR reference white in nits from the display, or the fallback.
+    pub(crate) sdr_white_nits: f32,
+    /// Highlight headroom above SDR white.
+    pub(crate) hdr_headroom: f32,
+    /// SDR-white-relative linear -> surface units (scRGB 80-nit scale).
+    pub(crate) linear_white_scale: f32,
+    /// True when the source is linear scRGB (1.0 = 80 nits).
+    pub(crate) scrgb_source: bool,
     uniform_slot: Mutex<Option<wgpu::BindGroup>>,
 }
 
@@ -769,6 +789,11 @@ impl DrawImageCallback {
         exposure: f32,
         apply_icc: bool,
         alpha_opaque: bool,
+        linear_target: bool,
+        sdr_white_nits: f32,
+        hdr_headroom: f32,
+        linear_white_scale: f32,
+        scrgb_source: bool,
     ) -> Self {
         Self {
             image,
@@ -780,6 +805,11 @@ impl DrawImageCallback {
             exposure,
             apply_icc,
             alpha_opaque,
+            linear_target,
+            sdr_white_nits,
+            hdr_headroom,
+            linear_white_scale,
+            scrgb_source,
             uniform_slot: Mutex::new(None),
         }
     }
@@ -816,12 +846,21 @@ impl egui_wgpu::CallbackTrait for DrawImageCallback {
             linear_source: matches!(
                 self.image.color_space,
                 crate::image_loader::ColorSpace::Linear
+                    | crate::image_loader::ColorSpace::Scrgb
             ) as u8 as f32,
             hdr_source: self.image.hdr as u8 as f32,
             exposure: self.exposure,
             icc: (self.apply_icc && self.image.has_profile) as u8 as f32,
             alpha_opaque: self.alpha_opaque as u8 as f32,
-            _pad: [0.0; 2],
+            pq_source: matches!(
+                self.image.color_space,
+                crate::image_loader::ColorSpace::Pq
+            ) as u8 as f32,
+            linear_target: self.linear_target as u8 as f32,
+            sdr_white_nits: self.sdr_white_nits,
+            hdr_headroom: self.hdr_headroom,
+            linear_white_scale: self.linear_white_scale,
+            scrgb_source: self.scrgb_source as u8 as f32,
         };
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("photon_frame_globals"),
@@ -920,7 +959,7 @@ mod tests {
 
     #[test]
     fn globals_layout_has_no_implicit_padding() {
-        assert_eq!(std::mem::size_of::<Globals>(), 80);
+        assert_eq!(std::mem::size_of::<Globals>(), 96);
         assert_eq!(std::mem::offset_of!(Globals, supersample), 24);
         assert_eq!(std::mem::offset_of!(Globals, tap_k), 28);
         assert_eq!(std::mem::offset_of!(Globals, tint), 32);
@@ -929,6 +968,13 @@ mod tests {
         assert_eq!(std::mem::offset_of!(Globals, hdr_source), 56);
         assert_eq!(std::mem::offset_of!(Globals, exposure), 60);
         assert_eq!(std::mem::offset_of!(Globals, icc), 64);
+        assert_eq!(std::mem::offset_of!(Globals, alpha_opaque), 68);
+        assert_eq!(std::mem::offset_of!(Globals, pq_source), 72);
+        assert_eq!(std::mem::offset_of!(Globals, linear_target), 76);
+        assert_eq!(std::mem::offset_of!(Globals, sdr_white_nits), 80);
+        assert_eq!(std::mem::offset_of!(Globals, hdr_headroom), 84);
+        assert_eq!(std::mem::offset_of!(Globals, linear_white_scale), 88);
+        assert_eq!(std::mem::offset_of!(Globals, scrgb_source), 92);
         let g = Globals {
             viewport_px: [1.0, 2.0],
             viewport_size_px: [3.0, 4.0],
@@ -942,9 +988,14 @@ mod tests {
             exposure: 0.0,
             icc: 0.0,
             alpha_opaque: 0.0,
-            _pad: [0.0; 2],
+            pq_source: 0.0,
+            linear_target: 0.0,
+            sdr_white_nits: 203.0,
+            hdr_headroom: 1.0,
+            linear_white_scale: 1.0,
+            scrgb_source: 0.0,
         };
-        assert_eq!(bytemuck::bytes_of(&g).len(), 80);
+        assert_eq!(bytemuck::bytes_of(&g).len(), 96);
     }
 
     #[test]
@@ -1056,6 +1107,16 @@ mod gpu_tests {
         alpha_opaque: bool,
         /// Frame to draw (animation tests); layer 0 of that frame.
         frame: usize,
+        /// Draw into a linear (scRGB) target; the shader writes linear values.
+        linear_target: bool,
+        /// SDR reference white used to scale PQ luminance.
+        sdr_white_nits: f32,
+        /// Highlight headroom above SDR white.
+        hdr_headroom: f32,
+        /// SDR-white-relative linear -> surface units.
+        linear_white_scale: f32,
+        /// The source is linear scRGB (1.0 = 80 nits).
+        scrgb_source: bool,
     }
 
     impl Default for DrawParams {
@@ -1069,6 +1130,11 @@ mod gpu_tests {
                 icc: false,
                 alpha_opaque: false,
                 frame: 0,
+                linear_target: false,
+                sdr_white_nits: 203.0,
+                hdr_headroom: 1.0,
+                linear_white_scale: 1.0,
+                scrgb_source: false,
             }
         }
     }
@@ -1124,7 +1190,13 @@ mod gpu_tests {
             exposure,
             icc: (params.icc && image.has_profile) as u8 as f32,
             alpha_opaque: params.alpha_opaque as u8 as f32,
-            _pad: [0.0; 2],
+            pq_source: matches!(image.color_space, crate::image_loader::ColorSpace::Pq)
+                as u8 as f32,
+            linear_target: params.linear_target as u8 as f32,
+            sdr_white_nits: params.sdr_white_nits,
+            hdr_headroom: params.hdr_headroom,
+            linear_white_scale: params.linear_white_scale,
+            scrgb_source: params.scrgb_source as u8 as f32,
         };
         let globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("photon_gpu_test_globals"),
@@ -1893,6 +1965,262 @@ fn main() {
                 "exposure 1 should be brighter on channel {ch}: {c0:?} vs {c1:?}"
             );
         }
+    }
+
+    #[test]
+    fn linear_target_writes_linear_light() {
+        let Some((_guard, device, queue)) = headless_device() else {
+            eprintln!("no GPU adapter; skipping linear_target_writes_linear_light");
+            return;
+        };
+        use crate::image_loader::{ColorSpace, DecodedFormat};
+
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let state = ImageRendererState::new(&device, format);
+
+        // 4x4 Rgba16Float, every texel RGB = 0.5 linear, A = 1.0.
+        let mut rgba = Vec::new();
+        for _ in 0..16 {
+            for c in [0.5f32, 0.5, 0.5, 1.0] {
+                rgba.extend_from_slice(&half::f16::from_f32(c).to_le_bytes());
+            }
+        }
+        let ctx = RenderContext {
+            device: &device,
+            queue: &queue,
+            tile_layout: &state.tile_layout,
+            max_dim: 64,
+        };
+        let image = build_render_image(
+            &ctx,
+            &[still_frame(vec![rgba])],
+            RenderImageSpec {
+                width: 4,
+                height: 4,
+                is_cubemap: false,
+                animation: None,
+                format: DecodedFormat::Float16,
+                color_space: ColorSpace::Linear,
+                icc_lut: None,
+            },
+        );
+
+        // The SDR path tonemaps 0.5 -> 0.333 and gamma-encodes it (~156).
+        let sdr = draw_offscreen(&device, &queue, &state, &image, DrawParams::default());
+        assert!(
+            (sdr[0] as i32 - 156).abs() <= 4,
+            "SDR path expected ~156, got {}",
+            sdr[0]
+        );
+
+        // The linear target writes 0.5 directly (an Rgba8Unorm target stores
+        // the value linearly, so 127.5 rounds to 128).
+        let linear = draw_offscreen(
+            &device,
+            &queue,
+            &state,
+            &image,
+            DrawParams {
+                linear_target: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            (linear[0] as i32 - 128).abs() <= 2,
+            "linear target expected ~128, got {}",
+            linear[0]
+        );
+    }
+
+    #[test]
+    fn pq_source_decodes_to_linear_nits() {
+        let Some((_guard, device, queue)) = headless_device() else {
+            eprintln!("no GPU adapter; skipping pq_source_decodes_to_linear_nits");
+            return;
+        };
+        use crate::image_loader::{ColorSpace, DecodedFormat};
+
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let state = ImageRendererState::new(&device, format);
+
+        // PQ code for 100 nits (OETF(100/10000) ~= 0.5081), BT.2020.
+        let code = 0.508_1f32;
+        let mut rgba = Vec::new();
+        for _ in 0..16 {
+            for c in [code, code, code, 1.0] {
+                rgba.extend_from_slice(&half::f16::from_f32(c).to_le_bytes());
+            }
+        }
+        let ctx = RenderContext {
+            device: &device,
+            queue: &queue,
+            tile_layout: &state.tile_layout,
+            max_dim: 64,
+        };
+        let image = build_render_image(
+            &ctx,
+            &[still_frame(vec![rgba])],
+            RenderImageSpec {
+                width: 4,
+                height: 4,
+                is_cubemap: false,
+                animation: None,
+                format: DecodedFormat::Float16,
+                color_space: ColorSpace::Pq,
+                icc_lut: None,
+            },
+        );
+
+        // 100 nits against a 203-nit SDR white is 0.4926 linear; an Rgba8Unorm
+        // target stores it linearly, so ~126.
+        let linear = draw_offscreen(
+            &device,
+            &queue,
+            &state,
+            &image,
+            DrawParams {
+                linear_target: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            (linear[0] as i32 - 126).abs() <= 3,
+            "PQ linear target expected ~126, got {}",
+            linear[0]
+        );
+
+        // The SDR path Reinhards it: 0.4926/1.4926 -> gamma -> ~156.
+        let sdr = draw_offscreen(&device, &queue, &state, &image, DrawParams::default());
+        assert!(
+            (sdr[0] as i32 - 156).abs() <= 5,
+            "PQ SDR path expected ~156, got {}",
+            sdr[0]
+        );
+    }
+
+    #[test]
+    fn linear_white_scale_maps_sdr_white_to_the_surface() {
+        let Some((_guard, device, queue)) = headless_device() else {
+            eprintln!("no GPU adapter; skipping linear_white_scale_maps_sdr_white_to_the_surface");
+            return;
+        };
+        use crate::image_loader::{ColorSpace, DecodedFormat};
+
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let state = ImageRendererState::new(&device, format);
+        let mut rgba = Vec::new();
+        for _ in 0..16 {
+            for c in [0.25f32, 0.25, 0.25, 1.0] {
+                rgba.extend_from_slice(&half::f16::from_f32(c).to_le_bytes());
+            }
+        }
+        let ctx = RenderContext {
+            device: &device,
+            queue: &queue,
+            tile_layout: &state.tile_layout,
+            max_dim: 64,
+        };
+        let image = build_render_image(
+            &ctx,
+            &[still_frame(vec![rgba])],
+            RenderImageSpec {
+                width: 4,
+                height: 4,
+                is_cubemap: false,
+                animation: None,
+                format: DecodedFormat::Float16,
+                color_space: ColorSpace::Linear,
+                icc_lut: None,
+            },
+        );
+
+        // 0.25 linear at 1.0 scale is 64; at a 2.0 scRGB scale it is 128.
+        let unit = draw_offscreen(
+            &device,
+            &queue,
+            &state,
+            &image,
+            DrawParams {
+                linear_target: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            (unit[0] as i32 - 64).abs() <= 2,
+            "unit scale expected ~64, got {}",
+            unit[0]
+        );
+        let scaled = draw_offscreen(
+            &device,
+            &queue,
+            &state,
+            &image,
+            DrawParams {
+                linear_target: true,
+                linear_white_scale: 2.0,
+                ..Default::default()
+            },
+        );
+        assert!(
+            (scaled[0] as i32 - 128).abs() <= 2,
+            "2x scale expected ~128, got {}",
+            scaled[0]
+        );
+    }
+
+    #[test]
+    fn scrgb_source_maps_the_80_nit_reference_for_sdr_output() {
+        let Some((_guard, device, queue)) = headless_device() else {
+            eprintln!("no GPU adapter; skipping scrgb_source_maps_the_80_nit_reference_for_sdr_output");
+            return;
+        };
+        use crate::image_loader::{ColorSpace, DecodedFormat};
+
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let state = ImageRendererState::new(&device, format);
+        let mut rgba = Vec::new();
+        for _ in 0..16 {
+            for c in [0.25f32, 0.25, 0.25, 1.0] {
+                rgba.extend_from_slice(&half::f16::from_f32(c).to_le_bytes());
+            }
+        }
+        let ctx = RenderContext {
+            device: &device,
+            queue: &queue,
+            tile_layout: &state.tile_layout,
+            max_dim: 64,
+        };
+        let image = build_render_image(
+            &ctx,
+            &[still_frame(vec![rgba])],
+            RenderImageSpec {
+                width: 4,
+                height: 4,
+                is_cubemap: false,
+                animation: None,
+                format: DecodedFormat::Float16,
+                color_space: ColorSpace::Scrgb,
+                icc_lut: None,
+            },
+        );
+
+        // 0.25 scRGB = 20 nits. SDR fallback maps to 203/80 * 0.25 = 0.634,
+        // then Reinhard + gamma -> ~167.
+        let pixels = draw_offscreen(
+            &device,
+            &queue,
+            &state,
+            &image,
+            DrawParams {
+                scrgb_source: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            (pixels[0] as i32 - 167).abs() <= 4,
+            "scRGB SDR fallback expected ~167, got {}",
+            pixels[0]
+        );
     }
 
     /// `(mean, std_dev)` of the red channel, in 0..=255 units. The test

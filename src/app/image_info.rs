@@ -198,6 +198,13 @@ pub(crate) fn probe(path: &Path) -> Result<ImageInfo, String> {
     let file_size = meta.len();
     let modified = meta.modified().ok();
 
+    // JPEG XL is not representable in `image::ImageFormat`; probe its header
+    // directly. This is still headers-only: `try_init` stops at the image
+    // header, so a large file is not read to the end.
+    if crate::image_loader::is_jxl(path) {
+        return probe_jxl(path, file_size, modified);
+    }
+
     // The format is detected from the bytes, in parity with the decode path
     // (`image_loader::detect_format`): a lying `.dds` probes as its real
     // format, and DDS content takes the `image_dds` header branch whatever
@@ -257,6 +264,98 @@ pub(crate) fn read_blocks(path: &Path) -> Option<MetadataBlocks> {
             None
         }
     }
+}
+
+/// JPEG XL header probe: dimensions, bit depth, alpha and the Exif/XMP/ICC
+/// blocks, without decoding pixels. `try_init` stops once the image header is
+/// parsed, so only the head of the file is read.
+fn probe_jxl(
+    path: &Path,
+    file_size: u64,
+    modified: Option<SystemTime>,
+) -> Result<ImageInfo, String> {
+    use jxl_oxide::{AuxBoxData, InitializeResult, JxlImage};
+
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut filled = 0usize;
+    let mut uninit = JxlImage::builder().build_uninit();
+    let image = loop {
+        if filled == buffer.len() {
+            return Err(format!("{}: JPEG XL header is too large", path.display()));
+        }
+        let count = file
+            .read(&mut buffer[filled..])
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        if count == 0 {
+            return Err(format!("{}: JPEG XL header ended early", path.display()));
+        }
+        filled += count;
+        let consumed = uninit
+            .feed_bytes(&buffer[..filled])
+            .map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
+        buffer.copy_within(consumed..filled, 0);
+        filled -= consumed;
+        match uninit
+            .try_init()
+            .map_err(|e| format!("cannot parse {}: {e}", path.display()))?
+        {
+            InitializeResult::NeedMoreData(next) => uninit = next,
+            InitializeResult::Initialized(image) => break image,
+        }
+    };
+
+    let pixel_format = image.pixel_format();
+    let bits = image.image_header().metadata.bit_depth;
+    let bits_per_channel = bits.bits_per_sample();
+    let is_float = matches!(
+        bits,
+        jxl_oxide::image::BitDepth::FloatSample { .. }
+    );
+    let layout = match pixel_format {
+        jxl_oxide::PixelFormat::Gray | jxl_oxide::PixelFormat::Graya => "Grayscale",
+        jxl_oxide::PixelFormat::Rgb | jxl_oxide::PixelFormat::Rgba => "RGBA",
+        jxl_oxide::PixelFormat::Cmyk | jxl_oxide::PixelFormat::Cmyka => "CMYK",
+    };
+    let colour_depth = if is_float {
+        format!("{layout}, {bits_per_channel}-bit float/channel")
+    } else {
+        format!("{layout}, {bits_per_channel}-bit/channel")
+    };
+
+    let exif = match image.aux_boxes().first_exif() {
+        Ok(AuxBoxData::Data(raw)) => {
+            let offset = raw.tiff_header_offset() as usize;
+            raw.payload().get(offset..).map(<[u8]>::to_vec)
+        }
+        _ => None,
+    };
+    let xmp = match image.aux_boxes().first_xml() {
+        AuxBoxData::Data(bytes) => Some(bytes.to_vec()),
+        _ => None,
+    };
+
+    Ok(ImageInfo {
+        format: "JXL".to_string(),
+        width: image.width(),
+        height: image.height(),
+        bits_per_pixel: (bits_per_channel * pixel_format.channels() as u32)
+            .try_into()
+            .unwrap_or(0),
+        colour_depth,
+        alpha: pixel_format.has_alpha(),
+        metadata: MetadataBlocks {
+            exif,
+            icc: image.original_icc().map(<[u8]>::to_vec),
+            xmp,
+            iptc: None,
+        },
+        resolution: None,
+        file_size,
+        modified,
+        dds_compression: None,
+    })
 }
 
 /// DDS files carry no Exif/ICC/XMP through `image_dds`; the DXGI header gives

@@ -24,6 +24,12 @@ half = "2"
 jiff = "0.2"
 humansize = "2"
 image_dds = { version = "0.7", default-features = false, features = ["ddsfile", "image"] }
+# JPEG XL decode (Roadmap §8). Pure Rust; `moxcms` supplies the CMS for
+# embedded ICC profiles. `hdr_type()`/PQ output keep wide-range sources intact.
+jxl-oxide = { version = "0.12.6", features = ["moxcms"] }
+# JPEG XL encode. Optional and non-default (AGPL-3.0/commercial); see the
+# `jxl-encode` feature and JXL-HDR-scope.md §2.1.
+jxl-encoder = { version = "0.3.4", optional = true }
 exif = { package = "kamadak-exif", version = "0.6.1" }
 serde = { version = "1.0.229", features = ["derive"] }
 ron = "0.12.2"
@@ -69,12 +75,18 @@ tempfile = "3"
 fluent-egui = { path = "vendor/fluent-egui" }
 # egui-phosphor 0.14 declares egui 0.36; the vendored copy raises it to 0.37.
 egui-phosphor = { path = "vendor/egui-phosphor" }
+# HDR surfaces: the stock 0.37 cannot request Rgba16Float + ExtendedSrgbLinear,
+# and would pick the gamma shader entry for a linear target. See VENDOR_NOTES.md.
+egui-wgpu = { path = "vendor/egui-wgpu" }
 
 [features]
 default = ["phosphor-icons"]
 # Chrome icons from the Phosphor font (the shipped look). Build with
 # --no-default-features for the Fluent icon set instead.
 phosphor-icons = ["dep:egui-phosphor"]
+# JPEG XL output. Off by default: `jxl-encoder` is AGPL-3.0 (or commercial),
+# so release binaries that enable this are AGPL. Decode is always available.
+jxl-encode = ["dep:jxl-encoder"]
 
 [profile.release]
 opt-level = 3

@@ -44,6 +44,16 @@ pub(crate) fn parse_config(text: &str) -> AppSettings {
             crate::app::Appearance::Light
         };
     }
+    if let Some(hdr) = settings.legacy_hdr_output.take() {
+        // The old checkbox defaulted to false and every saved config wrote
+        // it, so `false` was the default, not a deliberate opt-out. Only an
+        // explicit `true` migrates to a forced mode.
+        settings.hdr_mode = if hdr {
+            crate::app::HdrMode::On
+        } else {
+            crate::app::HdrMode::Auto
+        };
+    }
     // A hand-edited config.ron can carry any f32; the HDR shader's
     // exp2(exposure) overflows to NaN beyond the slider's range, and the
     // loaded value would persist forever (save only rewrites changes).
@@ -64,6 +74,20 @@ pub(crate) fn serialize_settings(settings: &AppSettings) -> String {
         ron::ser::to_string_pretty(&AppSettings::default(), ron::ser::PrettyConfig::default())
             .expect("default settings always serialize")
     })
+}
+
+/// Load the persisted settings without instantiating the app.
+///
+/// `main.rs` calls this before `run_native`, because the surface format and
+/// colour space have to be chosen when the window is created.
+pub(crate) fn load_settings() -> AppSettings {
+    let Some(path) = config_path() else {
+        return AppSettings::default();
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return AppSettings::default();
+    };
+    parse_config(&text)
 }
 
 impl PhotonApp {
@@ -159,6 +183,8 @@ mod tests {
             fit_mode: FitMode::AlwaysFit,
             lock_zoom: true,
             exposure: -1.5,
+            hdr_mode: crate::app::HdrMode::On,
+            legacy_hdr_output: None,
             apply_icc: false,
             animate_images: false,
             preserve_metadata: false,
@@ -565,5 +591,18 @@ mod tests {
             let parsed = parse_config(&text);
             assert_eq!(parsed, settings, "{field}: {token} must parse back");
         }
+    }
+
+    #[test]
+    fn legacy_hdr_output_migrates_to_a_mode() {
+        assert_eq!(parse_config("").hdr_mode, crate::app::HdrMode::Auto);
+        assert_eq!(
+            parse_config("(hdr_output: true)").hdr_mode,
+            crate::app::HdrMode::On
+        );
+        assert_eq!(
+            parse_config("(hdr_output: false)").hdr_mode,
+            crate::app::HdrMode::Auto
+        );
     }
 }

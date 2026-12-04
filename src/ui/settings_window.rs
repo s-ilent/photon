@@ -543,6 +543,27 @@ impl app::PhotonApp {
             let palette = crate::app::theme::palette(ui.ctx());
             crate::ui::widgets::setting_row(
                 ui,
+                "HDR output",
+                Some("Auto follows the display. On/Off force scRGB. Applies at restart."),
+                crate::ui::metrics::CONTROL_COLUMN_WIDE,
+                |ui| {
+                    let mut mode = self.settings.hdr_mode;
+                    fluent_combo_box("hdr_mode", mode.label()).show_ui(ui, |ui| {
+                        for candidate in crate::app::HdrMode::ALL {
+                            crate::ui::widgets::combo_row(
+                                ui,
+                                &mut mode,
+                                candidate,
+                                candidate.label(),
+                            );
+                        }
+                    });
+                    self.settings.hdr_mode = mode;
+                },
+            );
+            crate::ui::widgets::settings_separator(ui);
+            crate::ui::widgets::setting_row(
+                ui,
                 "Exposure (EV)",
                 Some("Applied to float sources before the tonemap."),
                 crate::ui::metrics::CONTROL_COLUMN_WIDE,

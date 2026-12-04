@@ -18,8 +18,12 @@ struct Globals {
     exposure: f32,      // exposure in EV (only when hdr_source)
     icc: f32,           // > 0.5 = map through the profile LUT
     alpha_opaque: f32,  // > 0.5 = force the drawn alpha to 1.0
-    _pad0: f32,         // pad the uniform struct to 16 bytes
-    _pad1: f32,
+    pq_source: f32,     // > 0.5 = source bytes are PQ-encoded BT.2020
+    linear_target: f32, // > 0.5 = linear scRGB target
+    sdr_white_nits: f32, // display SDR reference white, nits
+    hdr_headroom: f32,   // highlight headroom above SDR white
+    linear_white_scale: f32, // SDR-white-relative -> scRGB surface units
+    scrgb_source: f32,   // > 0.5 = linear scRGB (1.0 = 80 nits)
 };
 
 @group(0) @binding(0) var tex: texture_2d<f32>;
@@ -77,15 +81,61 @@ fn gamma_from_linear_rgb(rgb: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, rgb <= vec3<f32>(0.0031308));
 }
 
+// ST 2084 (PQ) EOTF: encoded 0..1 -> linear 0..1, where 1.0 is 10,000 nits.
+fn pq_eotf(code: vec3<f32>) -> vec3<f32> {
+    let m1 = 0.1593017578125;
+    let m2 = 78.84375;
+    let c1 = 0.8359375;
+    let c2 = 18.8515625;
+    let c3 = 18.6875;
+    let e = pow(max(code, vec3<f32>(0.0)), vec3<f32>(1.0 / m2));
+    let num = max(e - vec3<f32>(c1), vec3<f32>(0.0));
+    let den = vec3<f32>(c2) - vec3<f32>(c3) * e;
+    return pow(num / max(den, vec3<f32>(1e-6)), vec3<f32>(1.0 / m1));
+}
+
+// PQ samples are BT.2020. Convert the decoded linear light to BT.709 before
+// it enters Photon's linear pipeline.
+fn bt2020_to_bt709(rgb: vec3<f32>) -> vec3<f32> {
+    let m = mat3x3<f32>(
+        vec3<f32>(1.6605, -0.1246, -0.0182),
+        vec3<f32>(-0.5876, 1.1329, -0.1006),
+        vec3<f32>(-0.0728, -0.0083, 1.1187),
+    );
+    return m * rgb;
+}
+
+// Decode source samples to linear light relative to SDR white.
+fn decode_to_linear(rgb: vec3<f32>) -> vec3<f32> {
+    if (globals.pq_source > 0.5) {
+        let nits = pq_eotf(rgb) * 10000.0;
+        return bt2020_to_bt709(nits / max(globals.sdr_white_nits, 1.0));
+    }
+    if (globals.linear_source > 0.5 || globals.hdr_source > 0.5) {
+        return rgb;
+    }
+    return linear_from_gamma_rgb(rgb);
+}
+
+// Soft-knee clamp: below 90% of the peak it is unchanged, above it the values
+// asymptote to the peak instead of clipping. A display with no headroom still
+// clamps at SDR white.
+fn soft_clip(rgb: vec3<f32>, headroom: f32) -> vec3<f32> {
+    if (headroom <= 1.001) {
+        return min(rgb, vec3<f32>(1.0));
+    }
+    let knee = headroom * 0.9;
+    let over = max(rgb - vec3<f32>(knee), vec3<f32>(0.0));
+    let span = max(headroom - knee, 1e-4);
+    return min(rgb, vec3<f32>(knee)) + over / (vec3<f32>(1.0) + over / vec3<f32>(span));
+}
+
 // One tap, converted to linear light. sRGB bytes are de-gamma'd because the
-// average must happen in linear space; linear and HDR sources are already
-// linear. Alpha is always linear.
+// average must happen in linear space; linear, HDR and PQ sources are decoded
+// by `decode_to_linear`. Alpha is always linear.
 fn linear_tap(uv: vec2<f32>) -> vec4<f32> {
     let s = textureSampleLevel(tex, linear_sampler, uv, 0.0);
-    if (globals.linear_source > 0.5 || globals.hdr_source > 0.5) {
-        return s;
-    }
-    return vec4<f32>(linear_from_gamma_rgb(s.rgb), s.a);
+    return vec4<f32>(decode_to_linear(s.rgb), s.a);
 }
 
 // Average `k*k` bilinear taps spread over the pixel footprint. K=2 uses the
@@ -137,8 +187,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let dy = dpdy(in.uv) * fade_y;
 
     let footprint = max(length(ddx_tex), length(ddy_tex));
+    // PQ code values are not linear, so averaging them before the EOTF is
+    // wrong. Use the single tap until per-tap linear averaging is wired in.
+    let use_supersample =
+        footprint > 1.0 && globals.supersample > 0.5 && globals.pq_source < 0.5;
     var sampled: vec4<f32>;
-    if (footprint > 1.0 && globals.supersample > 0.5) {
+    var linear: vec3<f32>;
+    if (use_supersample) {
         // Four taps handle up to ~4x; deeper minification needs K=3/4 to keep
         // the taps spread over the footprint. Cap at 4 (16 taps).
         var k = i32(clamp(ceil(footprint * 0.5), 2.0, 4.0));
@@ -147,27 +202,74 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             k = forced_k;
         }
         sampled = supersample(in.uv, dx, dy, k);
+        linear = sampled.rgb;
         if (globals.linear_source < 0.5 && globals.hdr_source < 0.5) {
-            // The pass writes display-encoded values; re-encode the average.
+            // The SDR pass writes display-encoded values; re-encode the average.
             sampled = vec4<f32>(gamma_from_linear_rgb(sampled.rgb), sampled.a);
         }
     } else {
         // One mip level, so an explicit level-0 sample is identical to an
         // implicit-LOD sample and legal in non-uniform control flow.
         sampled = textureSampleLevel(tex, linear_sampler, uv, 0.0);
+        linear = decode_to_linear(sampled.rgb);
     }
 
-    // HDR: scale by exposure, then Reinhard; display-encode a linear source;
-    // tint stays in display space to match egui's gamma-space pass. Alpha is
-    // neither tonemapped nor encoded.
-    var rgb = sampled.rgb;
-    if (globals.hdr_source > 0.5) {
-        let scaled = max(rgb, vec3<f32>(0.0)) * exp2(globals.exposure);
+    // Transparency is ignored when the View toggle asks for it: the drawn
+    // alpha is forced to 1.0 so the canvas shows no background through it.
+    let alpha = select(sampled.a * globals.tint.a, 1.0, globals.alpha_opaque > 0.5);
+
+    // Linear target (scRGB): write linear light, where 1.0 is SDR white and
+    // values above it drive highlights. No Reinhard, and no gamma encode.
+    if (globals.linear_target > 0.5) {
+        var lin = max(linear, vec3<f32>(0.0));
+        if (globals.hdr_source > 0.5 || globals.pq_source > 0.5) {
+            lin = lin * exp2(globals.exposure);
+        }
+        if (globals.icc > 0.5) {
+            // The LUT maps sRGB-encoded values; decode its result back to
+            // linear so the scRGB target keeps the profile's correction.
+            let encoded = gamma_from_linear_rgb(lin);
+            let mapped = clamp(
+                textureSampleLevel(icc_lut, linear_sampler, encoded, 0.0).rgb,
+                vec3<f32>(0.0),
+                vec3<f32>(1.0),
+            );
+            lin = linear_from_gamma_rgb(mapped);
+        }
+        let out = select(
+            min(lin, vec3<f32>(1.0)),
+            soft_clip(lin, globals.hdr_headroom),
+            globals.hdr_source > 0.5 || globals.pq_source > 0.5,
+        );
+        // The tint is a display-space colour; a linear target needs it in
+        // linear light too.
+        let tint_linear = linear_from_gamma_rgb(globals.tint.rgb);
+        return vec4<f32>(out * tint_linear * globals.linear_white_scale, alpha);
+    }
+
+    // SDR target: HDR sources are exposed and Reinhard-tonemapped, PQ is
+    // decoded first, and plain sRGB passes through untouched.
+    var rgb: vec3<f32>;
+    if (globals.pq_source > 0.5) {
+        let scaled = max(linear, vec3<f32>(0.0)) * exp2(globals.exposure);
         rgb = scaled / (vec3<f32>(1.0) + scaled);
-    }
-    if (globals.linear_source > 0.5) {
         rgb = gamma_from_linear_rgb(rgb);
+    } else if (globals.hdr_source > 0.5) {
+        var scaled = max(sampled.rgb, vec3<f32>(0.0));
+        if (globals.scrgb_source > 0.5) {
+            // scRGB 1.0 is 80 nits; bring it to the 203-nit SDR reference
+            // before the Reinhard curve.
+            scaled = scaled * vec3<f32>(203.0 / 80.0);
+        }
+        scaled = scaled * exp2(globals.exposure);
+        rgb = scaled / (vec3<f32>(1.0) + scaled);
+        rgb = gamma_from_linear_rgb(rgb);
+    } else if (globals.linear_source > 0.5) {
+        rgb = gamma_from_linear_rgb(sampled.rgb);
+    } else {
+        rgb = sampled.rgb;
     }
+
     // Display-side ICC: the LUT maps the source profile's encoded values to
     // sRGB-encoded values. It only runs for 8-bit sRGB sources (the loader
     // leaves the flag off otherwise) and sits before the display-space tint.
@@ -178,8 +280,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             vec3<f32>(1.0),
         );
     }
-    // Transparency is ignored when the View toggle asks for it: the drawn
-    // alpha is forced to 1.0 so the canvas shows no background through it.
-    let alpha = select(sampled.a * globals.tint.a, 1.0, globals.alpha_opaque > 0.5);
     return vec4<f32>(rgb * globals.tint.rgb, alpha);
 }

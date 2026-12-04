@@ -172,9 +172,15 @@ fn info_window_contents(ui: &mut egui::Ui, app: &PhotonApp) -> bool {
             let space = match app.current_color_space {
                 Some(crate::image_loader::ColorSpace::Srgb) => "sRGB",
                 Some(crate::image_loader::ColorSpace::Linear) => "Linear",
+                Some(crate::image_loader::ColorSpace::Scrgb) => "scRGB (80-nit)",
+                Some(crate::image_loader::ColorSpace::Pq) => "PQ (HDR10)",
                 None => "-",
             };
-            ui.label(if app.current_hdr {
+            let hdr_presented = app
+                .render_state
+                .as_ref()
+                .is_some_and(|state| state.linear_framebuffer);
+            ui.label(if app.current_hdr && !hdr_presented {
                 format!("{space} (HDR, tonemapped)")
             } else {
                 space.to_string()
@@ -229,6 +235,8 @@ fn pasted_section(ui: &mut egui::Ui, app: &PhotonApp) {
         ui.label(match app.current_color_space {
             Some(crate::image_loader::ColorSpace::Srgb) => "sRGB",
             Some(crate::image_loader::ColorSpace::Linear) => "Linear",
+            Some(crate::image_loader::ColorSpace::Scrgb) => "scRGB (80-nit)",
+            Some(crate::image_loader::ColorSpace::Pq) => "PQ (HDR10)",
             None => "-",
         });
     });

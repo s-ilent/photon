@@ -125,6 +125,49 @@ impl PhotonApp {
         };
         for offset in tile_offsets {
             let rect = image_screen_rect.translate(offset);
+            let (linear_target, sdr_white_nits, hdr_headroom, linear_white_scale) =
+                self.render_state.as_ref().map_or((false, 203.0, 1.0, 1.0), |state| {
+                    let sdr_white = state
+                        .display_hdr_info
+                        .luminance
+                        .and_then(|luminance| luminance.sdr_white_nits)
+                        .filter(|nits| *nits >= 1.0)
+                        .unwrap_or(203.0);
+                    let headroom = state
+                        .display_hdr_info
+                        .tone_map_headroom()
+                        .unwrap_or(1.0);
+                    // Windows scRGB defines 1.0 as 80 nits; SDR white is the
+                    // OS slider (often 200-400 nits). Metal EDR and the
+                    // Wayland path already use SDR white as 1.0.
+                    let white_scale = if state.linear_framebuffer && cfg!(windows) {
+                        (sdr_white / 80.0).max(1.0)
+                    } else {
+                        1.0
+                    };
+                    (
+                        state.linear_framebuffer,
+                        sdr_white,
+                        headroom,
+                        white_scale,
+                    )
+                });
+            let image_scrgb = matches!(
+                image.color_space,
+                crate::image_loader::ColorSpace::Scrgb
+            );
+            // scRGB sources are already in 80-nit units, so the display
+            // headroom (SDR-white-relative) must be converted too.
+            let image_white_scale = if image_scrgb {
+                1.0
+            } else {
+                linear_white_scale
+            };
+            let image_headroom = if image_scrgb {
+                hdr_headroom * linear_white_scale
+            } else {
+                hdr_headroom
+            };
             let callback = crate::render::DrawImageCallback::new(
                 image.clone(),
                 self.current_frame,
@@ -135,6 +178,11 @@ impl PhotonApp {
                 self.settings.exposure,
                 self.settings.apply_icc,
                 self.settings.alpha_opaque,
+                linear_target,
+                sdr_white_nits,
+                image_headroom,
+                image_white_scale,
+                image_scrgb,
             );
             painter.add(egui_wgpu::Callback::new_paint_callback(rect, callback));
         }

@@ -64,6 +64,10 @@ pub(crate) enum OutputFormat {
     Tiff,
     Webp,
     Tga,
+    /// JPEG XL. Encodable only when the `jxl-encode` feature is on; the
+    /// variant still exists so config/serialized recipes stay stable.
+    #[allow(dead_code)]
+    Jxl,
 }
 
 impl OutputFormat {
@@ -76,12 +80,14 @@ impl OutputFormat {
             OutputFormat::Tiff => "tiff",
             OutputFormat::Webp => "webp",
             OutputFormat::Tga => "tga",
+            OutputFormat::Jxl => "jxl",
         }
     }
 
     /// The container format the encoder produces, for metadata injection.
-    fn image_format(&self) -> ::image::ImageFormat {
-        match self {
+    /// `None` means the encoder writes its own boxes (JPEG XL).
+    fn image_format(&self) -> Option<::image::ImageFormat> {
+        Some(match self {
             OutputFormat::Png => ::image::ImageFormat::Png,
             OutputFormat::Jpeg => ::image::ImageFormat::Jpeg,
             OutputFormat::Gif => ::image::ImageFormat::Gif,
@@ -89,7 +95,8 @@ impl OutputFormat {
             OutputFormat::Tiff => ::image::ImageFormat::Tiff,
             OutputFormat::Webp => ::image::ImageFormat::WebP,
             OutputFormat::Tga => ::image::ImageFormat::Tga,
-        }
+            OutputFormat::Jxl => return None,
+        })
     }
 
     /// Encode an RGBA8 buffer to `writer`, honouring the per-format knobs in
@@ -101,8 +108,10 @@ impl OutputFormat {
         width: u32,
         height: u32,
         options: &SaveOptions,
+        metadata: Option<&crate::app::metadata::MetadataBlocks>,
         mut writer: W,
     ) -> Result<(), String> {
+        let _ = metadata;
         let rgba_color = ExtendedColorType::Rgba8;
         let result = match self {
             OutputFormat::Png => PngEncoder::new_with_quality(
@@ -138,6 +147,26 @@ impl OutputFormat {
             }
             OutputFormat::Tga => {
                 TgaEncoder::new(writer).write_image(rgba, width, height, rgba_color)
+            }
+            OutputFormat::Jxl => {
+                #[cfg(feature = "jxl-encode")]
+                {
+                    crate::app::saver::encode_jxl_bytes(rgba, width, height, metadata)
+                        .map_err(|e| {
+                            ::image::ImageError::IoError(std::io::Error::other(e))
+                        })
+                        .and_then(|bytes| {
+                            writer
+                                .write_all(&bytes)
+                                .map_err(::image::ImageError::IoError)
+                        })
+                }
+                #[cfg(not(feature = "jxl-encode"))]
+                {
+                    Err(::image::ImageError::IoError(std::io::Error::other(
+                        "JPEG XL output is not built into this binary",
+                    )))
+                }
             }
         };
         result.map_err(|e| e.to_string())
@@ -331,19 +360,15 @@ fn write_converted(job: &ConversionJob, options: &SaveOptions, target: &Path) ->
         let mut cursor = std::io::Cursor::new(&mut encoded);
         if let Err(e) = job
             .format
-            .encode(&rgba, width, height, options, &mut cursor)
+            .encode(&rgba, width, height, options, metadata.as_ref(), &mut cursor)
         {
             return FileStatus::Failed(e);
         }
     }
-    if let Some(blocks) = metadata.as_ref() {
-        crate::app::metadata::inject(
-            &mut encoded,
-            job.format.image_format(),
-            blocks,
-            width,
-            height,
-        );
+    if let Some(format) = job.format.image_format()
+        && let Some(blocks) = metadata.as_ref()
+    {
+        crate::app::metadata::inject(&mut encoded, format, blocks, width, height);
     }
     if let Err(e) = std::fs::write(target, encoded) {
         return FileStatus::Failed(format!("failed to write {}: {}", target.display(), e));
@@ -880,6 +905,7 @@ mod tests {
         assert_eq!(OutputFormat::Tiff.extension(), "tiff");
         assert_eq!(OutputFormat::Webp.extension(), "webp");
         assert_eq!(OutputFormat::Tga.extension(), "tga");
+        assert_eq!(OutputFormat::Jxl.extension(), "jxl");
     }
 
     #[test]

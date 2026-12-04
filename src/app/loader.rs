@@ -302,7 +302,7 @@ impl PhotonApp {
                             // the animation worker's job (active).
                             animation: crate::image_loader::AnimationMode::FirstFrameOnly,
                         };
-                        match crate::image_loader::load_image_opts(&req.path, opts) {
+                        match crate::image_loader::load_image_for_viewer(&req.path, opts) {
                             Ok(mut decoded) => {
                                 let active = req.priority == Priority::Active;
                                 decoded.icc_lut = icc_cache.lut_for_file(

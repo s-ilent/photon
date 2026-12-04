@@ -728,7 +728,8 @@ fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
                 egui::ComboBox::from_id_salt("batch_format")
                     .selected_text(batch.format.extension().to_uppercase())
                     .show_ui(ui, |ui| {
-                        for format in [
+                        #[allow(unused_mut)]
+                        let mut formats = vec![
                             OutputFormat::Png,
                             OutputFormat::Jpeg,
                             OutputFormat::Gif,
@@ -736,7 +737,10 @@ fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
                             OutputFormat::Tiff,
                             OutputFormat::Webp,
                             OutputFormat::Tga,
-                        ] {
+                        ];
+                        #[cfg(feature = "jxl-encode")]
+                        formats.push(OutputFormat::Jxl);
+                        for format in formats {
                             ui.selectable_value(
                                 &mut batch.format,
                                 format,

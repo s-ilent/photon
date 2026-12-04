@@ -415,6 +415,29 @@ the escalation path if a picked crate needs a fix upstream lacks.
 
 ## Done
 
+- 2026-12-05: **JXL + HDR presentation** (`JXL-HDR-scope.md`): `jxl-oxide`
+  decodes `.jxl` stills (SDR -> RGBA8; PQ/HLG -> Float16 + `ColorSpace::Pq`,
+  shader PQ EOTF + BT.2020->BT.709). Image Information probes JXL headers and
+  Exif/XMP/ICC. `Settings -> View -> HDR output` requests an `Rgba16Float` +
+  `ExtendedSrgbLinear` scRGB surface through a vendored `egui-wgpu` hook; HDR
+  frames skip Reinhard, scale by the display SDR white and soft-clip at the
+  reported headroom. The non-default `jxl-encode` feature adds lossless SDR and
+  lossless PQ HDR save through `jxl-encoder` (AGPL; release artifacts exclude
+  it). Tests: SDR/HDR JXL round trips, JXL probe, GPU linear-target and
+  PQ-decode checks. Limits: JXL animation shows frame 0; batch HDR output is
+  SDR; HDR selection-save is SDR. The scRGB surface was visually verified on
+  Windows (Vulkan, 423-nit SDR white, 2.39 headroom) on 2026-12-05.
+- 2026-12-05: **Windows scRGB luminance correction**: scRGB 1.0 is 80 nits, not
+  SDR white. The UI and SDR-relative images are scaled by
+  `SDRWhiteLevel / 80` (5.288 at 423 nits); linear float JXL captures
+  (Steam/ReShade, `FloatSample` + `tf == Linear`) are detected as
+  `ColorSpace::Scrgb` and shown at their native 80-nit reference, with a
+  203-nit Reinhard fallback when HDR output is off. The HDR surface is
+  opaque and Mica is disabled while active. Verified against a real SMT5V
+  Steam scRGB capture. HDR mode defaults to Auto, selecting scRGB when the
+  display reports headroom and falling back to SDR otherwise; On/Off remain
+  as explicit overrides. The choice applies at startup.
+
 - 2026-10-25: **Fluent integration** (ws/fluent-vendor): edition 2024;
   fluent-egui 0.1.1 vendored trimmed (winui only, icon font kept — 173
   internal refs); System palette reads live OS colours and the UI font
