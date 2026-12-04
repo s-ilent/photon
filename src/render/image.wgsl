@@ -109,11 +109,28 @@ fn bt2020_to_bt709(rgb: vec3<f32>) -> vec3<f32> {
     return m * rgb;
 }
 
+// BT.2020 -> BT.709 leaves saturated 2020 colours with negative components.
+// Desaturate toward the 709 luma until every component is in gamut; luminance
+// is preserved, so only the chroma outside 709 is reduced.
+fn desaturate_to_gamut(rgb: vec3<f32>) -> vec3<f32> {
+    let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let min_component = min(rgb.r, min(rgb.g, rgb.b));
+    if (min_component >= 0.0) {
+        return rgb;
+    }
+    if (luma <= 0.0) {
+        return max(rgb, vec3<f32>(0.0));
+    }
+    let t = clamp(luma / (luma - min_component), 0.0, 1.0);
+    return mix(vec3<f32>(luma), rgb, t);
+}
+
 // Decode source samples to linear light relative to SDR white.
 fn decode_to_linear(rgb: vec3<f32>) -> vec3<f32> {
     if (globals.pq_source > 0.5) {
         let nits = pq_eotf(rgb) * 10000.0;
-        return bt2020_to_bt709(nits / max(globals.sdr_white_nits, 1.0));
+        let converted = bt2020_to_bt709(nits / max(globals.sdr_white_nits, 1.0));
+        return desaturate_to_gamut(converted);
     }
     if (globals.linear_source > 0.5 || globals.hdr_source > 0.5) {
         return rgb;

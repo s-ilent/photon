@@ -2117,6 +2117,74 @@ fn main() {
     }
 
     #[test]
+    fn pq_source_desaturates_to_bt709_gamut() {
+        let Some((_guard, device, queue)) = headless_device() else {
+            eprintln!("no GPU adapter; skipping pq_source_desaturates_to_bt709_gamut");
+            return;
+        };
+        use crate::image_loader::{ColorSpace, DecodedFormat};
+
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let state = ImageRendererState::new(&device, format);
+
+        // BT.2020 green at 100 nits: only the green channel is coded.
+        let code = 0.508_1f32;
+        let mut rgba = Vec::new();
+        for _ in 0..16 {
+            for c in [0.0, code, 0.0, 1.0] {
+                rgba.extend_from_slice(&half::f16::from_f32(c).to_le_bytes());
+            }
+        }
+        let ctx = RenderContext {
+            device: &device,
+            queue: &queue,
+            tile_layout: &state.tile_layout,
+            max_dim: 64,
+        };
+        let image = build_render_image(
+            &ctx,
+            &[still_frame(vec![rgba])],
+            RenderImageSpec {
+                width: 4,
+                height: 4,
+                is_cubemap: false,
+                animation: None,
+                format: DecodedFormat::Float16,
+                color_space: ColorSpace::Pq,
+                icc_lut: None,
+            },
+        );
+        let linear = draw_offscreen(
+            &device,
+            &queue,
+            &state,
+            &image,
+            DrawParams {
+                linear_target: true,
+                ..Default::default()
+            },
+        );
+        // Raw BT.709 conversion puts green at ~142/255 with negative red and
+        // blue. Desaturation keeps luminance and mixes toward it: ~116 green
+        // and ~33 blue, with red at zero.
+        assert!(
+            (100..140).contains(&linear[1]),
+            "gamut-mapped green expected below the raw 142, got {}",
+            linear[1]
+        );
+        assert!(
+            linear[0] < 10,
+            "red should be in gamut, got {}",
+            linear[0]
+        );
+        assert!(
+            (10..60).contains(&linear[2]),
+            "desaturation should lift blue off zero, got {}",
+            linear[2]
+        );
+    }
+
+    #[test]
     fn linear_white_scale_maps_sdr_white_to_the_surface() {
         let Some((_guard, device, queue)) = headless_device() else {
             eprintln!("no GPU adapter; skipping linear_white_scale_maps_sdr_white_to_the_surface");
