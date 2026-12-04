@@ -440,6 +440,14 @@ the escalation path if a picked crate needs a fix upstream lacks.
   headroom at most twice a second while HDR is active, so those changes apply
   live. The surface format stays startup-fixed; an SDR surface that sees HDR
   turn on shows a restart chip.
+- 2026-12-05: **JPEG XR input**: the pure-Rust `jxr` crate decodes `.jxr`
+  stills. Float16/Float32 captures are scRGB (1.0 = 80 nits) and go through
+  `ColorSpace::Scrgb` as Float16 for the viewer, with an SDR tonemap for
+  copy/batch. Unsigned 8/16-bit sources decode to RGBA8/sRGB. JXR is included
+  in the walker, magic detection, Image Information probe and HDR save source.
+  Committed fixtures cover SDR and float scRGB. Limits: unsigned HDR10/PQ JXR
+  is treated as SDR, the ICC profile is not applied to the canvas, and there is
+  no JXR encoder.
 
 - 2026-10-25: **Fluent integration** (ws/fluent-vendor): edition 2024;
   fluent-egui 0.1.1 vendored trimmed (winui only, icon font kept — 173

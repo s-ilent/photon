@@ -204,6 +204,9 @@ pub(crate) fn probe(path: &Path) -> Result<ImageInfo, String> {
     if crate::image_loader::is_jxl(path) {
         return probe_jxl(path, file_size, modified);
     }
+    if crate::image_loader::is_jxr(path) {
+        return probe_jxr(path, file_size, modified);
+    }
 
     // The format is detected from the bytes, in parity with the decode path
     // (`image_loader::detect_format`): a lying `.dds` probes as its real
@@ -269,6 +272,62 @@ pub(crate) fn read_blocks(path: &Path) -> Option<MetadataBlocks> {
 /// JPEG XL header probe: dimensions, bit depth, alpha and the Exif/XMP/ICC
 /// blocks, without decoding pixels. `try_init` stops once the image header is
 /// parsed, so only the head of the file is read.
+fn probe_jxr(
+    path: &Path,
+    file_size: u64,
+    modified: Option<SystemTime>,
+) -> Result<ImageInfo, String> {
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let view = jxr::JxrView::parse(&bytes)
+        .map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
+    let info = view.info();
+    let (width, height) = info.dimensions();
+    let (bits_per_channel, float) = match info.primary.sample_format {
+        jxr::SampleFormat::Bit1 => (1u16, false),
+        jxr::SampleFormat::Unsigned { bits }
+        | jxr::SampleFormat::Signed { bits }
+        | jxr::SampleFormat::FixedPoint { bits, .. } => (u16::from(bits), false),
+        jxr::SampleFormat::Float16 => (16, true),
+        jxr::SampleFormat::Float32 => (32, true),
+    };
+    let channels = match info.primary.color_format {
+        jxr::ColorFormat::Luma => 1u16,
+        jxr::ColorFormat::Rgb | jxr::ColorFormat::Yuv(_) => 3,
+        jxr::ColorFormat::Cmyk => 4,
+        jxr::ColorFormat::CmykDirect => 4,
+        jxr::ColorFormat::YuvK => 4,
+        jxr::ColorFormat::Rgbe => 3,
+        jxr::ColorFormat::NComponent(count) => count,
+    } + u16::from(info.alpha_mode != jxr::AlphaMode::None);
+    let layout = if info.alpha_mode != jxr::AlphaMode::None {
+        "RGBA"
+    } else {
+        "RGB"
+    };
+    let colour_depth = if float {
+        format!("{layout}, {bits_per_channel}-bit float/channel")
+    } else {
+        format!("{layout}, {bits_per_channel}-bit/channel")
+    };
+    Ok(ImageInfo {
+        format: "JXR".to_string(),
+        width,
+        height,
+        bits_per_pixel: bits_per_channel.saturating_mul(channels),
+        colour_depth,
+        alpha: info.alpha_mode != jxr::AlphaMode::None,
+        metadata: MetadataBlocks {
+            icc: view.icc_profile().map(<[u8]>::to_vec),
+            ..Default::default()
+        },
+        resolution: None,
+        file_size,
+        modified,
+        dds_compression: None,
+    })
+}
+
 fn probe_jxl(
     path: &Path,
     file_size: u64,
@@ -586,6 +645,17 @@ mod tests {
         block.extend_from_slice(&6u16.to_le_bytes()); // value: rotate 90°
         block.extend_from_slice(&0u16.to_le_bytes()); // next IFD = none
         block
+    }
+
+    #[test]
+    fn probe_reads_a_jxr_header() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_scrgb.jxr");
+        let info = probe(&path).expect("JXR probe ok");
+        assert_eq!(info.format, "JXR");
+        assert_eq!((info.width, info.height), (4, 4));
+        assert_eq!(info.colour_depth, "RGBA, 16-bit float/channel");
+        assert_eq!(info.bits_per_pixel, 64);
+        assert!(info.alpha);
     }
 
     #[test]

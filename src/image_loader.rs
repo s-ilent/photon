@@ -306,6 +306,9 @@ fn load_image_inner(
     if is_jxl(path) {
         return load_jxl(path, allow_hdr);
     }
+    if is_jxr(path) {
+        return load_jxr(path, allow_hdr);
+    }
 
     let detected = detect_format(path);
 
@@ -340,6 +343,220 @@ pub fn is_jxl(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("jxl"))
 }
 
+/// Whether `path` is a JPEG XR file. JPEG XR uses TIFF-style byte orders:
+/// `II BC 01` little-endian or `MM 00 BC` big-endian.
+pub fn is_jxr(path: &Path) -> bool {
+    const LE: [u8; 4] = [0x49, 0x49, 0xBC, 0x01];
+    const BE: [u8; 4] = [0x4D, 0x4D, 0x00, 0xBC];
+    let mut head = [0u8; 4];
+    let read = std::fs::File::open(path)
+        .and_then(|mut file| file.read(&mut head))
+        .unwrap_or(0);
+    if read == head.len() && (head == LE || head == BE) {
+        return true;
+    }
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("jxr"))
+}
+
+fn decode_jxr_f32(view: &jxr::JxrView<'_>) -> Result<(Vec<f32>, u32, u32), DecodeError> {
+    // The decoder validates source/output formats strictly: an F16 source
+    // cannot be asked for F32 output. Convert the decoded half samples here.
+    let float16 = matches!(
+        view.info().primary.sample_format,
+        jxr::SampleFormat::Float16
+    );
+    let request = if float16 {
+        jxr::DecodeRequest::new(jxr::PixelFormat::F16(jxr::ChannelLayout::Rgba))
+    } else {
+        jxr::DecodeRequest::new(jxr::PixelFormat::F32(jxr::ChannelLayout::Rgba))
+    };
+    let mut decoder = view.decoder();
+    let decoded = decoder
+        .decode_oriented(&request)
+        .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
+    let (width, height) = (decoded.decoded_region.w, decoded.decoded_region.h);
+    let samples = match decoded.samples {
+        jxr::DecodedSamples::F32(samples) => samples,
+        jxr::DecodedSamples::F16(samples) => samples
+            .into_iter()
+            .map(|bits| half::f16::from_bits(bits).to_f32())
+            .collect(),
+        _ => return Err(DecodeError::InvalidData("JXR float output was not float".into())),
+    };
+    if samples.len() < width as usize * height as usize * 4 {
+        return Err(DecodeError::InvalidData("JXR float output was truncated".into()));
+    }
+    Ok((samples, width, height))
+}
+
+fn decode_jxr_u8(view: &jxr::JxrView<'_>) -> Result<(Vec<u8>, u32, u32), DecodeError> {
+    let high_depth = matches!(
+        view.info().primary.sample_format,
+        jxr::SampleFormat::Unsigned { bits } if bits > 8
+    ) || matches!(
+        view.info().primary.sample_format,
+        jxr::SampleFormat::FixedPoint { bits, .. } if bits > 8
+    );
+    let request = if high_depth {
+        jxr::DecodeRequest::new(jxr::PixelFormat::U16(jxr::ChannelLayout::Rgba))
+    } else {
+        jxr::DecodeRequest::new(jxr::PixelFormat::U8(jxr::ChannelLayout::Rgba))
+    };
+    let mut decoder = view.decoder();
+    let decoded = decoder
+        .decode_oriented(&request)
+        .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
+    let (width, height) = (decoded.decoded_region.w, decoded.decoded_region.h);
+    let samples = match decoded.samples {
+        jxr::DecodedSamples::U8(samples) => samples,
+        jxr::DecodedSamples::U16(samples) => samples
+            .into_iter()
+            .map(|value| (value as f32 / 65535.0 * 255.0).round() as u8)
+            .collect(),
+        _ => return Err(DecodeError::InvalidData("JXR byte output was not u8 or u16".into())),
+    };
+    if samples.len() < width as usize * height as usize * 4 {
+        return Err(DecodeError::InvalidData("JXR byte output was truncated".into()));
+    }
+    Ok((samples, width, height))
+}
+
+/// Decode a JPEG XR still. Float sources are scRGB with 1.0 = 80 nits, the
+/// Windows Game Bar and NVIDIA App capture convention. The viewer keeps them
+/// as `Float16`/`Scrgb`; every other caller gets tonemapped RGBA8.
+fn load_jxr(path: &Path, allow_hdr: bool) -> Result<DecodedImage, DecodeError> {
+    let bytes = std::fs::read(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
+    let view = jxr::JxrView::parse(&bytes)
+        .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
+    let float = matches!(
+        view.info().primary.sample_format,
+        jxr::SampleFormat::Float16 | jxr::SampleFormat::Float32
+    );
+
+    if float {
+        let (rgba, width, height) = decode_jxr_f32(&view)?;
+        if allow_hdr {
+            let mut bytes = Vec::with_capacity(rgba.len() * 2);
+            for component in rgba {
+                bytes.extend_from_slice(&half::f16::from_f32(component).to_le_bytes());
+            }
+            Ok(DecodedImage {
+                frames: vec![Frame {
+                    layers: vec![bytes],
+                    delay: None,
+                }],
+                width,
+                height,
+                is_cubemap: false,
+                format: DecodedFormat::Float16,
+                color_space: ColorSpace::Scrgb,
+                icc_lut: None,
+                animation: None,
+            })
+        } else {
+            let mut bytes = Vec::with_capacity(rgba.len());
+            for px in rgba.chunks_exact(4) {
+                for component in &px[..3] {
+                    // scRGB 1.0 is 80 nits; bring it to the 203-nit SDR
+                    // reference and apply the same Reinhard curve as the shader.
+                    let relative = *component * (80.0 / 203.0);
+                    let toned = relative / (1.0 + relative);
+                    bytes.push((linear_to_srgb_f32(toned).clamp(0.0, 1.0) * 255.0) as u8);
+                }
+                bytes.push((px[3].clamp(0.0, 1.0) * 255.0) as u8);
+            }
+            Ok(DecodedImage {
+                frames: vec![Frame {
+                    layers: vec![bytes],
+                    delay: None,
+                }],
+                width,
+                height,
+                is_cubemap: false,
+                format: DecodedFormat::Rgba8,
+                color_space: ColorSpace::Srgb,
+                icc_lut: None,
+                animation: None,
+            })
+        }
+    } else {
+        let (rgba, width, height) = decode_jxr_u8(&view)?;
+        Ok(DecodedImage {
+            frames: vec![Frame {
+                layers: vec![rgba],
+                delay: None,
+            }],
+            width,
+            height,
+            is_cubemap: false,
+            format: DecodedFormat::Rgba8,
+            color_space: ColorSpace::Srgb,
+            icc_lut: None,
+            animation: None,
+        })
+    }
+}
+
+/// JPEG XR HDR save source: linear BT.2020 RGB normalised to `peak_nits`.
+fn load_jxr_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeError> {
+    let bytes = std::fs::read(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
+    let view = jxr::JxrView::parse(&bytes)
+        .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
+    let float = matches!(
+        view.info().primary.sample_format,
+        jxr::SampleFormat::Float16 | jxr::SampleFormat::Float32
+    );
+    let (rgba, width, height) = if float {
+        decode_jxr_f32(&view)?
+    } else {
+        let (bytes, width, height) = decode_jxr_u8(&view)?;
+        let f32_samples = bytes
+            .into_iter()
+            .map(|value| value as f32 / 255.0)
+            .collect::<Vec<_>>();
+        (f32_samples, width, height)
+    };
+
+    let mut max_value = 0.0f32;
+    for px in rgba.chunks_exact(4) {
+        for component in &px[..3] {
+            let linear = if float {
+                *component
+            } else {
+                srgb_to_linear_f32(*component)
+            };
+            max_value = max_value.max(linear);
+        }
+    }
+    let (peak, scale) = if float {
+        let peak = (max_value * 80.0).max(1000.0);
+        (peak, 80.0 / peak)
+    } else {
+        (1000.0, 203.0 / 1000.0)
+    };
+
+    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+    for px in rgba.chunks_exact(4) {
+        let convert = |value: f32| {
+            let linear = if float {
+                value
+            } else {
+                srgb_to_linear_f32(value)
+            };
+            linear * scale
+        };
+        rgb.extend_from_slice(&bt709_to_bt2020([
+            convert(px[0]),
+            convert(px[1]),
+            convert(px[2]),
+        ]));
+    }
+    Ok((rgb, width, height, peak))
+}
+
+
 /// Decode a still to linear f32 RGB in BT.2020, normalised so 1.0 equals
 /// `peak_nits`. Returns `(rgb, width, height, peak_nits)`.
 ///
@@ -350,6 +567,9 @@ pub fn is_jxl(path: &Path) -> bool {
 pub fn load_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeError> {
     if is_jxl(path) {
         return load_jxl_linear_f32(path);
+    }
+    if is_jxr(path) {
+        return load_jxr_linear_f32(path);
     }
     if detect_format(path) == Some(ImageFormat::Dds) {
         return load_dds_linear_f32(path);
@@ -526,6 +746,15 @@ fn srgb_to_linear_f32(value: f32) -> f32 {
         value / 12.92
     } else {
         ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// sRGB OETF for a linear value.
+fn linear_to_srgb_f32(value: f32) -> f32 {
+    if value <= 0.003_130_8 {
+        value * 12.92
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
     }
 }
 
@@ -1567,6 +1796,83 @@ mod tests {
         assert_eq!(viewer.frames[0].layers[0].len(), 4 * 4 * 8);
 
         let sdr = load_image(&path).expect("JXL PQ fixture should decode to SDR");
+        assert_eq!(sdr.format, DecodedFormat::Rgba8);
+        assert_eq!(sdr.color_space, ColorSpace::Srgb);
+    }
+
+    #[test]
+    #[ignore = "writes src/testdata JXR fixtures; run manually"]
+    fn write_jxr_fixtures() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata");
+        let (width, height) = (4u32, 4u32);
+
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        for i in 0..(width * height) {
+            rgba.extend_from_slice(&[(i * 7) as u8, (i * 13) as u8, (i * 29) as u8, 255]);
+        }
+        let image = jxr::SourceImage::new(
+            width,
+            height,
+            jxr::PixelFormat::U8(jxr::ChannelLayout::Rgba),
+            jxr::SourceSamples::U8(&rgba),
+        )
+        .expect("JXR SDR source");
+        let bytes = jxr::encode(&image, &jxr::EncodeRequest::lossless()).expect("encode SDR JXR");
+        std::fs::write(dir.join("tiny_sdr.jxr"), bytes).expect("write SDR JXR");
+
+        let mut rgba32 = Vec::with_capacity((width * height * 4) as usize);
+        for i in 0..(width * height) {
+            let value = i as f32 / 8.0;
+            rgba32.extend_from_slice(&[value, value * 0.5, 1.0 - value, 1.0]);
+        }
+        // One value above scRGB white, so the fixture exercises the HDR path.
+        rgba32[0] = 2.0;
+        let rgba16 = rgba32
+            .iter()
+            .map(|value| half::f16::from_f32(*value).to_bits())
+            .collect::<Vec<_>>();
+        let image = jxr::SourceImage::new(
+            width,
+            height,
+            jxr::PixelFormat::F16(jxr::ChannelLayout::Rgba),
+            jxr::SourceSamples::F16(&rgba16),
+        )
+        .expect("JXR float source");
+        let bytes = jxr::encode(&image, &jxr::EncodeRequest::lossless()).expect("encode float JXR");
+        std::fs::write(dir.join("tiny_scrgb.jxr"), bytes).expect("write float JXR");
+    }
+
+    #[test]
+    fn jxr_sdr_fixture_decodes_to_rgba8() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_sdr.jxr");
+        assert!(is_jxr(&path));
+        let decoded = load_image_for_viewer(&path, DecodeOptions::cpu())
+            .expect("JXR SDR fixture should decode");
+        assert_eq!((decoded.width, decoded.height), (4, 4));
+        assert_eq!(decoded.format, DecodedFormat::Rgba8);
+        assert_eq!(decoded.color_space, ColorSpace::Srgb);
+        assert_eq!(decoded.frames[0].layers[0].len(), 4 * 4 * 4);
+    }
+
+    #[test]
+    fn jxr_float_fixture_keeps_scrgb_for_the_viewer() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_scrgb.jxr");
+        let viewer = load_image_for_viewer(&path, DecodeOptions::cpu())
+            .expect("JXR float fixture should decode for the viewer");
+        assert_eq!(viewer.format, DecodedFormat::Float16);
+        assert_eq!(viewer.color_space, ColorSpace::Scrgb);
+        assert_eq!(viewer.frames[0].layers[0].len(), 4 * 4 * 8);
+        let first = half::f16::from_le_bytes([
+            viewer.frames[0].layers[0][0],
+            viewer.frames[0].layers[0][1],
+        ]);
+        assert!(
+            first.to_f32() > 1.0,
+            "the float fixture should keep values above scRGB white, got {}",
+            first.to_f32()
+        );
+
+        let sdr = load_image(&path).expect("JXR float fixture should decode to SDR");
         assert_eq!(sdr.format, DecodedFormat::Rgba8);
         assert_eq!(sdr.color_space, ColorSpace::Srgb);
     }

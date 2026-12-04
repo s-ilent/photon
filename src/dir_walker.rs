@@ -11,7 +11,7 @@ use walkdir::WalkDir;
 /// files on every refresh would read every file's head each pass.
 pub(crate) const SUPPORTED_EXTENSIONS: &[&str] = &[
     "png", "apng", "jpg", "jpeg", "gif", "bmp", "tiff", "tif", "webp", "dds", "exr", "tga", "pnm",
-    "pbm", "pgm", "ppm", "pam", "ico", "cur", "hdr", "jxl",
+    "pbm", "pgm", "ppm", "pam", "ico", "cur", "hdr", "jxl", "jxr",
 ];
 
 /// Scans directories for image files and provides fast indexing

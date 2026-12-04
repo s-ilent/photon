@@ -27,6 +27,8 @@ image_dds = { version = "0.7", default-features = false, features = ["ddsfile", 
 # JPEG XL decode (Roadmap §8). Pure Rust; `moxcms` supplies the CMS for
 # embedded ICC profiles. `hdr_type()`/PQ output keep wide-range sources intact.
 jxl-oxide = { version = "0.12.6", features = ["moxcms"] }
+# JPEG XR decode (Windows HDR screenshots). Pure Rust, MIT/Apache; CPU only.
+jxr = "0.5.2"
 # JPEG XL encode. Optional and non-default (AGPL-3.0/commercial); see the
 # `jxl-encode` feature and JXL-HDR-scope.md §2.1.
 jxl-encoder = { version = "0.3.4", optional = true }
