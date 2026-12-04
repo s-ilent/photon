@@ -330,6 +330,10 @@ mod tests {
         let mut app = animation_app(None);
         app.animation_in_flight.push_back((1, Instant::now()));
         app.animation_requested_through = 1;
+        // `tick` builds an egui context, which can exceed the frame's 10 ms
+        // delay on a loaded or debug build. Keep the deadline in the future so
+        // the test measures the stash, not the machine's speed.
+        app.animation_frame_started = Some(Instant::now() + ms(1_000));
         assert!(app.apply_animation_frame(
             Path::new("a.gif"),
             7,
@@ -584,7 +588,9 @@ mod tests {
         // The resident window must contain the playhead or tick_animation
         // early-returns before the purge.
         app.displayed_image = Some(frame_image(1, None));
-        app.animation_frame_started = Some(Instant::now());
+        // `tick` builds an egui context; keep the 10 ms frame deadline in the
+        // future so the assertion measures the purge, not the machine's speed.
+        app.animation_frame_started = Some(Instant::now() + ms(1_000));
         app.animation_in_flight.clear();
 
         tick(&mut app);
