@@ -916,6 +916,8 @@ fn sample_info_app() -> PhotonApp {
         file_size: 24_576_000,
         modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000)),
         dds_compression: None,
+        hdr_transfer: None,
+        hdr_peak_nits: None,
     };
     let mut app = PhotonApp::new();
     app.info_open = true;

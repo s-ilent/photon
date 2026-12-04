@@ -189,6 +189,14 @@ fn info_window_contents(ui: &mut egui::Ui, app: &PhotonApp) -> bool {
         if let Some(compression) = &info.dds_compression {
             form_row(ui, "Compression:", |ui| ui.label(compression));
         }
+        if let Some(transfer) = &info.hdr_transfer {
+            form_row(ui, "HDR transfer:", |ui| ui.label(transfer));
+        }
+        if let Some(peak) = info.hdr_peak_nits {
+            form_row(ui, "HDR peak:", |ui| {
+                ui.label(format!("{peak:.0} nits"))
+            });
+        }
         form_row(ui, "Frames:", |ui| ui.label(frames_label(app)));
     });
     ui.add_space(crate::ui::metrics::SECTION_GAP);

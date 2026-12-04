@@ -472,9 +472,8 @@ test should cover it.
 
 - `Settings -> View`: "HDR output" (Off / Auto / On) and "Tone map"
   (Reinhard / ACES / Hable) are implemented. A manual SDR-white nits field
-  remains open; the display value is read live. The info bar's existing `HDR`
-  chip gains the actual peak, for example `HDR PQ 1000 nits`, when the source
-  carries it.
+  remains open; the display value is read live. Image Information reports the
+  source transfer and declared peak; the info-bar chip still lacks the peak.
 - Exposure semantics do not change. It stays an EV offset applied before the
   display transform.
 - Toggle lifetime: changing surface format means recreating the renderer and all

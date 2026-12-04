@@ -189,6 +189,11 @@ pub(crate) struct ImageInfo {
     /// Compression label for DDS files ("BC3 (DXT5)", "uncompressed", …);
     /// `None` for every other format.
     pub dds_compression: Option<String>,
+    /// HDR transfer label when the source is HDR: "PQ", "HLG", "scRGB" or
+    /// "Linear". `None` for SDR sources.
+    pub hdr_transfer: Option<String>,
+    /// Source peak luminance in nits, when the header declares one.
+    pub hdr_peak_nits: Option<f32>,
 }
 
 /// Gather the window's data for one file. Headers and metadata only.
@@ -241,6 +246,7 @@ pub(crate) fn probe(path: &Path) -> Result<ImageInfo, String> {
         xmp: decoder.xmp_metadata().map_err(|e| e.to_string())?,
         iptc: decoder.iptc_metadata().map_err(|e| e.to_string())?,
     };
+    let hdr_transfer = matches!(format.as_str(), "Exr" | "Hdr").then(|| "Linear".to_string());
 
     Ok(ImageInfo {
         format,
@@ -254,6 +260,8 @@ pub(crate) fn probe(path: &Path) -> Result<ImageInfo, String> {
         file_size,
         modified,
         dds_compression: None,
+        hdr_transfer,
+        hdr_peak_nits: None,
     })
 }
 
@@ -325,6 +333,8 @@ fn probe_jxr(
         file_size,
         modified,
         dds_compression: None,
+        hdr_transfer: float.then(|| "scRGB".to_string()),
+        hdr_peak_nits: None,
     })
 }
 
@@ -382,6 +392,17 @@ fn probe_jxl(
     } else {
         format!("{layout}, {bits_per_channel}-bit/channel")
     };
+    let hdr_type = image.hdr_type();
+    let linear_float = crate::image_loader::jxl_linear_float(&image);
+    let hdr_transfer = match hdr_type {
+        Some(jxl_oxide::HdrType::Pq) => Some("PQ".to_string()),
+        Some(jxl_oxide::HdrType::Hlg) => Some("HLG".to_string()),
+        None if linear_float => Some("scRGB".to_string()),
+        _ => None,
+    };
+    let hdr_peak_nits = hdr_type
+        .map(|_| image.image_header().metadata.tone_mapping.intensity_target)
+        .filter(|peak| peak.is_finite() && *peak > 255.0);
 
     let exif = match image.aux_boxes().first_exif() {
         Ok(AuxBoxData::Data(raw)) => {
@@ -414,6 +435,8 @@ fn probe_jxl(
         file_size,
         modified,
         dds_compression: None,
+        hdr_transfer,
+        hdr_peak_nits,
     })
 }
 
@@ -446,6 +469,8 @@ fn probe_dds(
         file_size,
         modified,
         dds_compression: compression,
+        hdr_transfer: None,
+        hdr_peak_nits: None,
     })
 }
 
@@ -656,6 +681,20 @@ mod tests {
         assert_eq!(info.colour_depth, "RGBA, 16-bit float/channel");
         assert_eq!(info.bits_per_pixel, 64);
         assert!(info.alpha);
+        assert_eq!(info.hdr_transfer.as_deref(), Some("scRGB"));
+        assert_eq!(info.hdr_peak_nits, None);
+    }
+
+    #[test]
+    fn probe_reads_jxl_hdr_transfer_and_peak() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata");
+        let pq = probe(&dir.join("tiny_pq.jxl")).expect("PQ probe");
+        assert_eq!(pq.hdr_transfer.as_deref(), Some("PQ"));
+        assert_eq!(pq.hdr_peak_nits, Some(1000.0));
+
+        let hlg = probe(&dir.join("tiny_hlg.jxl")).expect("HLG probe");
+        assert_eq!(hlg.hdr_transfer.as_deref(), Some("HLG"));
+        assert_eq!(hlg.hdr_peak_nits, Some(1000.0));
     }
 
     #[test]

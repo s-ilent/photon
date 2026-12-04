@@ -787,7 +787,7 @@ fn bt709_to_bt2020(rgb: [f32; 3]) -> [f32; 3] {
 /// Whether a JXL is float linear (the scRGB game-capture convention, where
 /// 1.0 is the 80-nit scRGB reference rather than SDR white). `hdr_type()`
 /// reports only PQ/HLG, so a linear float JXL otherwise looks like SDR.
-fn jxl_linear_float(image: &jxl_oxide::JxlImage) -> bool {
+pub(crate) fn jxl_linear_float(image: &jxl_oxide::JxlImage) -> bool {
     let metadata = &image.image_header().metadata;
     let float = matches!(
         metadata.bit_depth,
