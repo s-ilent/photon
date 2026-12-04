@@ -566,11 +566,22 @@ fn load_jxr_linear_f32(
 /// EXR/HDR/float-DDS sources are linear BT.709 at 203 nits white and are
 /// matrix-converted and rescaled. Values above the chosen peak do not occur
 /// because the peak is derived from the content.
+/// Decode the first displayed frame to linear f32 RGB in BT.2020, normalised so
+/// 1.0 equals `peak_nits`. See [`load_linear_f32_frame`].
 pub fn load_linear_f32(
     path: &Path,
 ) -> Result<(Vec<f32>, u32, u32, f32, bool), DecodeError> {
+    load_linear_f32_frame(path, 0)
+}
+
+/// Decode one displayed frame to linear f32 RGB in BT.2020. Only JPEG XL
+/// animations use `frame`; every other source is a still and ignores it.
+pub fn load_linear_f32_frame(
+    path: &Path,
+    frame: usize,
+) -> Result<(Vec<f32>, u32, u32, f32, bool), DecodeError> {
     if is_jxl(path) {
-        return load_jxl_linear_f32(path);
+        return load_jxl_linear_f32(path, frame);
     }
     if is_jxr(path) {
         return load_jxr_linear_f32(path);
@@ -614,6 +625,7 @@ pub fn load_linear_f32(
 
 fn load_jxl_linear_f32(
     path: &Path,
+    frame: usize,
 ) -> Result<(Vec<f32>, u32, u32, f32, bool), DecodeError> {
     let file = std::fs::File::open(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
     let mut image = jxl_oxide::JxlImage::builder()
@@ -631,8 +643,15 @@ fn load_jxl_linear_f32(
         jxl_oxide::EnumColourEncoding::srgb(jxl_oxide::RenderingIntent::Perceptual)
     });
 
+    let indices = jxl_displayed_keyframes(&image);
+    let first = indices.get(frame).copied().ok_or_else(|| {
+        DecodeError::InvalidData(format!(
+            "JPEG XL frame {frame} is past the {}-frame stream",
+            indices.len()
+        ))
+    })?;
     let render = image
-        .render_frame(0)
+        .render_frame(first)
         .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
     let mut stream = render.stream();
     let width = stream.width();
@@ -823,8 +842,12 @@ fn load_jxl(path: &Path, allow_hdr: bool) -> Result<DecodedImage, DecodeError> {
         jxl_oxide::EnumColourEncoding::srgb(jxl_oxide::RenderingIntent::Perceptual)
     });
 
+    let first = jxl_displayed_keyframes(&image)
+        .first()
+        .copied()
+        .unwrap_or(0);
     let render = image
-        .render_frame(0)
+        .render_frame(first)
         .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
     let mut stream = render.stream();
     let width = stream.width();
@@ -1004,7 +1027,8 @@ fn load_generic(
 }
 
 /// One decoded animation frame as it leaves the decoder, before it becomes a
-/// [`Frame`].
+/// [`Frame`]. `rgba` holds [`AnimationStream::format`] bytes per pixel: RGBA8,
+/// or half-float RGBA when the stream is HDR.
 pub struct StreamFrame {
     pub rgba: Vec<u8>,
     pub delay: Duration,
@@ -1012,17 +1036,42 @@ pub struct StreamFrame {
     pub height: u32,
 }
 
+/// Raw frame before the stream's caps and size checks.
+struct RawFrame {
+    data: Vec<u8>,
+    delay: Duration,
+    width: u32,
+    height: u32,
+}
+
+enum AnimationSource {
+    Image(Box<dyn Iterator<Item = ::image::ImageResult<::image::Frame>>>),
+    Jxl(Box<JxlAnimationSource>),
+}
+
+struct JxlAnimationSource {
+    image: jxl_oxide::JxlImage,
+    /// Keyframe indices that display a frame, in presentation order.
+    indices: Vec<usize>,
+    next: usize,
+    seconds_per_tick: f64,
+    hdr: bool,
+}
+
 /// A pull-based animation decoder. The loader worker holds one to deliver the
 /// first frame and then stream the rest; the non-streaming decoders drain it.
 pub struct AnimationStream {
-    frames: Box<dyn Iterator<Item = ::image::ImageResult<::image::Frame>>>,
+    source: AnimationSource,
     loop_count: LoopCount,
     orientation: Orientation,
+    /// Bytes per pixel and colour space of every frame on this stream.
+    pub format: DecodedFormat,
+    pub color_space: ColorSpace,
     width: u32,
     height: u32,
     frames_read: usize,
     bytes: usize,
-    peeked: Option<::image::Frame>,
+    peeked: Option<RawFrame>,
     /// Decode stopped at a cap or a later frame failed; the prefix is usable.
     pub truncated: bool,
     /// Apply the frame/byte caps. The windowed worker turns this off because
@@ -1048,6 +1097,15 @@ impl AnimationStream {
         self.limited = limited;
     }
 
+    /// Total frames when the decoder knows them without reaching the end. JXL
+    /// enumerates displayed keyframes up front; GIF/APNG/WebP do not.
+    pub fn total_frames(&self) -> Option<usize> {
+        match &self.source {
+            AnimationSource::Jxl(source) => Some(source.indices.len()),
+            AnimationSource::Image(_) => None,
+        }
+    }
+
     /// Decode the next frame under the frame/byte budget. `None` means the
     /// stream ended or a cap was reached (`truncated` says which).
     pub fn next_frame(&mut self) -> Option<Result<StreamFrame, DecodeError>> {
@@ -1055,14 +1113,14 @@ impl AnimationStream {
             return None;
         }
         let item = match self.peeked.take() {
-            Some(frame) => Some(Ok(frame)),
-            None => self.frames.next(),
+            Some(raw) => Some(Ok(raw)),
+            None => self.pull_raw(),
         };
-        let frame = match item {
-            Some(Ok(frame)) => frame,
+        let raw = match item {
+            Some(Ok(raw)) => raw,
             Some(Err(e)) => {
                 if self.frames_read == 0 {
-                    return Some(Err(DecodeError::UnsupportedFormat(e.to_string())));
+                    return Some(Err(e));
                 }
                 log::warn!(
                     "Animation frame decode failed after {} frame(s): {}",
@@ -1079,9 +1137,7 @@ impl AnimationStream {
             }
         };
 
-        let delay = Duration::from(frame.delay());
-        let (raw, width, height) = orient_rgba(frame.into_buffer(), self.orientation);
-        let len = raw.len();
+        let len = raw.data.len();
 
         // Always keep the first frame; a later frame that would overflow the
         // budget is dropped and marks the stream truncated.
@@ -1095,13 +1151,13 @@ impl AnimationStream {
             return None;
         }
         if self.frames_read == 0 {
-            self.width = width;
-            self.height = height;
-        } else if (width, height) != (self.width, self.height) {
+            self.width = raw.width;
+            self.height = raw.height;
+        } else if (raw.width, raw.height) != (self.width, self.height) {
             log::warn!(
                 "Animation frame size changed to {}x{}; stopping",
-                width,
-                height
+                raw.width,
+                raw.height
             );
             self.truncated = true;
             self.done = true;
@@ -1111,11 +1167,31 @@ impl AnimationStream {
         self.frames_read += 1;
         self.bytes = self.bytes.saturating_add(len);
         Some(Ok(StreamFrame {
-            rgba: raw,
-            delay,
-            width,
-            height,
+            rgba: raw.data,
+            delay: raw.delay,
+            width: raw.width,
+            height: raw.height,
         }))
+    }
+
+    fn pull_raw(&mut self) -> Option<Result<RawFrame, DecodeError>> {
+        match &mut self.source {
+            AnimationSource::Image(frames) => {
+                let frame = match frames.next()? {
+                    Ok(frame) => frame,
+                    Err(e) => return Some(Err(DecodeError::UnsupportedFormat(e.to_string()))),
+                };
+                let delay = Duration::from(frame.delay());
+                let (data, width, height) = orient_rgba(frame.into_buffer(), self.orientation);
+                Some(Ok(RawFrame {
+                    data,
+                    delay,
+                    width,
+                    height,
+                }))
+            }
+            AnimationSource::Jxl(source) => source.next(),
+        }
     }
 
     /// Decode one frame into the peek slot, so a caller can tell an animation
@@ -1127,7 +1203,7 @@ impl AnimationStream {
         if self.done {
             return false;
         }
-        match self.frames.next() {
+        match self.pull_raw() {
             Some(Ok(frame)) => {
                 self.peeked = Some(frame);
                 true
@@ -1146,10 +1222,219 @@ impl AnimationStream {
     }
 }
 
+impl JxlAnimationSource {
+    fn next(&mut self) -> Option<Result<RawFrame, DecodeError>> {
+        let index = *self.indices.get(self.next)?;
+        self.next += 1;
+        let render = match self.image.render_frame(index) {
+            Ok(render) => render,
+            Err(e) => return Some(Err(DecodeError::UnsupportedFormat(e.to_string()))),
+        };
+        let delay = Duration::from_secs_f64(render.duration() as f64 * self.seconds_per_tick);
+        let mut stream = render.stream();
+        let (width, height) = (stream.width(), stream.height());
+        let channels = stream.channels() as usize;
+        if width == 0 || height == 0 || channels == 0 {
+            return Some(Err(DecodeError::InvalidData(
+                "JPEG XL animation frame has no pixels".into(),
+            )));
+        }
+        let mut samples = vec![0.0f32; width as usize * height as usize * channels];
+        let written = stream.write_to_buffer(&mut samples);
+        if written < samples.len() {
+            return Some(Err(DecodeError::InvalidData(
+                "JPEG XL animation frame was truncated".into(),
+            )));
+        }
+        let data = pack_animation_samples(&samples, channels, self.hdr);
+        Some(Ok(RawFrame {
+            data,
+            delay,
+            width,
+            height,
+        }))
+    }
+}
+
+fn pack_animation_samples(samples: &[f32], channels: usize, hdr: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(samples.len() / channels * if hdr { 8 } else { 4 });
+    for px in samples.chunks_exact(channels) {
+        let (r, g, b, a) = match channels {
+            1 => (px[0], px[0], px[0], 1.0),
+            2 => (px[0], px[0], px[0], px[1]),
+            3 => (px[0], px[1], px[2], 1.0),
+            _ => (px[0], px[1], px[2], px[3]),
+        };
+        for component in [r, g, b, a] {
+            if hdr {
+                out.extend_from_slice(&half::f16::from_f32(component).to_le_bytes());
+            } else {
+                out.push((component.clamp(0.0, 1.0) * 255.0).round() as u8);
+            }
+        }
+    }
+    out
+}
+
+/// Keyframe indices that display a frame, in presentation order. Reference
+/// and LF keyframes are decode dependencies, not animation frames.
+fn jxl_displayed_keyframes(image: &jxl_oxide::JxlImage) -> Vec<usize> {
+    (0..image.num_loaded_keyframes())
+        .filter(|index| {
+            image
+                .frame_header(*index)
+                .is_some_and(|header| header.frame_type.is_normal_frame())
+        })
+        .collect()
+}
+
+/// Whether a JPEG XL file declares animation in its header. Cheap enough for
+/// the render thread: parsing stops before frame data.
+pub(crate) fn jxl_has_animation_header(path: &Path) -> bool {
+    let Ok(image) = jxl_oxide::JxlImage::builder().open(path) else {
+        return false;
+    };
+    image.image_header().metadata.animation.is_some()
+}
+
+/// Whether a JPEG XL file carries more than one displayed frame. A preload of
+/// an animated JXL is cached as its still frame 0, so the cache-hit path needs
+/// this to start the animation worker.
+pub(crate) fn jxl_has_animation(path: &Path) -> bool {
+    if !jxl_has_animation_header(path) {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let Ok(image) = jxl_oxide::JxlImage::builder().read(std::io::BufReader::new(file)) else {
+        return false;
+    };
+    jxl_displayed_keyframes(&image).len() > 1
+}
+
+fn open_jxl_animation(path: &Path) -> Option<AnimationStream> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut image = jxl_oxide::JxlImage::builder()
+        .alloc_tracker(jxl_oxide::AllocTracker::with_limit(1usize << 31))
+        .read(std::io::BufReader::new(file))
+        .map_err(|e| log::debug!("JXL animation parse failed for {:?}: {}", path, e))
+        .ok()?;
+    let animation = image.image_header().metadata.animation.as_ref()?;
+    let (tps_numerator, tps_denominator, num_loops) = (
+        animation.tps_numerator,
+        animation.tps_denominator,
+        animation.num_loops,
+    );
+    let indices = jxl_displayed_keyframes(&image);
+    if indices.len() < 2 {
+        return None;
+    }
+    let pq = image.hdr_type().is_some();
+    let scrgb = jxl_linear_float(&image);
+    image.request_color_encoding(if pq {
+        jxl_oxide::EnumColourEncoding::bt2100_pq(jxl_oxide::RenderingIntent::Perceptual)
+    } else if scrgb {
+        jxl_oxide::EnumColourEncoding::srgb_linear(jxl_oxide::RenderingIntent::Perceptual)
+    } else {
+        jxl_oxide::EnumColourEncoding::srgb(jxl_oxide::RenderingIntent::Perceptual)
+    });
+    let tps = if tps_denominator > 0 {
+        tps_numerator as f64 / tps_denominator as f64
+    } else {
+        10.0
+    };
+    let seconds_per_tick = if tps > 0.0 { 1.0 / tps } else { 0.1 };
+    let loop_count = if num_loops == 0 {
+        LoopCount::Infinite
+    } else {
+        LoopCount::Finite(num_loops)
+    };
+    let hdr = pq || scrgb;
+    Some(AnimationStream {
+        source: AnimationSource::Jxl(Box::new(JxlAnimationSource {
+            image,
+            indices,
+            next: 0,
+            seconds_per_tick,
+            hdr,
+        })),
+        loop_count,
+        orientation: Orientation::NoTransforms,
+        format: if hdr {
+            DecodedFormat::Float16
+        } else {
+            DecodedFormat::Rgba8
+        },
+        color_space: if pq {
+            ColorSpace::Pq
+        } else if scrgb {
+            ColorSpace::Scrgb
+        } else {
+            ColorSpace::Srgb
+        },
+        width: 0,
+        height: 0,
+        frames_read: 0,
+        bytes: 0,
+        peeked: None,
+        truncated: false,
+        limited: true,
+        done: false,
+    })
+}
+
+/// Decode one JPEG XL frame to SDR RGBA8 for copy/save. The animation stream
+/// may be half-float PQ or scRGB; those callers still need 8-bit bytes.
+fn load_jxl_frame_rgba8(path: &Path, target: usize) -> Result<(Vec<u8>, u32, u32), DecodeError> {
+    let file = std::fs::File::open(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
+    let mut image = jxl_oxide::JxlImage::builder()
+        .read(std::io::BufReader::new(file))
+        .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
+    // Frame 0 of a still is the only frame; animated files carry one keyframe
+    // per displayed frame.
+    let indices = jxl_displayed_keyframes(&image);
+    let Some(&keyframe) = indices.get(target) else {
+        return Err(DecodeError::InvalidData(format!(
+            "JPEG XL frame {target} is past the {}-frame stream",
+            indices.len()
+        )));
+    };
+    image.request_color_encoding(jxl_oxide::EnumColourEncoding::srgb(
+        jxl_oxide::RenderingIntent::Perceptual,
+    ));
+    let render = image
+        .render_frame(keyframe)
+        .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
+    let mut stream = render.stream();
+    let (width, height) = (stream.width(), stream.height());
+    let channels = stream.channels() as usize;
+    if width == 0 || height == 0 || channels == 0 {
+        return Err(DecodeError::InvalidData(
+            "JPEG XL frame has no pixels".into(),
+        ));
+    }
+    let mut samples = vec![0.0f32; width as usize * height as usize * channels];
+    let written = stream.write_to_buffer(&mut samples);
+    if written < samples.len() {
+        return Err(DecodeError::InvalidData(
+            "JPEG XL frame was truncated".into(),
+        ));
+    }
+    Ok((
+        pack_animation_samples(&samples, channels, false),
+        width,
+        height,
+    ))
+}
+
 /// Open an animation-capable file as a pull-based frame stream. Returns `None`
 /// when the format carries no animation or the header is unreadable; the
 /// caller then falls back to the still decoder.
 pub fn open_animation(path: &Path) -> Option<AnimationStream> {
+    if is_jxl(path) {
+        return open_jxl_animation(path);
+    }
     let extension = path
         .extension()
         .and_then(|e| e.to_str())
@@ -1213,9 +1498,11 @@ fn open_animation_format(path: &Path, format: ImageFormat) -> Option<AnimationSt
     };
 
     Some(AnimationStream {
-        frames,
+        source: AnimationSource::Image(frames),
         loop_count,
         orientation,
+        format: DecodedFormat::Rgba8,
+        color_space: ColorSpace::Srgb,
         width: 0,
         height: 0,
         frames_read: 0,
@@ -1231,6 +1518,9 @@ fn open_animation_format(path: &Path, format: ImageFormat) -> Option<AnimationSt
 /// copy/save when the frame is outside the resident window. GIF/APNG/WebP are
 /// sequential, so reaching frame N decodes the prefix and drops it.
 pub fn load_frame(path: &Path, target: usize) -> Result<(Vec<u8>, u32, u32), DecodeError> {
+    if is_jxl(path) {
+        return load_jxl_frame_rgba8(path, target);
+    }
     if let Some(mut stream) = open_animation(path) {
         // Copy decodes one frame at a time; the one-shot total cap would
         // reject frames deep into a long animation.
@@ -1512,7 +1802,8 @@ fn load_dds(path: &Path, opts: DecodeOptions) -> Result<DecodedImage, DecodeErro
 /// The colour space of a DDS's stored bytes: an `*_sRGB` DXGI format (which the
 /// legacy DXT FourCCs map to) is display-encoded; everything else — non-sRGB BC,
 /// uncompressed UNORM, float — is treated as linear-light.
-fn dds_color_space(dds: &image_dds::ddsfile::Dds) -> ColorSpace {    match dds.get_dxgi_format() {
+fn dds_color_space(dds: &image_dds::ddsfile::Dds) -> ColorSpace {
+    match dds.get_dxgi_format() {
         Some(f) if is_srgb_dxgi(f) => ColorSpace::Srgb,
         _ => ColorSpace::Linear,
     }
@@ -1698,10 +1989,7 @@ fn split_mip_layers_f32(raw: Vec<f32>, w: u32, h: u32) -> Result<Vec<Vec<u8>>, D
             h
         )));
     }
-    Ok(raw
-        .chunks_exact(layer_floats)
-        .map(pack_f16_rgba)
-        .collect())
+    Ok(raw.chunks_exact(layer_floats).map(pack_f16_rgba).collect())
 }
 
 #[cfg(test)]
@@ -1721,9 +2009,7 @@ mod tests {
         let metadata = &header.metadata;
         println!(
             "hdr={hdr:?} size={w}x{h} intensity_target={} bit_depth={:?} colour={:?}",
-            metadata.tone_mapping.intensity_target,
-            metadata.bit_depth,
-            metadata.colour_encoding,
+            metadata.tone_mapping.intensity_target, metadata.bit_depth, metadata.colour_encoding,
         );
 
         image.request_color_encoding(if hdr.is_some() {
@@ -1759,11 +2045,8 @@ mod tests {
             );
         }
 
-        let decoded = load_image_for_viewer(
-            std::path::Path::new(&path),
-            DecodeOptions::cpu(),
-        )
-        .expect("Photon decode");
+        let decoded = load_image_for_viewer(std::path::Path::new(&path), DecodeOptions::cpu())
+            .expect("Photon decode");
         println!(
             "photon: format={:?} color={:?} bytes={}",
             decoded.format,
@@ -1771,8 +2054,8 @@ mod tests {
             decoded.frames[0].layers[0].len()
         );
 
-        let (rgb, w, h, peak, _) = load_linear_f32(std::path::Path::new(&path))
-            .expect("Photon linear f32");
+        let (rgb, w, h, peak, _) =
+            load_linear_f32(std::path::Path::new(&path)).expect("Photon linear f32");
         println!(
             "photon linear: {w}x{h} peak={peak} first={:?}",
             &rgb[..3.min(rgb.len())]
@@ -1883,6 +2166,97 @@ mod tests {
         let sdr = load_image(&path).expect("JXR float fixture should decode to SDR");
         assert_eq!(sdr.format, DecodedFormat::Rgba8);
         assert_eq!(sdr.color_space, ColorSpace::Srgb);
+    }
+
+    /// The committed three-frame JXL animation streams frames on demand, with
+    /// its tps-scaled delays and finite loop count.
+    #[test]
+    fn jxl_animation_stream_yields_frames_delays_and_loop() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_anim.jxl");
+        let mut stream = open_animation(&path).expect("animated JXL should open");
+        assert_eq!(stream.loop_count(), LoopCount::Finite(3));
+        assert_eq!(stream.format, DecodedFormat::Rgba8);
+        assert_eq!(stream.color_space, ColorSpace::Srgb);
+
+        let first = stream
+            .next_frame()
+            .expect("frame 0 exists")
+            .expect("frame 0 decodes");
+        assert_eq!((first.width, first.height), (4, 4));
+        assert_eq!(first.delay, Duration::from_millis(100));
+        assert_eq!(&first.rgba[..4], &[255, 0, 0, 255]);
+
+        let second = stream
+            .next_frame()
+            .expect("frame 1 exists")
+            .expect("frame 1 decodes");
+        assert_eq!(second.delay, Duration::from_millis(200));
+        assert_eq!(&second.rgba[..4], &[0, 255, 0, 255]);
+
+        assert!(stream.peek_more());
+        let third = stream
+            .next_frame()
+            .expect("frame 2 exists")
+            .expect("frame 2 decodes");
+        assert_eq!(third.delay, Duration::from_millis(300));
+        assert_eq!(&third.rgba[..4], &[0, 0, 255, 255]);
+        assert!(!stream.peek_more());
+        assert!(stream.next_frame().is_none());
+    }
+
+    #[test]
+    fn jxl_still_is_not_an_animation() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_sdr.jxl");
+        assert!(open_animation(&path).is_none());
+    }
+
+    #[test]
+    fn animation_sample_packing_keeps_hdr_and_sdr_ranges() {
+        let hdr = pack_animation_samples(&[2.0, 0.5, 0.0, 1.0], 4, true);
+        assert_eq!(hdr.len(), 8);
+        assert_eq!(
+            half::f16::from_le_bytes([hdr[0], hdr[1]]).to_f32(),
+            2.0,
+            "HDR samples must not clamp to SDR"
+        );
+        let sdr = pack_animation_samples(&[2.0, 0.5, 0.0, 1.0], 4, false);
+        assert_eq!(sdr, vec![255, 128, 0, 255]);
+        let gray = pack_animation_samples(&[0.25, 0.5], 2, false);
+        assert_eq!(gray, vec![64, 64, 64, 128]);
+    }
+
+    #[test]
+    fn jxl_animation_linear_frame_uses_requested_frame() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_anim.jxl");
+        let (first, _, _, _, is_hdr) =
+            load_linear_f32_frame(&path, 0).expect("frame 0 linear source");
+        assert!(!is_hdr);
+        assert!(first[0] > first[1], "frame 0 is red");
+
+        let (second, _, _, _, _) =
+            load_linear_f32_frame(&path, 1).expect("frame 1 linear source");
+        assert!(
+            second[1] > second[0],
+            "frame 1 is green, got {:?}",
+            &second[..3.min(second.len())]
+        );
+        assert!(load_linear_f32_frame(&path, 3).is_err());
+    }
+
+    #[test]
+    fn jxl_animation_detection_reads_header() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata");
+        assert!(jxl_has_animation(&dir.join("tiny_anim.jxl")));
+        assert!(!jxl_has_animation(&dir.join("tiny_sdr.jxl")));
+        assert!(!jxl_has_animation(&dir.join("tiny_pq.jxl")));
+    }
+
+    #[test]
+    fn jxl_animation_load_frame_returns_sdr_bytes() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_anim.jxl");
+        let (rgba, width, height) = load_frame(&path, 1).expect("frame 1 copy source");
+        assert_eq!((width, height), (4, 4));
+        assert_eq!(&rgba[..4], &[0, 255, 0, 255]);
     }
 
     #[test]
@@ -3009,7 +3383,9 @@ mod tests {
         for layer in 0u8..2 {
             for level in 0u32..2 {
                 let dim = mip_dimension(4, level as usize) as usize;
-                data.extend(std::iter::repeat(layer * 10 + level as u8 * 1 + 1).take(dim * dim * 4));
+                data.extend(
+                    std::iter::repeat(layer * 10 + level as u8 * 1 + 1).take(dim * dim * 4),
+                );
             }
         }
         let dds = image_dds::ddsfile::Dds::new_dxgi(image_dds::ddsfile::NewDxgiParams {
@@ -3296,8 +3672,11 @@ mod tests {
         // than 0 hit the "not found" arm, not the animation path.
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("plain.png");
-        std::fs::write(&path, encode_rgba_png(&[1, 2, 3, 255, 4, 5, 6, 255], 2, 1, None))
-            .expect("write fixture");
+        std::fs::write(
+            &path,
+            encode_rgba_png(&[1, 2, 3, 255, 4, 5, 6, 255], 2, 1, None),
+        )
+        .expect("write fixture");
         let (rgba, w, h) = load_frame(&path, 0).expect("still frame");
         assert_eq!((w, h), (2, 1));
         assert_eq!(rgba, vec![1, 2, 3, 255, 4, 5, 6, 255]);
@@ -3322,8 +3701,14 @@ mod tests {
                 DecodeError::UnknownFormat("huh".into()),
                 "Failed to guess format: huh",
             ),
-            (DecodeError::OutOfMemory, "Out of memory while decoding image"),
-            (DecodeError::ColorNotSupported, "Image colour type is not supported"),
+            (
+                DecodeError::OutOfMemory,
+                "Out of memory while decoding image",
+            ),
+            (
+                DecodeError::ColorNotSupported,
+                "Image colour type is not supported",
+            ),
             (DecodeError::ReadError, "Failed to read image data"),
             (DecodeError::WriteError, "Failed to write image data"),
             (
@@ -3335,13 +3720,22 @@ mod tests {
                 "Failed to open file: gone",
             ),
             (DecodeError::Aborted, "Image decoding was aborted"),
-            (DecodeError::GrayscaleOnly, "Only grayscale images are supported"),
+            (
+                DecodeError::GrayscaleOnly,
+                "Only grayscale images are supported",
+            ),
             (
                 DecodeError::OtherComponentsRequired,
                 "Image requires other colour components",
             ),
-            (DecodeError::SizeNotSupported, "Image dimensions are not supported"),
-            (DecodeError::CantGetInformation, "Could not read image information"),
+            (
+                DecodeError::SizeNotSupported,
+                "Image dimensions are not supported",
+            ),
+            (
+                DecodeError::CantGetInformation,
+                "Could not read image information",
+            ),
         ];
         for (err, expected) in cases {
             assert_eq!(&err.to_string(), expected, "{err:?}");

@@ -207,18 +207,19 @@ enable `moxcms` and keep the default CMS path. Bridging Photon's `qcms` into
 
 ### 3.5 Animation
 
-JXL animation is a genuine addition, not a flag. Photon's animation model is an
-iterator of `image::Frame` behind `AnimationStream`. JXL has random access to
-keyframes instead. `Render::duration` is in ticks, and the tick rate lives in the
-image header's animation metadata. The work is a parallel stream variant plus a
-duration conversion, roughly the size of the existing WebP path.
+Implemented. `AnimationStream` has a `JxlAnimationSource` backend that keeps
+the parsed `JxlImage`, a list of displayed keyframes (reference and LF
+keyframes are skipped) and the TPS from the animation header. `Render::duration`
+is in ticks, so the delay is `duration * tps_denominator / tps_numerator`.
+Frames are packed as RGBA8 for SDR, or half-float for PQ/HLG (`Pq`) and linear
+scRGB (`Scrgb`), so HDR animation uses the same shader path as a still.
 
-Policy question: JXL animation needs the whole file parsed, which breaks the
-"only the playing animation is ever parsed past its first frame" rule in
-`AGENTS.md`. Options are to accept whole-file parsing for JXL, or to feed bytes
-incrementally until frame 0 is available and stop. `feed_bytes`/`try_init`
-supports the second, at the cost of a custom reader. Recommend whole-file parse
-for v1 and document the exception.
+The `animation_path` gate checks the JXL header only, so still JXL files stay on
+the image-loader queue. A preload of an animated JXL is its still frame 0; the
+cache-hit path calls `jxl_has_animation` and starts the active animation load.
+The JXL stream parses the whole file to enumerate frames, which is the accepted
+exception to the "only the playing animation is parsed past frame 0" folder
+policy (documented in `AGENTS.md`).
 
 ### 3.6 Metadata and probing
 
@@ -564,7 +565,7 @@ review churn. They are estimates, not commitments.
 | 1 | HDR presentation | 5 to 7 d | A startup setting switches to `Rgba16Float` + `ExtendedSrgbLinear`. EXR/HDR/float DDS pixels above SDR white render without Reinhard. SDR output is bit-identical when the setting is off. UI, checkerboard and selection remain legible. |
 | 2 | JXL decode, stills, SDR and HDR | 4 to 6 d | Fixtures decode with expected dimensions, orientation, alpha and colour space. PQ/HLG sources reach the shader as `ColorSpace::Pq`. |
 | 3 | JXL encode, Save and Batch | 4 to 6 d | 8-bit lossless is bit-exact. Lossless PQ HDR is exact. Exif/XMP preserved. `cargo build --features jxl-encode` is green on all five targets. |
-| 4 | Extras | each 2 to 4 d | Animation, JPEG recompression, gain maps, wide-gamut SDR. |
+| 4 | Extras | each 2 to 4 d | Animation (done), JPEG recompression, gain maps, wide-gamut SDR. |
 
 Recommended order: 0, 1, 2, 3, 4. Presentation first because it is the riskiest
 integration, it has the only ongoing maintenance tail, and it can be proven with
@@ -601,14 +602,14 @@ last because it is optional, feature-gated, and no other capability depends on i
 
 Decided 2026-12-04: HDR presentation is in scope. `jxl-encoder` behind the
 non-default `jxl-encode` feature is the encoder path.
+Decided 2026-12-05: JXL animation ships with decode, through the
+`JxlAnimationSource` backend.
 
 Remaining:
 
 1. Lossy HDR: should save gain a lossy mode? Recommendation: wait for
    `jxl-encoder`'s f32 XYB scaling fix. Lossless PQ is the v1 output.
 2. Do HDR sources need pixel editing in v1? Recommendation: no.
-3. Should JXL animation ship with decode or after the still path? Recommendation:
-   after.
 
 ## 10. Verification plan
 

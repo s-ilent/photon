@@ -546,8 +546,12 @@ impl PhotonApp {
 
             // A cached animation is only ever its first frame (a preload):
             // show it instantly and start the active animation load, which
-            // runs on the animation worker.
-            if cached.animation_incomplete() {
+            // runs on the animation worker. A JPEG XL preload is cached as a
+            // still because the still decoder only reads frame 0, so it needs
+            // the same upgrade even though its cached info says otherwise.
+            let animated_jxl =
+                crate::image_loader::is_jxl(&path) && crate::image_loader::jxl_has_animation(&path);
+            if cached.animation_incomplete() || animated_jxl {
                 self.animation_upgrade = true;
                 self.animation_playing = false;
                 self.animation_frame_started = None;
@@ -643,6 +647,7 @@ impl PhotonApp {
                         let is_cubemap = image.is_cubemap;
                         let color_space = image.color_space;
                         let hdr = image.hdr;
+                        let animation_total = image.animation.and_then(|a| a.total_frames);
                         self.displayed_image = Some(image);
                         self.current_color_space = Some(color_space);
                         self.current_hdr = hdr;
@@ -677,6 +682,7 @@ impl PhotonApp {
                         self.animation_pending_seek = None;
                         self.animation_pending_wrap = false;
                         self.animation_upgrade = false;
+                        self.animation_total = animation_total;
 
                         let reset = match self.settings.zoom_reset {
                             ZoomReset::Always => true,
@@ -1153,6 +1159,8 @@ struct AnimationSession {
     uploader: crate::render::FrameUploader,
     loop_count: crate::image_loader::LoopCount,
     icc_lut: Option<Vec<u8>>,
+    format: crate::image_loader::DecodedFormat,
+    color_space: crate::image_loader::ColorSpace,
     width: u32,
     height: u32,
     /// Absolute index of the next frame the stream will yield.
@@ -1242,8 +1250,8 @@ impl AnimationSession {
                     width: self.width,
                     height: self.height,
                     is_cubemap: false,
-                    color_space: crate::image_loader::ColorSpace::Srgb,
-                    hdr: false,
+                    color_space: self.color_space,
+                    hdr: self.format == crate::image_loader::DecodedFormat::Float16,
                     has_profile: self.icc_lut.is_some(),
                     icc_lut: self.icc_lut.clone(),
                     frames: vec![render],
@@ -1261,7 +1269,8 @@ impl AnimationSession {
                     request_id: self.request_id,
                     index: target,
                     image,
-                    rgba: Some(vec![vec![raw]]),
+                    rgba: (self.format == crate::image_loader::DecodedFormat::Rgba8)
+                        .then(|| vec![vec![raw]]),
                     total: self.total,
                 });
             }
@@ -1337,29 +1346,30 @@ fn open_animation_session(
     };
     let animated = stream.peek_more();
     let loop_count = stream.loop_count();
+    let total_frames = stream.total_frames();
+    let format = stream.format;
+    let color_space = stream.color_space;
     let (width, height) = (first.width, first.height);
     if width == 0 || height == 0 {
         return false;
     }
 
-    let icc_lut = icc_cache.lut_for_file(
-        path,
-        crate::image_loader::DecodedFormat::Rgba8,
-        crate::image_loader::ColorSpace::Srgb,
-    );
+    let icc_lut = if !crate::image_loader::is_jxl(path)
+        && format == crate::image_loader::DecodedFormat::Rgba8
+        && color_space == crate::image_loader::ColorSpace::Srgb
+    {
+        icc_cache.lut_for_file(path, format, color_space)
+    } else {
+        None
+    };
     let render_ctx = crate::render::RenderContext {
         device,
         queue,
         tile_layout,
         max_dim,
     };
-    let uploader = crate::render::FrameUploader::new(
-        &render_ctx,
-        width,
-        height,
-        crate::image_loader::DecodedFormat::Rgba8,
-        icc_lut.as_deref(),
-    );
+    let uploader =
+        crate::render::FrameUploader::new(&render_ctx, width, height, format, icc_lut.as_deref());
 
     let image_frame = crate::image_loader::Frame {
         layers: vec![first.rgba],
@@ -1378,8 +1388,8 @@ fn open_animation_session(
             width,
             height,
             is_cubemap: false,
-            color_space: crate::image_loader::ColorSpace::Srgb,
-            hdr: false,
+            color_space,
+            hdr: format == crate::image_loader::DecodedFormat::Float16,
             has_profile: icc_lut.is_some(),
             icc_lut,
             frames: vec![render],
@@ -1389,7 +1399,8 @@ fn open_animation_session(
         let _ = res_tx.send(LoadResult::Loaded {
             path: Some(path.to_path_buf()),
             image,
-            rgba: Some(vec![vec![first_raw]]),
+            rgba: (format == crate::image_loader::DecodedFormat::Rgba8)
+                .then(|| vec![vec![first_raw]]),
         });
         return true;
     }
@@ -1398,8 +1409,8 @@ fn open_animation_session(
         width,
         height,
         is_cubemap: false,
-        color_space: crate::image_loader::ColorSpace::Srgb,
-        hdr: false,
+        color_space,
+        hdr: format == crate::image_loader::DecodedFormat::Float16,
         has_profile: icc_lut.is_some(),
         icc_lut: icc_lut.clone(),
         frames: vec![render],
@@ -1408,7 +1419,7 @@ fn open_animation_session(
             truncated: false,
             incomplete: false,
             streaming: true,
-            total_frames: None,
+            total_frames,
         }),
         window_start: 0,
     });
@@ -1419,7 +1430,7 @@ fn open_animation_session(
     let _ = res_tx.send(LoadResult::Loaded {
         path: Some(path.to_path_buf()),
         image,
-        rgba: Some(vec![vec![first_raw]]),
+        rgba: (format == crate::image_loader::DecodedFormat::Rgba8).then(|| vec![vec![first_raw]]),
     });
     *session = Some(AnimationSession {
         path: path.to_path_buf(),
@@ -1429,23 +1440,30 @@ fn open_animation_session(
         uploader,
         loop_count,
         icc_lut,
+        format,
+        color_space,
         width,
         height,
         next_index: 1,
-        total: None,
+        total: total_frames,
         truncated: false,
     });
     true
 }
 
-/// Whether this file routes to the animation worker: its sniffed content can
-/// carry animation (GIF, APNG/PNG, animated WebP), whatever the extension says.
-/// A still's real format never gets here, and a renamed GIF does.
+/// Whether this file routes to the animation worker: an animated JXL by its
+/// header, or content that can carry animation (GIF, APNG/PNG, animated WebP),
+/// whatever the extension says. A still's real format never gets here, and a
+/// renamed GIF does.
 fn animation_path(path: &Path) -> bool {
-    matches!(
-        crate::image_loader::sniff_format(path),
-        Some(::image::ImageFormat::Gif | ::image::ImageFormat::Png | ::image::ImageFormat::WebP)
-    )
+    (crate::image_loader::is_jxl(path)
+        && crate::image_loader::jxl_has_animation_header(path))
+        || matches!(
+            crate::image_loader::sniff_format(path),
+            Some(
+                ::image::ImageFormat::Gif | ::image::ImageFormat::Png | ::image::ImageFormat::WebP
+            )
+        )
 }
 
 #[cfg(test)]
@@ -1960,6 +1978,23 @@ mod tests {
         assert!(app.animation_in_flight.is_empty());
     }
 
+    /// A cached animated JXL is the still frame 0, so the cache-hit path must
+    /// start the animation worker even though the cached info has no animation.
+    #[test]
+    fn cached_animated_jxl_starts_animation_upgrade() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_anim.jxl");
+        let mut app = PhotonApp::new();
+        app.images = vec![path.clone()];
+        app.texture_cache.put(path, still_image(4, 4));
+        app.current_index = 0;
+        app.request_current();
+        assert!(
+            app.animation_upgrade,
+            "the cached still should be upgraded by the animation worker"
+        );
+    }
+
     /// The animation-worker gate follows the sniffed content, not the
     /// extension: a renamed GIF routes there, JPEG content does not.
     #[test]
@@ -1967,6 +2002,19 @@ mod tests {
         use ::image::codecs::gif::GifEncoder;
         use ::image::codecs::jpeg::JpegEncoder;
         use ::image::{Delay, ExtendedColorType, Frame as ImageFrame, ImageEncoder, RgbaImage};
+
+        let jxl =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_anim.jxl");
+        assert!(
+            animation_path(&jxl),
+            "JPEG XL routes to the animation worker"
+        );
+        let still_jxl =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_sdr.jxl");
+        assert!(
+            !animation_path(&still_jxl),
+            "a still JXL stays on the loader queue"
+        );
 
         let dir = tempfile::tempdir().expect("tempdir");
 

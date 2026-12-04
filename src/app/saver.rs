@@ -46,7 +46,7 @@ impl PhotonApp {
             let Some(path) = self.images.get(self.current_index).cloned() else {
                 return;
             };
-            match crate::image_loader::load_linear_f32(&path) {
+            match crate::image_loader::load_linear_f32_frame(&path, self.current_frame) {
                 Ok((rgb, width, height, peak, _)) => {
                     self.save_dialog_and_encode_hdr(rgb, width, height, peak, suggested);
                 }
@@ -81,7 +81,7 @@ impl PhotonApp {
             let Some(path) = self.images.get(self.current_index).cloned() else {
                 return;
             };
-            match crate::image_loader::load_linear_f32(&path) {
+            match crate::image_loader::load_linear_f32_frame(&path, self.current_frame) {
                 Ok((rgb, width, height, peak, _)) => {
                     let (cropped, crop_w, crop_h) = crate::app::clipboard::crop_rgb_f32(
                         &rgb,
@@ -649,6 +649,36 @@ mod tests {
             .encode(bytemuck::cast_slice(&hlg))
             .expect("HLG fixture encode");
         std::fs::write(dir.join("tiny_hlg.jxl"), bytes).expect("write HLG fixture");
+
+        // Three solid frames, 100/200/300 ms at 100 ticks per second, looping
+        // three times. Exercises the JXL animation stream, delays and loop
+        // count without a large fixture.
+        use jxl_encoder::{AnimationFrame, AnimationParams};
+        let frame_pixels: Vec<Vec<u8>> = [[255u8, 0, 0], [0, 255, 0], [0, 0, 255]]
+            .iter()
+            .map(|color| {
+                (0..4 * 4)
+                    .flat_map(|_| [color[0], color[1], color[2], 255])
+                    .collect()
+            })
+            .collect();
+        let animation_frames: Vec<AnimationFrame<'_>> = frame_pixels
+            .iter()
+            .enumerate()
+            .map(|(index, pixels)| AnimationFrame {
+                pixels,
+                duration: 10 * (index as u32 + 1),
+            })
+            .collect();
+        let animation = AnimationParams {
+            tps_numerator: 100,
+            tps_denominator: 1,
+            num_loops: 3,
+        };
+        let bytes = LosslessConfig::new()
+            .encode_animation(4, 4, PixelLayout::Rgba8, &animation, &animation_frames)
+            .expect("animated fixture encode");
+        std::fs::write(dir.join("tiny_anim.jxl"), bytes).expect("write animated fixture");
     }
 
     /// HLG OETF: linear scene light 0..1 -> HLG signal 0..1.

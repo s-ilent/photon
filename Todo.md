@@ -448,6 +448,11 @@ the escalation path if a picked crate needs a fix upstream lacks.
   Committed fixtures cover SDR and float scRGB. Limits: unsigned HDR10/PQ JXR
   is treated as SDR, the ICC profile is not applied to the canvas, and there is
   no JXR encoder.
+- 2026-12-05: **JXL animation**: `JxlAnimationSource` streams displayed
+  keyframes with TPS-scaled delays and the header loop count. SDR stays RGBA8,
+  PQ/HLG stays `Float16`/`Pq`, linear scRGB stays `Float16`/`Scrgb`. Cached
+  preloads upgrade through `jxl_has_animation`; copy/save decode the requested
+  frame to SDR.
 - 2026-12-05: **BT.2020 gamut mapping**: saturated PQ colours that fall outside
   BT.709 are desaturated toward their 709 luma before tonemapping, so the
   scRGB target no longer receives negative components.
