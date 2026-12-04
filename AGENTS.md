@@ -179,8 +179,11 @@ exposure, and soft-clips at the display headroom. Windows scRGB defines 1.0 as
 (423/80 = 5.29 on the test display). scRGB sources use their native 80-nit
 scale; PQ nets to `nits / 80`. The surface is opaque and Mica is disabled
 while HDR is active. Falls back to the SDR path when the display is SDR or the
-surface lacks the pair. Changing the mode or the OS HDR state needs a restart;
-the SDR white level is read once.
+surface lacks the pair. The painter re-queries the SDR white level and headroom
+at most twice a second while the linear surface is active, so the UI and image
+shaders follow SDR-white and headroom changes. The surface format is fixed at
+startup: an SDR surface that sees HDR turn on shows a `Restart for HDR` chip,
+and changing the mode needs a restart.
 
 **ICC colour management (Roadmap §9).** `AppSettings.apply_icc` (default on, Preferences → View) converts the *screen* through an embedded RGB ICC profile; pixels, copy, and save stay in the source colour space. For an 8-bit sRGB source the loader worker reads the raw block with `image_info::read_blocks`, builds a 33³ RGBA8 LUT from the profile to sRGB in one `qcms` RGB8 transform (`app/icc.rs`, cached per ICC hash in the loader thread), and passes it on `DecodedImage.icc_lut` → `build_render_image`. Each image uploads one `Rgba8Unorm` `texture_3d` (mip level 1) and binds it at binding 2 of every tile bind group; the shader samples it with the **same linear sampler** and applies `rgb = lut(rgb)` after the encode/tonemap branches and before the tint, gated by `Globals::icc`. Images without a usable profile, BC textures, and linear/HDR sources bind a 2³ identity cube with `RenderImage.has_profile` false, so the flag never turns on for them; the binding is always valid. Toggling the setting only changes the uniform, so the screen updates live. Save-side is deliberately faithful: saved files keep the original encoded pixels **and** the ICC profile (metadata preservation), not sRGB-converted bytes. Deferred: 16-bit LUTs, non-RGB profiles, untagged-input and output-profile choices.
 

@@ -18,6 +18,72 @@
 
 pub use wgpu;
 
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+/// Live display HDR state shared between the surface painter and the
+/// renderer uniforms.
+///
+/// The surface format is fixed when the window is created, but the SDR white
+/// level and the display headroom can change while Photon runs. The painter
+/// re-queries them and stores the results here; the egui uniform and the
+/// image shader read the atomics on their next frame.
+#[derive(Debug)]
+pub struct LiveHdrState {
+    sdr_white_bits: AtomicU32,
+    headroom_bits: AtomicU32,
+    restart_needed: AtomicBool,
+}
+
+impl LiveHdrState {
+    pub fn new(sdr_white: f32, headroom: f32, restart_needed: bool) -> Self {
+        Self {
+            sdr_white_bits: AtomicU32::new(sdr_white.to_bits()),
+            headroom_bits: AtomicU32::new(headroom.to_bits()),
+            restart_needed: AtomicBool::new(restart_needed),
+        }
+    }
+
+    /// Display SDR reference white in nits.
+    pub fn sdr_white_nits(&self) -> f32 {
+        f32::from_bits(self.sdr_white_bits.load(Ordering::Relaxed))
+    }
+
+    /// Highlight headroom above SDR white, where 1.0 is SDR.
+    pub fn headroom(&self) -> f32 {
+        f32::from_bits(self.headroom_bits.load(Ordering::Relaxed))
+    }
+
+    /// SDR-white-relative linear -> surface units. Windows scRGB uses the
+    /// 80-nit reference; Metal EDR and the Wayland paths use SDR white as 1.0.
+    pub fn white_scale(&self) -> f32 {
+        if cfg!(windows) {
+            (self.sdr_white_nits() / 80.0).max(1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// True when the display turned HDR on after an SDR surface was created.
+    /// The surface format cannot change without recreating the window.
+    pub fn restart_needed(&self) -> bool {
+        self.restart_needed.load(Ordering::Relaxed)
+    }
+
+    /// Stores fresh values and reports whether anything changed.
+    pub fn update(&self, sdr_white: f32, headroom: f32, restart_needed: bool) -> bool {
+        let old_sdr = self
+            .sdr_white_bits
+            .swap(sdr_white.to_bits(), Ordering::Relaxed);
+        let old_headroom = self
+            .headroom_bits
+            .swap(headroom.to_bits(), Ordering::Relaxed);
+        let old_restart = self.restart_needed.swap(restart_needed, Ordering::Relaxed);
+        old_sdr != sdr_white.to_bits()
+            || old_headroom != headroom.to_bits()
+            || old_restart != restart_needed
+    }
+}
+
 /// Low-level painting of [`egui`](https://github.com/emilk/egui) on [`wgpu`].
 mod renderer;
 
@@ -144,17 +210,36 @@ pub struct RenderState {
     /// write linear values (the linear-framebuffer entry point).
     pub linear_framebuffer: bool,
 
-    /// Scale from SDR-white-relative linear values to the surface's linear
-    /// units. On Windows scRGB, 1.0 is 80 nits, while the OS reports the
-    /// current SDR white level (often 200-400 nits); without this scale the
-    /// UI renders several times too dark. 1.0 on other platforms.
-    pub linear_white_scale: f32,
+    /// Live SDR-white scale and display headroom, refreshed by the painter.
+    pub live_hdr: Arc<LiveHdrState>,
 
-    /// Display HDR characteristics reported by the platform, when available.
+    /// Display HDR characteristics reported at surface creation.
     pub display_hdr_info: wgpu::DisplayHdrInfo,
 
     /// Egui renderer responsible for drawing the UI.
     pub renderer: Arc<RwLock<Renderer>>,
+}
+
+impl RenderState {
+    /// SDR-white-relative linear -> surface units.
+    pub fn linear_white_scale(&self) -> f32 {
+        self.live_hdr.white_scale()
+    }
+
+    /// Display SDR reference white in nits.
+    pub fn sdr_white_nits(&self) -> f32 {
+        self.live_hdr.sdr_white_nits()
+    }
+
+    /// Highlight headroom above SDR white.
+    pub fn hdr_headroom(&self) -> f32 {
+        self.live_hdr.headroom()
+    }
+
+    /// True when the display turned HDR on after an SDR surface was created.
+    pub fn hdr_restart_needed(&self) -> bool {
+        self.live_hdr.restart_needed()
+    }
 }
 
 async fn request_adapter(
@@ -333,32 +418,22 @@ impl RenderState {
             )
         };
         let linear_framebuffer = color_space == wgpu::SurfaceColorSpace::ExtendedSrgbLinear;
-        let linear_white_scale = if linear_framebuffer {
-            if cfg!(windows) {
-                let sdr_white = display_hdr_info
-                    .luminance
-                    .and_then(|luminance| luminance.sdr_white_nits)
-                    .filter(|nits| *nits >= 1.0)
-                    .unwrap_or(203.0);
-                // scRGB defines 1.0 as 80 nits. SDR content must therefore be
-                // scaled to the OS's current SDR white level.
-                (sdr_white / 80.0).max(1.0)
-            } else {
-                // Metal EDR and the Wayland/Vulkan paths express 1.0 as SDR
-                // reference white directly.
-                1.0
-            }
-        } else {
-            1.0
-        };
+        let sdr_white = display_hdr_info
+            .luminance
+            .and_then(|luminance| luminance.sdr_white_nits)
+            .filter(|nits| *nits >= 1.0)
+            .unwrap_or(203.0);
+        let headroom = display_hdr_info.tone_map_headroom().unwrap_or(1.0);
+        let live_hdr = Arc::new(LiveHdrState::new(
+            sdr_white,
+            headroom,
+            !linear_framebuffer && headroom > 1.05,
+        ));
         if linear_framebuffer {
             log::info!(
-                "HDR surface: {target_format:?} + {color_space:?}, sdr_white_nits={:?}, \
-                 headroom={:?}, white_scale={linear_white_scale:.3}",
-                display_hdr_info
-                    .luminance
-                    .and_then(|luminance| luminance.sdr_white_nits),
-                display_hdr_info.tone_map_headroom(),
+                "HDR surface: {target_format:?} + {color_space:?}, sdr_white_nits={sdr_white}, \
+                 headroom={headroom:?}, white_scale={:.3}",
+                live_hdr.white_scale(),
             );
         } else if config.surface.hdr == Some(true) {
             log::warn!(
@@ -372,7 +447,7 @@ impl RenderState {
             target_format,
             options,
             linear_framebuffer,
-            linear_white_scale,
+            Arc::clone(&live_hdr),
         );
 
         // On wasm, depending on feature flags, wgpu objects may or may not implement sync.
@@ -388,7 +463,7 @@ impl RenderState {
             target_format,
             color_space,
             linear_framebuffer,
-            linear_white_scale,
+            live_hdr,
             display_hdr_info,
             renderer: Arc::new(RwLock::new(renderer)),
         })

@@ -436,7 +436,10 @@ the escalation path if a picked crate needs a fix upstream lacks.
   opaque and Mica is disabled while active. Verified against a real SMT5V
   Steam scRGB capture. HDR mode defaults to Auto, selecting scRGB when the
   display reports headroom and falling back to SDR otherwise; On/Off remain
-  as explicit overrides. The choice applies at startup.
+  as explicit overrides. The painter re-queries the display's SDR white and
+  headroom at most twice a second while HDR is active, so those changes apply
+  live. The surface format stays startup-fixed; an SDR surface that sees HDR
+  turn on shows a restart chip.
 
 - 2026-10-25: **Fluent integration** (ws/fluent-vendor): edition 2024;
   fluent-egui 0.1.1 vendored trimmed (winui only, icon font kept — 173

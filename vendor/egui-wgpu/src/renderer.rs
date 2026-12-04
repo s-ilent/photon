@@ -1,5 +1,6 @@
 use core::{num::NonZeroU64, ops::Range};
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use ahash::HashMap;
 use bytemuck::Zeroable as _;
@@ -252,8 +253,8 @@ pub struct Renderer {
     texture_bind_group_layout: wgpu::BindGroupLayout,
 
     /// Scale from SDR-white-relative linear light to the surface's linear
-    /// units. Only meaningful on a linear (scRGB) target.
-    linear_white_scale: f32,
+    /// units, refreshed when the display state changes.
+    live_hdr: Arc<crate::LiveHdrState>,
 
     /// Uniform buffers each holding a single `u32` of texture flags
     /// (see [`texture_flags`]), indexed by that flag value.
@@ -285,7 +286,13 @@ impl Renderer {
         output_color_format: wgpu::TextureFormat,
         options: RendererOptions,
     ) -> Self {
-        Self::new_with_linear(device, output_color_format, options, false, 1.0)
+        Self::new_with_linear(
+            device,
+            output_color_format,
+            options,
+            false,
+            Arc::new(crate::LiveHdrState::new(203.0, 1.0, false)),
+        )
     }
 
     /// Creates a renderer whose target carries linear light (an scRGB surface).
@@ -293,14 +300,14 @@ impl Renderer {
     /// When `linear_framebuffer` is set, egui's shader writes linear values instead
     /// of gamma-encoded ones. The target format itself does no encoding, so a
     /// `Rgba16Float` target with `ExtendedSrgbLinear` is the intended pairing.
-    /// `linear_white_scale` converts SDR-white-relative linear values into the
-    /// surface's units (80-nit scRGB on Windows; 1.0 elsewhere).
+    /// `live_hdr` supplies the reference-white scale, which can change while the
+    /// display is running.
     pub fn new_with_linear(
         device: &wgpu::Device,
         output_color_format: wgpu::TextureFormat,
         options: RendererOptions,
         linear_framebuffer: bool,
-        linear_white_scale: f32,
+        live_hdr: Arc<crate::LiveHdrState>,
     ) -> Self {
         profiling::function_scope!();
 
@@ -319,7 +326,7 @@ impl Renderer {
                 screen_size_in_points: [0.0, 0.0],
                 dithering: u32::from(options.dithering),
                 predictable_texture_filtering: u32::from(options.predictable_texture_filtering),
-                linear_white_scale,
+                linear_white_scale: live_hdr.white_scale(),
                 _padding: [0; 3],
             }]),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -515,7 +522,7 @@ impl Renderer {
             previous_uniform_buffer_content: UniformBuffer::zeroed(),
             uniform_bind_group,
             texture_bind_group_layout,
-            linear_white_scale,
+            live_hdr,
             texture_flag_buffers,
             textures: HashMap::default(),
             next_user_texture_id: 0,
@@ -1009,7 +1016,7 @@ impl Renderer {
             screen_size_in_points,
             dithering: u32::from(self.options.dithering),
             predictable_texture_filtering: u32::from(self.options.predictable_texture_filtering),
-            linear_white_scale: self.linear_white_scale,
+            linear_white_scale: self.live_hdr.white_scale(),
             _padding: [0; 3],
         };
         if uniform_buffer_content != self.previous_uniform_buffer_content {

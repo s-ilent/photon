@@ -8,6 +8,7 @@ use crate::{RendererOptions, capture::CaptureState};
 use core::num::NonZeroU32;
 use egui::{Context, ViewportId, ViewportIdMap, ViewportIdSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 struct SurfaceState {
     surface: wgpu::Surface<'static>,
@@ -30,6 +31,7 @@ pub struct Painter {
     options: RendererOptions,
     support_transparent_backbuffer: bool,
     screen_capture_state: Option<CaptureState>,
+    last_hdr_refresh: Instant,
 
     instance: wgpu::Instance,
     render_state: Option<RenderState>,
@@ -67,6 +69,7 @@ impl Painter {
             options,
             support_transparent_backbuffer,
             screen_capture_state: None,
+            last_hdr_refresh: Instant::now(),
 
             instance,
             render_state: None,
@@ -494,6 +497,45 @@ impl Painter {
     ///
     /// If `capture_data` isn't empty, a screenshot will be captured.
     #[expect(clippy::too_many_arguments)]
+    /// Re-queries the display's SDR white level and HDR headroom at a bounded
+    /// rate so the UI and image shaders follow runtime display changes.
+    fn refresh_display_state(&mut self, viewport_id: ViewportId) {
+        if viewport_id != ViewportId::ROOT
+            || self.last_hdr_refresh.elapsed() < Duration::from_millis(500)
+        {
+            return;
+        }
+        self.last_hdr_refresh = Instant::now();
+        let Some(render_state) = self.render_state.as_ref() else {
+            return;
+        };
+        let Some(surface_state) = self.surfaces.get(&viewport_id) else {
+            return;
+        };
+        let info = surface_state
+            .surface
+            .display_hdr_info(&render_state.adapter);
+        let sdr_white = info
+            .luminance
+            .and_then(|luminance| luminance.sdr_white_nits)
+            .filter(|nits| *nits >= 1.0)
+            .unwrap_or(203.0);
+        let headroom = info.tone_map_headroom().unwrap_or(1.0);
+        let restart_needed = !render_state.linear_framebuffer && headroom > 1.05;
+        log::debug!(
+            "HDR display refresh: sdr_white_nits={sdr_white:.2}, headroom={headroom:.3}"
+        );
+        if render_state
+            .live_hdr
+            .update(sdr_white, headroom, restart_needed)
+        {
+            log::info!(
+                "HDR display state: sdr_white_nits={sdr_white:.2}, headroom={headroom:.3}, \
+                 restart_needed={restart_needed}"
+            );
+        }
+    }
+
     pub fn paint_and_update_textures(
         &mut self,
         viewport_id: ViewportId,
@@ -543,6 +585,8 @@ impl Painter {
             log::error!("Failed to recreate surface for {viewport_id:?}: {err}");
             return vsync_sec;
         }
+
+        self.refresh_display_state(viewport_id);
 
         let Some(render_state) = self.render_state.as_mut() else {
             return vsync_sec;
@@ -689,7 +733,7 @@ impl Painter {
                 });
 
             let clear = if render_state.linear_framebuffer {
-                let scale = render_state.linear_white_scale;
+                let scale = render_state.linear_white_scale();
                 [
                     linear_from_srgb(clear_color[0]) * scale,
                     linear_from_srgb(clear_color[1]) * scale,

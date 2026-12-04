@@ -176,6 +176,16 @@ impl app::PhotonApp {
                     crate::ui::widgets::chip(ui, "HDR").on_hover_text(hdr_note);
                     ui.separator();
                 }
+                if self
+                    .render_state
+                    .as_ref()
+                    .is_some_and(|state| state.hdr_restart_needed())
+                {
+                    crate::ui::widgets::chip(ui, "Restart for HDR").on_hover_text(
+                        "The display switched to HDR after startup. Restart Photon to use the HDR surface.",
+                    );
+                    ui.separator();
+                }
                 if let Some(status) = &self.save_status
                     && std::time::Instant::now() < status.expires
                 {

@@ -492,8 +492,11 @@ test should cover it.
   `ExtendedSrgbLinear`; DX12 advertises the same pair. scRGB 1.0 is 80 nits,
   and the reported SDR white was 423 nits, so the SDR scale is 5.288. The HDR
   surface is presented opaque and the Mica backdrop is disabled while HDR is
-  active; the panels use their theme fills. `display_hdr_info` is read once at
-  startup, so SDR-white changes need a restart.
+  active; the panels use their theme fills. The painter re-queries
+  `display_hdr_info` at most twice a second while the linear surface is
+  active, so SDR-white and headroom changes update the UI and images live. The
+  surface format is still fixed at startup; an SDR surface that sees HDR turn
+  on flags a restart instead of changing format.
 - **Linux/Wayland**: `VK_EXT_swapchain_colorspace` plus compositor colour
   management. KWin and recent GNOME can do it. Whether the surface advertises
   `EXTENDED_SRGB_LINEAR_EXT` depends on driver and compositor. This is the least

@@ -192,6 +192,16 @@ impl eframe::App for app::PhotonApp {
         self.check_dir_watch();
         // Advance the displayed animation and schedule the next frame deadline.
         self.tick_animation(&ctx);
+        // The display's SDR white level and headroom can change while HDR is
+        // active; the painter refreshes them on paint, so keep one paint per
+        // second while the linear surface is in use.
+        if self
+            .render_state
+            .as_ref()
+            .is_some_and(|state| state.linear_framebuffer)
+        {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
         self.check_save_status(&ctx);
         self.check_image_info();
         self.check_cli_launch(&ctx);

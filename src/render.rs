@@ -2223,6 +2223,19 @@ fn main() {
         );
     }
 
+    #[test]
+    fn live_hdr_state_refreshes_scale_and_restart_flag() {
+        let live = egui_wgpu::LiveHdrState::new(203.0, 1.0, false);
+        assert!(!live.restart_needed());
+        assert!(live.update(423.0, 2.387, true));
+        assert!((live.sdr_white_nits() - 423.0).abs() < 0.01);
+        assert!((live.headroom() - 2.387).abs() < 0.001);
+        let expected = if cfg!(windows) { 423.0 / 80.0 } else { 1.0 };
+        assert!((live.white_scale() - expected).abs() < 0.001);
+        assert!(live.restart_needed());
+        assert!(!live.update(423.0, 2.387, true));
+    }
+
     /// `(mean, std_dev)` of the red channel, in 0..=255 units. The test
     /// patterns are greyscale, so red is the luma.
     fn grey_stats(pixels: &[u8]) -> (f64, f64) {
