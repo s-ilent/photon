@@ -457,7 +457,7 @@ fn load_jxr(path: &Path, allow_hdr: bool) -> Result<DecodedImage, DecodeError> {
             })
         } else {
             let mut bytes = Vec::with_capacity(rgba.len());
-            for px in rgba.chunks_exact(4) {
+            for px in rgba.as_chunks::<4>().0 {
                 for component in &px[..3] {
                     // scRGB 1.0 is 80 nits; bring it to the 203-nit SDR
                     // reference and apply the same Reinhard curve as the shader.
@@ -520,7 +520,7 @@ fn load_jxr_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeE
     };
 
     let mut max_value = 0.0f32;
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         for component in &px[..3] {
             let linear = if float {
                 *component
@@ -538,7 +538,7 @@ fn load_jxr_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeE
     };
 
     let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         let convert = |value: f32| {
             let linear = if float {
                 value
