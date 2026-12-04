@@ -754,6 +754,17 @@ fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
                         egui::DragValue::new(&mut batch.save_options.jpeg_quality).range(1..=100),
                     );
                 }
+                if batch.format == OutputFormat::Jxl {
+                    ui.separator();
+                    crate::ui::widgets::checkbox(
+                        ui,
+                        &mut batch.save_options.preserve_hdr,
+                        "Preserve HDR",
+                    )
+                    .on_hover_text(
+                        "Keep the float range when the operation chain is empty. Operations are RGBA8-only.",
+                    );
+                }
             });
             ui.end_row();
 

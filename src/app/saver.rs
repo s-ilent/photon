@@ -47,7 +47,7 @@ impl PhotonApp {
                 return;
             };
             match crate::image_loader::load_linear_f32(&path) {
-                Ok((rgb, width, height, peak)) => {
+                Ok((rgb, width, height, peak, _)) => {
                     self.save_dialog_and_encode_hdr(rgb, width, height, peak, suggested);
                 }
                 Err(e) => {
@@ -82,7 +82,7 @@ impl PhotonApp {
                 return;
             };
             match crate::image_loader::load_linear_f32(&path) {
-                Ok((rgb, width, height, peak)) => {
+                Ok((rgb, width, height, peak, _)) => {
                     let (cropped, crop_w, crop_h) = crate::app::clipboard::crop_rgb_f32(
                         &rgb,
                         width as usize,
@@ -447,7 +447,7 @@ fn encode_hdr_to_path(
 }
 
 #[cfg(feature = "jxl-encode")]
-fn encode_hdr_jxl_bytes(
+pub(crate) fn encode_hdr_jxl_bytes(
     rgb: &[f32],
     width: u32,
     height: u32,
@@ -791,7 +791,7 @@ mod tests {
         let file = tempfile::NamedTempFile::new().expect("temp file");
         std::fs::write(file.path(), &encoded).expect("write JXL");
 
-        let (decoded, width, height, peak) =
+        let (decoded, width, height, peak, _) =
             crate::image_loader::load_linear_f32(file.path()).expect("HDR decode");
         assert_eq!((width, height), (2, 2));
         assert!(peak >= 1000.0);

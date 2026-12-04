@@ -3,8 +3,9 @@
 //!
 //! This is deliberately the GPU-free core: it decodes through
 //! [`crate::image_loader::load_image`] (CPU), applies a chain of pure
-//! operations, and encodes with the `image` crate. There is no UI, no
-//! `PhotonApp`, and no wgpu here.
+//! operations, and encodes with the `image` crate. JPEG XL HDR output is the
+//! exception: a float source with no operations goes through the lossless PQ
+//! encoder instead. There is no UI, no `PhotonApp`, and no wgpu here.
 //!
 //! **[`run_batch`] fans the jobs out across CPU cores with `rayon`.**
 //!
@@ -41,6 +42,9 @@ pub(crate) struct SaveOptions {
     /// Carry the source's Exif/XMP/IPTC/ICC blocks into the output (Roadmap
     /// §9). JPEG and PNG only; see [`crate::app::metadata`].
     pub preserve_metadata: bool,
+    /// Keep an HDR source's float range when the target is JPEG XL and the
+    /// operation chain is empty. Without this, the batch clips through RGBA8.
+    pub preserve_hdr: bool,
 }
 
 impl Default for SaveOptions {
@@ -49,6 +53,7 @@ impl Default for SaveOptions {
             jpeg_quality: 90,
             png_compression: CompressionType::Default,
             preserve_metadata: true,
+            preserve_hdr: true,
         }
     }
 }
@@ -328,11 +333,41 @@ fn write_converted(job: &ConversionJob, options: &SaveOptions, target: &Path) ->
         None
     };
 
+    // HDR JXL with no pixel operations keeps the float range. Any operation
+    // would need a float counterpart, so it falls back to the RGBA8 path.
+    #[cfg(feature = "jxl-encode")]
+    if job.format == OutputFormat::Jxl
+        && job.operations.is_empty()
+        && options.preserve_hdr
+        && let Ok((rgb, width, height, peak, true)) =
+            crate::image_loader::load_linear_f32(&job.source)
+    {
+        if let Err(e) = std::fs::create_dir_all(&job.target_dir) {
+            return FileStatus::Failed(format!(
+                "failed to create {}: {}",
+                job.target_dir.display(),
+                e
+            ));
+        }
+        return match crate::app::saver::encode_hdr_jxl_bytes(
+            &rgb,
+            width,
+            height,
+            peak,
+            metadata.as_ref(),
+        ) {
+            Ok(encoded) => match std::fs::write(target, encoded) {
+                Ok(()) => FileStatus::Success,
+                Err(e) => FileStatus::Failed(format!("failed to write {}: {}", target.display(), e)),
+            },
+            Err(e) => FileStatus::Failed(e),
+        };
+    }
+
     let decoded = match load_image(&job.source) {
         Ok(decoded) => decoded,
         Err(e) => return FileStatus::Failed(e.to_string()),
     };
-
     // Batch conversion is single-image: an animated source flattens to its
     // first frame, matching the first-frame-only decode options.
     let Some(layer) = decoded
@@ -1511,5 +1546,37 @@ mod tests {
             FileStatus::Success
         );
         assert!(probe(&target).expect("probe saved").metadata.is_empty());
+    }
+
+    #[cfg(feature = "jxl-encode")]
+    #[test]
+    fn hdr_batch_preserves_the_float_range_for_jxl_without_operations() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = dir.path().join("capture.jxr");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_scrgb.jxr"),
+            &source,
+        )
+        .expect("copy fixture");
+        let target_dir = dir.path().join("out");
+        let job = ConversionJob {
+            source,
+            target_dir: target_dir.clone(),
+            format: OutputFormat::Jxl,
+            operations: Vec::new(),
+        };
+
+        assert_eq!(
+            convert_file(&job, OverwritePolicy::Overwrite, &SaveOptions::default()),
+            FileStatus::Success
+        );
+        let target = target_dir.join("capture.jxl");
+        let decoded = crate::image_loader::load_image_for_viewer(
+            &target,
+            crate::image_loader::DecodeOptions::cpu(),
+        )
+        .expect("HDR batch output should decode");
+        assert_eq!(decoded.format, crate::image_loader::DecodedFormat::Float16);
+        assert_eq!(decoded.color_space, crate::image_loader::ColorSpace::Pq);
     }
 }

@@ -500,7 +500,9 @@ fn load_jxr(path: &Path, allow_hdr: bool) -> Result<DecodedImage, DecodeError> {
 }
 
 /// JPEG XR HDR save source: linear BT.2020 RGB normalised to `peak_nits`.
-fn load_jxr_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeError> {
+fn load_jxr_linear_f32(
+    path: &Path,
+) -> Result<(Vec<f32>, u32, u32, f32, bool), DecodeError> {
     let bytes = std::fs::read(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
     let view = jxr::JxrView::parse(&bytes)
         .map_err(|e| DecodeError::UnsupportedFormat(e.to_string()))?;
@@ -553,7 +555,7 @@ fn load_jxr_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeE
             convert(px[2]),
         ]));
     }
-    Ok((rgb, width, height, peak))
+    Ok((rgb, width, height, peak, float))
 }
 
 
@@ -564,7 +566,9 @@ fn load_jxr_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeE
 /// EXR/HDR/float-DDS sources are linear BT.709 at 203 nits white and are
 /// matrix-converted and rescaled. Values above the chosen peak do not occur
 /// because the peak is derived from the content.
-pub fn load_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeError> {
+pub fn load_linear_f32(
+    path: &Path,
+) -> Result<(Vec<f32>, u32, u32, f32, bool), DecodeError> {
     if is_jxl(path) {
         return load_jxl_linear_f32(path);
     }
@@ -605,10 +609,12 @@ pub fn load_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeE
         let converted = bt709_to_bt2020([px[0] * scale, px[1] * scale, px[2] * scale]);
         rgb.extend_from_slice(&converted);
     }
-    Ok((rgb, width, height, peak))
+    Ok((rgb, width, height, peak, !srgb))
 }
 
-fn load_jxl_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeError> {
+fn load_jxl_linear_f32(
+    path: &Path,
+) -> Result<(Vec<f32>, u32, u32, f32, bool), DecodeError> {
     let file = std::fs::File::open(path).map_err(|e| DecodeError::FileNotFound(e.to_string()))?;
     let mut image = jxl_oxide::JxlImage::builder()
         .alloc_tracker(jxl_oxide::AllocTracker::with_limit(1usize << 31))
@@ -691,10 +697,12 @@ fn load_jxl_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeE
         };
         rgb.extend_from_slice(&converted);
     }
-    Ok((rgb, width, height, peak))
+    Ok((rgb, width, height, peak, pq || scrgb))
 }
 
-fn load_dds_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeError> {
+fn load_dds_linear_f32(
+    path: &Path,
+) -> Result<(Vec<f32>, u32, u32, f32, bool), DecodeError> {
     let decoded = load_dds(path, DecodeOptions::cpu())?;
     if decoded.format != DecodedFormat::Float16 {
         return Err(DecodeError::UnsupportedFormat(
@@ -725,7 +733,7 @@ fn load_dds_linear_f32(path: &Path) -> Result<(Vec<f32>, u32, u32, f32), DecodeE
         let converted = bt709_to_bt2020([px[0] * scale, px[1] * scale, px[2] * scale]);
         rgb.extend_from_slice(&converted);
     }
-    Ok((rgb, width, height, peak))
+    Ok((rgb, width, height, peak, true))
 }
 
 /// ST 2084 EOTF, 0..1 PQ code -> 0..1 where 1.0 is 10,000 nits.
@@ -1763,7 +1771,7 @@ mod tests {
             decoded.frames[0].layers[0].len()
         );
 
-        let (rgb, w, h, peak) = load_linear_f32(std::path::Path::new(&path))
+        let (rgb, w, h, peak, _) = load_linear_f32(std::path::Path::new(&path))
             .expect("Photon linear f32");
         println!(
             "photon linear: {w}x{h} peak={peak} first={:?}",
