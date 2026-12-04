@@ -452,8 +452,9 @@ the escalation path if a picked crate needs a fix upstream lacks.
   Reinhard, ACES or Hable from Settings → HDR. The HDR target keeps the
   soft-clip path.
 - 2026-12-05: **HDR batch output**: batch conversion to JPEG XL keeps a float
-  source's range through the lossless PQ encoder when the operation chain is
-  empty. The checkbox is `Preserve HDR`; operations remain RGBA8-only.
+  source's range through the lossless PQ encoder. The operation chain runs on
+  the f32 buffer, including crop, rotate, flip, resize, grayscale, negative and
+  convolution. The checkbox is `Preserve HDR`.
 - 2026-12-05: **HDR selections and HLG coverage**: Save Selection As crops
   the linear f32 source and encodes PQ JXL instead of clipping through RGBA8.
   An HLG JXL fixture now covers the HLG-to-PQ request path.

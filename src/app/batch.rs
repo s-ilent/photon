@@ -4,8 +4,9 @@
 //! This is deliberately the GPU-free core: it decodes through
 //! [`crate::image_loader::load_image`] (CPU), applies a chain of pure
 //! operations, and encodes with the `image` crate. JPEG XL HDR output is the
-//! exception: a float source with no operations goes through the lossless PQ
-//! encoder instead. There is no UI, no `PhotonApp`, and no wgpu here.
+//! exception: a float source goes through the lossless PQ encoder with the
+//! chain applied to the f32 buffer. There is no UI, no `PhotonApp`, and no wgpu
+//! here.
 //!
 //! **[`run_batch`] fans the jobs out across CPU cores with `rayon`.**
 //!
@@ -42,8 +43,9 @@ pub(crate) struct SaveOptions {
     /// Carry the source's Exif/XMP/IPTC/ICC blocks into the output (Roadmap
     /// §9). JPEG and PNG only; see [`crate::app::metadata`].
     pub preserve_metadata: bool,
-    /// Keep an HDR source's float range when the target is JPEG XL and the
-    /// operation chain is empty. Without this, the batch clips through RGBA8.
+    /// Keep an HDR source's float range when the target is JPEG XL. The
+    /// operation chain runs on the float buffer. Without this, the batch clips
+    /// through RGBA8.
     pub preserve_hdr: bool,
 }
 
@@ -333,11 +335,10 @@ fn write_converted(job: &ConversionJob, options: &SaveOptions, target: &Path) ->
         None
     };
 
-    // HDR JXL with no pixel operations keeps the float range. Any operation
-    // would need a float counterpart, so it falls back to the RGBA8 path.
+    // HDR JXL keeps the float range. The operation chain runs on the f32
+    // buffer; only an HDR source takes this route.
     #[cfg(feature = "jxl-encode")]
     if job.format == OutputFormat::Jxl
-        && job.operations.is_empty()
         && options.preserve_hdr
         && let Ok((rgb, width, height, peak, true)) =
             crate::image_loader::load_linear_f32(&job.source)
@@ -349,6 +350,8 @@ fn write_converted(job: &ConversionJob, options: &SaveOptions, target: &Path) ->
                 e
             ));
         }
+        let (rgb, width, height) =
+            image_op::apply_rgb_f32(rgb, width, height, &job.operations);
         return match crate::app::saver::encode_hdr_jxl_bytes(
             &rgb,
             width,
@@ -1577,6 +1580,42 @@ mod tests {
         )
         .expect("HDR batch output should decode");
         assert_eq!(decoded.format, crate::image_loader::DecodedFormat::Float16);
+        assert_eq!(decoded.color_space, crate::image_loader::ColorSpace::Pq);
+    }
+
+    #[cfg(feature = "jxl-encode")]
+    #[test]
+    fn hdr_batch_applies_crop_on_the_float_buffer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = dir.path().join("capture.jxr");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_scrgb.jxr"),
+            &source,
+        )
+        .expect("copy fixture");
+        let target_dir = dir.path().join("out");
+        let job = ConversionJob {
+            source,
+            target_dir: target_dir.clone(),
+            format: OutputFormat::Jxl,
+            operations: vec![ImageOp::Crop {
+                left: 1,
+                top: 1,
+                right: 1,
+                bottom: 1,
+            }],
+        };
+
+        assert_eq!(
+            convert_file(&job, OverwritePolicy::Overwrite, &SaveOptions::default()),
+            FileStatus::Success
+        );
+        let decoded = crate::image_loader::load_image_for_viewer(
+            &target_dir.join("capture.jxl"),
+            crate::image_loader::DecodeOptions::cpu(),
+        )
+        .expect("cropped HDR batch output should decode");
+        assert_eq!((decoded.width, decoded.height), (2, 2));
         assert_eq!(decoded.color_space, crate::image_loader::ColorSpace::Pq);
     }
 }

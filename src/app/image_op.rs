@@ -438,6 +438,181 @@ fn into_image(img: Rgba) -> RgbaImage {
         .expect("RGBA buffer length was validated against the dimensions")
 }
 
+/// Apply the operation chain to a linear f32 RGB buffer (three channels,
+/// normalised to a common peak). Values are clamped to 0..1 so the encoder's
+/// peak stays valid through resampling and convolution.
+pub(crate) fn apply_rgb_f32(
+    rgb: Vec<f32>,
+    width: u32,
+    height: u32,
+    ops: &[ImageOp],
+) -> (Vec<f32>, u32, u32) {
+    if rgb.len() != width as usize * height as usize * 3 {
+        return (rgb, width, height);
+    }
+    let (mut rgb, mut w, mut h) = (rgb, width, height);
+    for op in ops {
+        let (next, nw, nh) = apply_rgb_one_f32(rgb, w, h, op);
+        rgb = next;
+        w = nw;
+        h = nh;
+    }
+    (rgb, w, h)
+}
+
+fn apply_rgb_one_f32(
+    rgb: Vec<f32>,
+    width: u32,
+    height: u32,
+    op: &ImageOp,
+) -> (Vec<f32>, u32, u32) {
+    let (w, h) = (width as usize, height as usize);
+    match op {
+        ImageOp::RotateLeft | ImageOp::RotateRight => {
+            let clockwise = matches!(op, ImageOp::RotateRight);
+            let mut out = vec![0.0f32; rgb.len()];
+            for y in 0..h {
+                for x in 0..w {
+                    let (dx, dy) = if clockwise {
+                        (h - 1 - y, x)
+                    } else {
+                        (y, w - 1 - x)
+                    };
+                    let src = (y * w + x) * 3;
+                    let dst = (dy * h + dx) * 3;
+                    out[dst..dst + 3].copy_from_slice(&rgb[src..src + 3]);
+                }
+            }
+            (out, height, width)
+        }
+        ImageOp::Rotate180 => {
+            let mut out = vec![0.0f32; rgb.len()];
+            for y in 0..h {
+                for x in 0..w {
+                    let src = (y * w + x) * 3;
+                    let dst = ((h - 1 - y) * w + (w - 1 - x)) * 3;
+                    out[dst..dst + 3].copy_from_slice(&rgb[src..src + 3]);
+                }
+            }
+            (out, width, height)
+        }
+        ImageOp::FlipHorizontal => {
+            let mut out = vec![0.0f32; rgb.len()];
+            for y in 0..h {
+                for x in 0..w {
+                    let src = (y * w + x) * 3;
+                    let dst = (y * w + (w - 1 - x)) * 3;
+                    out[dst..dst + 3].copy_from_slice(&rgb[src..src + 3]);
+                }
+            }
+            (out, width, height)
+        }
+        ImageOp::FlipVertical => {
+            let mut out = vec![0.0f32; rgb.len()];
+            for y in 0..h {
+                for x in 0..w {
+                    let src = (y * w + x) * 3;
+                    let dst = ((h - 1 - y) * w + x) * 3;
+                    out[dst..dst + 3].copy_from_slice(&rgb[src..src + 3]);
+                }
+            }
+            (out, width, height)
+        }
+        ImageOp::Grayscale => {
+            let mut out = Vec::with_capacity(rgb.len());
+            for px in rgb.as_chunks::<3>().0 {
+                let luma = (77.0 * px[0] + 150.0 * px[1] + 29.0 * px[2]) / 256.0;
+                out.extend_from_slice(&[luma, luma, luma]);
+            }
+            (out, width, height)
+        }
+        ImageOp::Negative => {
+            let out = rgb.into_iter().map(|value| 1.0 - value).collect();
+            (out, width, height)
+        }
+        ImageOp::Resize {
+            width,
+            height,
+            filter,
+        } => match target_dimensions(w as u32, h as u32, *width, *height) {
+            Some((tw, th)) => {
+                let src = ::image::ImageBuffer::<::image::Rgb<f32>, Vec<f32>>::from_raw(
+                    w as u32, h as u32, rgb,
+                )
+                .expect("RGB buffer length was validated against the dimensions");
+                let out = imageops::resize(&src, tw, th, filter.to_filter_type());
+                (out.into_raw(), tw, th)
+            }
+            None => (rgb, w as u32, h as u32),
+        },
+        ImageOp::Filter(kind) => {
+            let (kernel, k, divisor, bias) = kind.parameters();
+            let out = convolve_rgb_f32(&rgb, w, h, kernel, k, divisor, bias / 255.0);
+            (out, width, height)
+        }
+        ImageOp::Crop {
+            left,
+            top,
+            right,
+            bottom,
+        } => {
+            let left = (*left as usize).min(w);
+            let top = (*top as usize).min(h);
+            let crop_w = w.saturating_sub(left).saturating_sub(*right as usize);
+            let crop_h = h.saturating_sub(top).saturating_sub(*bottom as usize);
+            if crop_w == 0 || crop_h == 0 {
+                return (rgb, width, height);
+            }
+            let mut out = Vec::with_capacity(crop_w * crop_h * 3);
+            for y in top..top + crop_h {
+                let start = (y * w + left) * 3;
+                out.extend_from_slice(&rgb[start..start + crop_w * 3]);
+            }
+            (out, crop_w as u32, crop_h as u32)
+        }
+    }
+}
+
+fn convolve_rgb_f32(
+    src: &[f32],
+    width: usize,
+    height: usize,
+    kernel: &[f32],
+    k: usize,
+    divisor: f32,
+    bias: f32,
+) -> Vec<f32> {
+    debug_assert_eq!(kernel.len(), k * k, "kernel must be k×k");
+    let mut out = vec![0.0f32; src.len()];
+    if width == 0 || height == 0 {
+        return out;
+    }
+    let divisor = if divisor == 0.0 { 1.0 } else { divisor };
+    let half = (k / 2) as i64;
+    let (wi, hi) = (width as i64, height as i64);
+    for y in 0..hi {
+        for x in 0..wi {
+            let mut acc = [0.0f32; 3];
+            for ky in 0..k as i64 {
+                for kx in 0..k as i64 {
+                    let sx = (x + kx - half).clamp(0, wi - 1) as usize;
+                    let sy = (y + ky - half).clamp(0, hi - 1) as usize;
+                    let idx = (sy * width + sx) * 3;
+                    let weight = kernel[(ky * k as i64 + kx) as usize];
+                    for c in 0..3 {
+                        acc[c] += src[idx + c] * weight;
+                    }
+                }
+            }
+            let dst = (y as usize * width + x as usize) * 3;
+            for c in 0..3 {
+                out[dst + c] = (acc[c] / divisor + bias).clamp(0.0, 1.0);
+            }
+        }
+    }
+    out
+}
+
 /// Apply a `k`×`k` row-major `kernel` to `src`. Sample coordinates are clamped
 /// into the image bounds (edge pixels repeat outward; nothing wraps). Each RGB
 /// channel becomes `clamp(sum(weight·sample) / divisor + bias, 0, 255)`; the
@@ -945,5 +1120,66 @@ mod tests {
             Ok(vec![]),
             "an empty recipe is an empty chain"
         );
+    }
+
+    #[test]
+    fn apply_rgb_f32_rotates_and_crops() {
+        let src = vec![
+            1.0, 0.0, 0.0, // red
+            0.0, 1.0, 0.0, // green
+            0.0, 0.0, 1.0, // blue
+            1.0, 1.0, 1.0, // white
+        ];
+        let (out, w, h) = apply_rgb_f32(src.clone(), 2, 2, &[ImageOp::RotateRight]);
+        assert_eq!((w, h), (2, 2));
+        let pixels = out.as_chunks::<3>().0;
+        assert_eq!(pixels[0], [0.0, 0.0, 1.0], "blue lands top-left");
+        assert_eq!(pixels[1], [1.0, 0.0, 0.0], "red lands top-right");
+        assert_eq!(pixels[2], [1.0, 1.0, 1.0], "white lands bottom-left");
+        assert_eq!(pixels[3], [0.0, 1.0, 0.0], "green lands bottom-right");
+
+        let (out, w, h) = apply_rgb_f32(src, 2, 2, &[ImageOp::RotateLeft]);
+        assert_eq!((w, h), (2, 2));
+        let pixels = out.as_chunks::<3>().0;
+        assert_eq!(pixels[0], [0.0, 1.0, 0.0], "green lands top-left");
+        assert_eq!(pixels[1], [1.0, 1.0, 1.0], "white lands top-right");
+        assert_eq!(pixels[2], [1.0, 0.0, 0.0], "red lands bottom-left");
+        assert_eq!(pixels[3], [0.0, 0.0, 1.0], "blue lands bottom-right");
+
+        let (out, w, h) = apply_rgb_f32(
+            vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            2,
+            1,
+            &[ImageOp::Crop {
+                left: 1,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            }],
+        );
+        assert_eq!((w, h), (1, 1));
+        assert_eq!(out, vec![0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn apply_rgb_f32_grayscale_negative_and_resize() {
+        let (out, _, _) = apply_rgb_f32(vec![1.0, 0.0, 0.0], 1, 1, &[ImageOp::Grayscale]);
+        assert!((out[0] - 77.0 / 256.0).abs() < 1e-5);
+
+        let (out, _, _) = apply_rgb_f32(vec![1.0, 0.0, 0.25], 1, 1, &[ImageOp::Negative]);
+        assert_eq!(out, vec![0.0, 1.0, 0.75]);
+
+        let (out, w, h) = apply_rgb_f32(
+            vec![0.25; 2 * 2 * 3],
+            2,
+            2,
+            &[ImageOp::Resize {
+                width: Some(1),
+                height: Some(1),
+                filter: ResampleFilter::Nearest,
+            }],
+        );
+        assert_eq!((w, h), (1, 1));
+        assert_eq!(out.len(), 3);
     }
 }

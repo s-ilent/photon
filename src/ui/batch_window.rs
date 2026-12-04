@@ -762,7 +762,7 @@ fn output_section(ui: &mut egui::Ui, batch: &mut BatchState) {
                         "Preserve HDR",
                     )
                     .on_hover_text(
-                        "Keep the float range when the operation chain is empty. Operations are RGBA8-only.",
+                        "Keep the float range for JPEG XL. The operation chain runs on the float buffer.",
                     );
                 }
             });
