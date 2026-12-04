@@ -448,6 +448,9 @@ the escalation path if a picked crate needs a fix upstream lacks.
   Committed fixtures cover SDR and float scRGB. Limits: unsigned HDR10/PQ JXR
   is treated as SDR, the ICC profile is not applied to the canvas, and there is
   no JXR encoder.
+- 2026-12-05: **Tone-map selector**: float sources rendered to SDR can use
+  Reinhard, ACES or Hable from Settings → HDR. The HDR target keeps the
+  soft-clip path.
 - 2026-12-05: **HDR batch output**: batch conversion to JPEG XL keeps a float
   source's range through the lossless PQ encoder when the operation chain is
   empty. The checkbox is `Preserve HDR`; operations remain RGBA8-only.

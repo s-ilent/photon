@@ -580,6 +580,27 @@ impl app::PhotonApp {
                     });
                 },
             );
+            crate::ui::widgets::settings_separator(ui);
+            crate::ui::widgets::setting_row(
+                ui,
+                "Tone map",
+                Some("Applied to float sources when HDR output is off."),
+                crate::ui::metrics::CONTROL_COLUMN_WIDE,
+                |ui| {
+                    let mut tonemap = self.settings.tonemap;
+                    fluent_combo_box("tonemap", tonemap.label()).show_ui(ui, |ui| {
+                        for candidate in crate::app::Tonemap::ALL {
+                            crate::ui::widgets::combo_row(
+                                ui,
+                                &mut tonemap,
+                                candidate,
+                                candidate.label(),
+                            );
+                        }
+                    });
+                    self.settings.tonemap = tonemap;
+                },
+            );
         });
     }
 

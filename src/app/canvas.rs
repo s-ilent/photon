@@ -165,6 +165,7 @@ impl PhotonApp {
                 image_headroom,
                 image_white_scale,
                 image_scrgb,
+                self.settings.tonemap as u8 as f32,
             );
             painter.add(egui_wgpu::Callback::new_paint_callback(rect, callback));
         }

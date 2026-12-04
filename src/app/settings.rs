@@ -72,6 +72,29 @@ impl HdrMode {
     pub const ALL: [HdrMode; 3] = [HdrMode::Auto, HdrMode::On, HdrMode::Off];
 }
 
+/// Curve used when a float source is tonemapped to SDR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum Tonemap {
+    #[default]
+    Reinhard = 0,
+    Aces = 1,
+    Hable = 2,
+}
+
+impl Tonemap {
+    pub fn label(self) -> &'static str {
+        match self {
+            Tonemap::Reinhard => "Reinhard",
+            Tonemap::Aces => "ACES",
+            Tonemap::Hable => "Hable",
+        }
+    }
+
+    pub const ALL: [Tonemap; 3] = [Tonemap::Reinhard, Tonemap::Aces, Tonemap::Hable];
+}
+
 /// The colour family. Each family has a light and a dark variant; the
 /// appearance setting picks which one is used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -213,6 +236,8 @@ pub struct AppSettings {
     /// reported headroom; `On`/`Off` force it. Applied at startup, so a change
     /// needs a restart. Default `Auto`.
     pub hdr_mode: HdrMode,
+    /// Curve applied to float sources when rendering to SDR.
+    pub tonemap: Tonemap,
     /// Pre-`hdr_mode` config field (`hdr_output: bool`). Read for migration
     /// and consumed by `config::parse_config`; never written back.
     #[serde(
@@ -322,6 +347,7 @@ impl Default for AppSettings {
             lock_zoom: false,
             exposure: 0.0,
             hdr_mode: HdrMode::Auto,
+            tonemap: Tonemap::default(),
             legacy_hdr_output: None,
             apply_icc: true,
             alpha_opaque: false,

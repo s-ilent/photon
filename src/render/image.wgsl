@@ -24,6 +24,10 @@ struct Globals {
     hdr_headroom: f32,   // highlight headroom above SDR white
     linear_white_scale: f32, // SDR-white-relative -> scRGB surface units
     scrgb_source: f32,   // > 0.5 = linear scRGB (1.0 = 80 nits)
+    tonemap_mode: f32,   // 0 Reinhard, 1 ACES, 2 Hable
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 };
 
 @group(0) @binding(0) var tex: texture_2d<f32>;
@@ -128,6 +132,38 @@ fn soft_clip(rgb: vec3<f32>, headroom: f32) -> vec3<f32> {
     let over = max(rgb - vec3<f32>(knee), vec3<f32>(0.0));
     let span = max(headroom - knee, 1e-4);
     return min(rgb, vec3<f32>(knee)) + over / (vec3<f32>(1.0) + over / vec3<f32>(span));
+}
+
+fn hable_partial(x: vec3<f32>) -> vec3<f32> {
+    let a = 0.15;
+    let b = 0.50;
+    let c = 0.10;
+    let d = 0.20;
+    let e = 0.02;
+    let f = 0.30;
+    return (x * (a * x + c * b) + d * e) / (x * (a * x + b) + d * f);
+}
+
+// SDR display curve for float sources. The HDR target does not use this.
+fn tonemap_curve(rgb: vec3<f32>) -> vec3<f32> {
+    let mode = u32(globals.tonemap_mode + 0.5);
+    if (mode == 1u) {
+        let a = 2.51;
+        let b = 0.03;
+        let c = 2.43;
+        let d = 0.59;
+        let e = 0.14;
+        return clamp(
+            (rgb * (a * rgb + b)) / (rgb * (c * rgb + d) + e),
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
+    }
+    if (mode == 2u) {
+        let white = hable_partial(vec3<f32>(11.2));
+        return clamp(hable_partial(rgb) / white, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    return rgb / (vec3<f32>(1.0) + rgb);
 }
 
 // One tap, converted to linear light. sRGB bytes are de-gamma'd because the
@@ -252,17 +288,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var rgb: vec3<f32>;
     if (globals.pq_source > 0.5) {
         let scaled = max(linear, vec3<f32>(0.0)) * exp2(globals.exposure);
-        rgb = scaled / (vec3<f32>(1.0) + scaled);
+        rgb = tonemap_curve(scaled);
         rgb = gamma_from_linear_rgb(rgb);
     } else if (globals.hdr_source > 0.5) {
         var scaled = max(sampled.rgb, vec3<f32>(0.0));
         if (globals.scrgb_source > 0.5) {
             // scRGB 1.0 is 80 nits; bring it to the 203-nit SDR reference
-            // before the Reinhard curve.
+            // before the tonemap curve.
             scaled = scaled * vec3<f32>(203.0 / 80.0);
         }
         scaled = scaled * exp2(globals.exposure);
-        rgb = scaled / (vec3<f32>(1.0) + scaled);
+        rgb = tonemap_curve(scaled);
         rgb = gamma_from_linear_rgb(rgb);
     } else if (globals.linear_source > 0.5) {
         rgb = gamma_from_linear_rgb(sampled.rgb);

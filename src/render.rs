@@ -53,6 +53,10 @@ struct Globals {
     linear_white_scale: f32,
     /// 1.0 when the source is linear scRGB (1.0 = 80 nits).
     scrgb_source: f32,
+    /// SDR tonemap curve: 0 Reinhard, 1 ACES, 2 Hable.
+    tonemap_mode: f32,
+    /// Pads the uniform to its 16-byte WGSL size.
+    _pad: [f32; 3],
 }
 
 /// Shared GPU state: pipeline and bind group layouts. Built once at startup
@@ -774,6 +778,8 @@ pub(crate) struct DrawImageCallback {
     pub(crate) linear_white_scale: f32,
     /// True when the source is linear scRGB (1.0 = 80 nits).
     pub(crate) scrgb_source: bool,
+    /// SDR tonemap curve: 0 Reinhard, 1 ACES, 2 Hable.
+    pub(crate) tonemap_mode: f32,
     uniform_slot: Mutex<Option<wgpu::BindGroup>>,
 }
 
@@ -794,6 +800,7 @@ impl DrawImageCallback {
         hdr_headroom: f32,
         linear_white_scale: f32,
         scrgb_source: bool,
+        tonemap_mode: f32,
     ) -> Self {
         Self {
             image,
@@ -810,6 +817,7 @@ impl DrawImageCallback {
             hdr_headroom,
             linear_white_scale,
             scrgb_source,
+            tonemap_mode,
             uniform_slot: Mutex::new(None),
         }
     }
@@ -861,6 +869,8 @@ impl egui_wgpu::CallbackTrait for DrawImageCallback {
             hdr_headroom: self.hdr_headroom,
             linear_white_scale: self.linear_white_scale,
             scrgb_source: self.scrgb_source as u8 as f32,
+            tonemap_mode: self.tonemap_mode,
+            _pad: [0.0; 3],
         };
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("photon_frame_globals"),
@@ -959,7 +969,7 @@ mod tests {
 
     #[test]
     fn globals_layout_has_no_implicit_padding() {
-        assert_eq!(std::mem::size_of::<Globals>(), 96);
+        assert_eq!(std::mem::size_of::<Globals>(), 112);
         assert_eq!(std::mem::offset_of!(Globals, supersample), 24);
         assert_eq!(std::mem::offset_of!(Globals, tap_k), 28);
         assert_eq!(std::mem::offset_of!(Globals, tint), 32);
@@ -975,6 +985,7 @@ mod tests {
         assert_eq!(std::mem::offset_of!(Globals, hdr_headroom), 84);
         assert_eq!(std::mem::offset_of!(Globals, linear_white_scale), 88);
         assert_eq!(std::mem::offset_of!(Globals, scrgb_source), 92);
+        assert_eq!(std::mem::offset_of!(Globals, tonemap_mode), 96);
         let g = Globals {
             viewport_px: [1.0, 2.0],
             viewport_size_px: [3.0, 4.0],
@@ -994,8 +1005,10 @@ mod tests {
             hdr_headroom: 1.0,
             linear_white_scale: 1.0,
             scrgb_source: 0.0,
+            tonemap_mode: 0.0,
+            _pad: [0.0; 3],
         };
-        assert_eq!(bytemuck::bytes_of(&g).len(), 96);
+        assert_eq!(bytemuck::bytes_of(&g).len(), 112);
     }
 
     #[test]
@@ -1117,6 +1130,8 @@ mod gpu_tests {
         linear_white_scale: f32,
         /// The source is linear scRGB (1.0 = 80 nits).
         scrgb_source: bool,
+        /// SDR tonemap curve: 0 Reinhard, 1 ACES, 2 Hable.
+        tonemap_mode: f32,
     }
 
     impl Default for DrawParams {
@@ -1135,6 +1150,7 @@ mod gpu_tests {
                 hdr_headroom: 1.0,
                 linear_white_scale: 1.0,
                 scrgb_source: false,
+                tonemap_mode: 0.0,
             }
         }
     }
@@ -1197,6 +1213,8 @@ mod gpu_tests {
             hdr_headroom: params.hdr_headroom,
             linear_white_scale: params.linear_white_scale,
             scrgb_source: params.scrgb_source as u8 as f32,
+            tonemap_mode: params.tonemap_mode,
+            _pad: [0.0; 3],
         };
         let globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("photon_gpu_test_globals"),
@@ -2234,6 +2252,66 @@ fn main() {
         assert!((live.white_scale() - expected).abs() < 0.001);
         assert!(live.restart_needed());
         assert!(!live.update(423.0, 2.387, true));
+    }
+
+    #[test]
+    fn tonemap_modes_differ_on_the_sdr_path() {
+        let Some((_guard, device, queue)) = headless_device() else {
+            eprintln!("no GPU adapter; skipping tonemap_modes_differ_on_the_sdr_path");
+            return;
+        };
+        use crate::image_loader::{ColorSpace, DecodedFormat};
+
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let state = ImageRendererState::new(&device, format);
+        let mut rgba = Vec::new();
+        for _ in 0..16 {
+            for c in [0.5f32, 0.5, 0.5, 1.0] {
+                rgba.extend_from_slice(&half::f16::from_f32(c).to_le_bytes());
+            }
+        }
+        let ctx = RenderContext {
+            device: &device,
+            queue: &queue,
+            tile_layout: &state.tile_layout,
+            max_dim: 64,
+        };
+        let image = build_render_image(
+            &ctx,
+            &[still_frame(vec![rgba])],
+            RenderImageSpec {
+                width: 4,
+                height: 4,
+                is_cubemap: false,
+                animation: None,
+                format: DecodedFormat::Float16,
+                color_space: ColorSpace::Linear,
+                icc_lut: None,
+            },
+        );
+        let draw = |mode: f32| {
+            draw_offscreen(
+                &device,
+                &queue,
+                &state,
+                &image,
+                DrawParams {
+                    tonemap_mode: mode,
+                    ..Default::default()
+                },
+            )[0]
+        };
+        let reinhard = draw(0.0);
+        let aces = draw(1.0);
+        let hable = draw(2.0);
+        assert!(
+            (reinhard as i32 - aces as i32).abs() > 4,
+            "Reinhard {reinhard} and ACES {aces} should differ"
+        );
+        assert!(
+            (reinhard as i32 - hable as i32).abs() > 4,
+            "Reinhard {reinhard} and Hable {hable} should differ"
+        );
     }
 
     /// `(mean, std_dev)` of the red channel, in 0..=255 units. The test

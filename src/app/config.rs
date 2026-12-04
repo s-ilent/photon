@@ -184,6 +184,7 @@ mod tests {
             lock_zoom: true,
             exposure: -1.5,
             hdr_mode: crate::app::HdrMode::On,
+            tonemap: crate::app::Tonemap::Aces,
             legacy_hdr_output: None,
             apply_icc: false,
             animate_images: false,

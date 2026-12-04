@@ -470,11 +470,11 @@ test should cover it.
 
 ### 5.4 UI and settings
 
-- `Settings -> View`: "HDR output" (Off / Auto / On), "SDR white (nits)" when the
-  display reports none, and a tone-mapping choice (Clip / Reinhard / ACES). The
-  roadmap already wants a tonemap selector, so this overlaps.
-- The info bar's existing `HDR` chip gains the actual peak, for example
-  `HDR PQ 1000 nits`, when the source carries it.
+- `Settings -> View`: "HDR output" (Off / Auto / On) and "Tone map"
+  (Reinhard / ACES / Hable) are implemented. A manual SDR-white nits field
+  remains open; the display value is read live. The info bar's existing `HDR`
+  chip gains the actual peak, for example `HDR PQ 1000 nits`, when the source
+  carries it.
 - Exposure semantics do not change. It stays an EV offset applied before the
   display transform.
 - Toggle lifetime: changing surface format means recreating the renderer and all
