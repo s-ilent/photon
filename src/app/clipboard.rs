@@ -46,6 +46,46 @@ pub(crate) fn crop_rgba(
     (cropped, w, h)
 }
 
+/// Crop a linear f32 RGB buffer to the given image-space rect, clamped to
+/// image bounds. Returns `(cropped_rgb, width, height)`. If the rect is
+/// empty/non-positive, or the buffer length disagrees with the dimensions,
+/// returns the full buffer unchanged.
+///
+/// Pure function; safe to unit-test.
+pub(crate) fn crop_rgb_f32(
+    rgb: &[f32],
+    width: usize,
+    height: usize,
+    rect: egui::Rect,
+) -> (Vec<f32>, usize, usize) {
+    if rgb.len() != width * height * 3 {
+        return (rgb.to_vec(), width, height);
+    }
+
+    let crop_x = rect.min.x.max(0.0) as usize;
+    let crop_y = rect.min.y.max(0.0) as usize;
+    let crop_w = rect.width() as usize;
+    let crop_h = rect.height() as usize;
+
+    let x = crop_x.min(width);
+    let y = crop_y.min(height);
+    let w = crop_w.min(width.saturating_sub(x));
+    let h = crop_h.min(height.saturating_sub(y));
+
+    if w == 0 || h == 0 {
+        return (rgb.to_vec(), width, height);
+    }
+
+    let mut cropped = Vec::with_capacity(w * h * 3);
+    for row in y..(y + h) {
+        for col in x..(x + w) {
+            let idx = (row * width + col) * 3;
+            cropped.extend_from_slice(&rgb[idx..idx + 3]);
+        }
+    }
+    (cropped, w, h)
+}
+
 /// The displayed layer of the resident window: `frame`/`layer` if present.
 /// Frames outside the window are handled by re-decoding the target frame.
 fn displayed_layer(frames: &[Vec<Vec<u8>>], frame: usize, layer: usize) -> Option<&Vec<u8>> {
@@ -322,6 +362,30 @@ mod tests {
                 "un-premultiplied green {green:?} should recover {want}"
             );
         }
+    }
+
+    #[test]
+    fn test_crop_rgb_f32_crops_and_clamps() {
+        // 2x2 linear RGB: (0,0) red, (1,0) green, (0,1) blue, (1,1) white.
+        let rgb: Vec<f32> = vec![
+            1.0, 0.0, 0.0, //
+            0.0, 1.0, 0.0, //
+            0.0, 0.0, 1.0, //
+            1.0, 1.0, 1.0,
+        ];
+        let rect = egui::Rect::from_min_size(egui::pos2(1.0, 0.0), egui::vec2(1.0, 1.0));
+        let (out, w, h) = crop_rgb_f32(&rgb, 2, 2, rect);
+        assert_eq!((w, h), (1, 1));
+        assert_eq!(out, vec![0.0, 1.0, 0.0]);
+
+        let (out, w, h) = crop_rgb_f32(
+            &rgb,
+            2,
+            2,
+            egui::Rect::from_min_size(egui::pos2(5.0, 5.0), egui::vec2(1.0, 1.0)),
+        );
+        assert_eq!((w, h), (2, 2), "an empty crop returns the input");
+        assert_eq!(out, rgb);
     }
 
     #[test]

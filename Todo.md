@@ -448,6 +448,9 @@ the escalation path if a picked crate needs a fix upstream lacks.
   Committed fixtures cover SDR and float scRGB. Limits: unsigned HDR10/PQ JXR
   is treated as SDR, the ICC profile is not applied to the canvas, and there is
   no JXR encoder.
+- 2026-12-05: **HDR selections and HLG coverage**: Save Selection As crops
+  the linear f32 source and encodes PQ JXL instead of clipping through RGBA8.
+  An HLG JXL fixture now covers the HLG-to-PQ request path.
 
 - 2026-10-25: **Fluent integration** (ws/fluent-vendor): edition 2024;
   fluent-egui 0.1.1 vendored trimmed (winui only, icon font kept — 173

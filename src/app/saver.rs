@@ -75,6 +75,42 @@ impl PhotonApp {
             return;
         };
 
+        // HDR selections crop the linear source; the RGBA8 buffer would clip
+        // the range before the encoder ever sees it.
+        if self.displayed_image.as_ref().is_some_and(|image| image.hdr) {
+            let Some(path) = self.images.get(self.current_index).cloned() else {
+                return;
+            };
+            match crate::image_loader::load_linear_f32(&path) {
+                Ok((rgb, width, height, peak)) => {
+                    let (cropped, crop_w, crop_h) = crate::app::clipboard::crop_rgb_f32(
+                        &rgb,
+                        width as usize,
+                        height as usize,
+                        selection_image_rect,
+                    );
+                    if cropped.is_empty() || crop_w == 0 || crop_h == 0 {
+                        return;
+                    }
+                    self.save_dialog_and_encode_hdr(
+                        cropped,
+                        crop_w as u32,
+                        crop_h as u32,
+                        peak,
+                        self.suggested_save_name(),
+                    );
+                }
+                Err(e) => {
+                    log::warn!("HDR selection save: cannot decode {:?}: {}", path, e);
+                    self.save_status = Some(SaveStatus {
+                        message: format!("Save failed: {e}"),
+                        expires: Instant::now() + SAVE_STATUS_DURATION,
+                    });
+                }
+            }
+            return;
+        }
+
         let (rgba, width, height) = match current_rgba(self) {
             Some(v) => v,
             None => return,
@@ -588,6 +624,45 @@ mod tests {
             encode_hdr_jxl_bytes(&rgb, 4, 4, 1000.0, None).expect("HDR fixture encode"),
         )
         .expect("write HDR fixture");
+
+        // HLG fixture: the samples are HLG signal values (the OETF applied to
+        // a 0..1 scene ramp), signalled as BT.2100 HLG. The viewer requests
+        // PQ, so jxl-oxide performs the HLG-to-PQ conversion.
+        use jxl_encoder::{
+            ColorEncoding, ImageMetadata, LosslessConfig, PixelLayout, Primaries,
+            TransferFunction,
+        };
+        let hlg: Vec<u16> = (0..4 * 4 * 3)
+            .map(|i| {
+                let linear = i as f32 / 64.0;
+                (hlg_oetf_f32(linear) * 65535.0 + 0.5) as u16
+            })
+            .collect();
+        let bytes = LosslessConfig::new()
+            .encode_request(4, 4, PixelLayout::Rgb16)
+            .with_color_encoding(ColorEncoding {
+                primaries: Primaries::Bt2100,
+                transfer_function: TransferFunction::Hlg,
+                ..ColorEncoding::srgb()
+            })
+            .with_metadata(&ImageMetadata::new().with_intensity_target(1000.0))
+            .encode(bytemuck::cast_slice(&hlg))
+            .expect("HLG fixture encode");
+        std::fs::write(dir.join("tiny_hlg.jxl"), bytes).expect("write HLG fixture");
+    }
+
+    /// HLG OETF: linear scene light 0..1 -> HLG signal 0..1.
+    #[cfg(feature = "jxl-encode")]
+    fn hlg_oetf_f32(linear: f32) -> f32 {
+        const A: f32 = 0.178_832_77;
+        const B: f32 = 0.284_668_92;
+        const C: f32 = 0.559_910_73;
+        let l = linear.clamp(0.0, 1.0);
+        if l <= 1.0 / 12.0 {
+            (3.0 * l).sqrt()
+        } else {
+            A * (12.0 * l - B).ln() + C
+        }
     }
 
     #[cfg(feature = "jxl-encode")]

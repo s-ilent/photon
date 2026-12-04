@@ -1877,6 +1877,30 @@ mod tests {
         assert_eq!(sdr.color_space, ColorSpace::Srgb);
     }
 
+    #[test]
+    fn jxl_hlg_fixture_converts_to_pq_for_the_viewer() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/tiny_hlg.jxl");
+        let viewer = load_image_for_viewer(&path, DecodeOptions::cpu())
+            .expect("JXL HLG fixture should decode for the viewer");
+        assert_eq!(viewer.format, DecodedFormat::Float16);
+        assert_eq!(viewer.color_space, ColorSpace::Pq);
+        assert_eq!(viewer.frames[0].layers[0].len(), 4 * 4 * 8);
+        let max = viewer.frames[0].layers[0]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| half::f16::from_le_bytes(*pair).to_f32())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max > 0.5,
+            "HLG should convert to a PQ code above mid-scale, got {max}"
+        );
+
+        let sdr = load_image(&path).expect("JXL HLG fixture should decode to SDR");
+        assert_eq!(sdr.format, DecodedFormat::Rgba8);
+        assert_eq!(sdr.color_space, ColorSpace::Srgb);
+    }
+
     /// A real TGA decodes: TGA carries no magic bytes, so a content-sniffing
     /// reader can never find it — the extension must select the decoder.
     #[test]

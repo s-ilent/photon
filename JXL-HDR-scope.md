@@ -338,7 +338,8 @@ linearise. The saver chooses:
 Pixel edits are the wrinkle. `app/edit.rs` and `app/image_op.rs` are RGBA8-only
 (`Rgba`, `CropRect`). v1 disables HDR editing implicitly by saving the unedited
 frame: `save_image_as` takes the HDR path before `current_rgba`, so no edit
-buffer is consulted. Save Selection As still goes through the 8-bit path.
+buffer is consulted. HDR selections crop the linear f32 source and encode PQ
+through the same path; there is no HDR pixel editing yet.
 
 ### 4.6 Metadata
 
