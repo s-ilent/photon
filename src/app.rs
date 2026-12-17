@@ -418,10 +418,13 @@ pub struct PhotonApp {
     pub(crate) is_pasted: bool,
     pub(crate) needs_fit: bool,
     pub(crate) dir_load_receiver: Option<Receiver<Vec<PathBuf>>>,
+    /// The opened folder the opt-in watcher watches; `None` for playlists.
+    /// Kept while watching is off so opting in starts watching the open folder.
+    pub(crate) watched_dir: Option<PathBuf>,
     /// Watcher-produced refreshed listings for the open directory.
     pub(crate) dir_watch_receiver: Option<Receiver<DirWatchMessage>>,
-    /// Dropping this sender stops the directory watcher thread. Replaced on
-    /// every `load_directory` so only the newest directory is watched.
+    /// Dropping this sender stops the directory watcher thread. Both channels
+    /// are present only while the opt-in `watch_folder` setting is on.
     pub(crate) dir_watch_stop: Option<Sender<()>>,
     /// Last-seen modification time of the displayed image, used by the
     /// directory watcher to decide whether the file actually changed on disk.
@@ -614,6 +617,7 @@ impl PhotonApp {
             is_pasted: false,
             needs_fit: false,
             dir_load_receiver: None,
+            watched_dir: None,
             dir_watch_receiver: None,
             dir_watch_stop: None,
             current_mtime: None,

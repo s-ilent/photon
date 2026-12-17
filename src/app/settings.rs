@@ -260,6 +260,9 @@ pub struct AppSettings {
     /// output (Roadmap §9). Default on; off saves pixels only. Other formats
     /// never carry metadata.
     pub preserve_metadata: bool,
+    /// Watch the open folder for filesystem changes and refresh the listing.
+    /// Opt-in, default off: no watcher thread runs unless enabled.
+    pub watch_folder: bool,
     pub sort_mode: SortMode,
     /// Which edge the file-list sidebar docks to.
     pub sidebar_side: Side,
@@ -353,6 +356,7 @@ impl Default for AppSettings {
             alpha_opaque: false,
             animate_images: true,
             preserve_metadata: true,
+            watch_folder: false,
             sort_mode: SortMode::default(),
             sidebar_side: Side::Left,
             sidebar_align: Side::Left,
@@ -410,6 +414,11 @@ mod tests {
     fn side_label() {
         assert_eq!(Side::Left.label(), "Left");
         assert_eq!(Side::Right.label(), "Right");
+    }
+
+    #[test]
+    fn folder_watching_is_off_by_default() {
+        assert!(!AppSettings::default().watch_folder);
     }
 
     #[test]

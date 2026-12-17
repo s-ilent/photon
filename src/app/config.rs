@@ -189,6 +189,7 @@ mod tests {
             apply_icc: false,
             animate_images: false,
             preserve_metadata: false,
+            watch_folder: true,
             window_position: crate::app::window_rules::WindowPosition::RememberLast,
             window_size: crate::app::window_rules::WindowSize::Custom,
             window_rules_apply: crate::app::window_rules::WindowRulesApply::OnEveryImage,
@@ -260,6 +261,20 @@ mod tests {
         assert!(!parsed.info_open);
         assert!(!parsed.convert_open);
         assert!(parsed.apply_icc);
+        assert!(!parsed.watch_folder);
+    }
+
+    #[test]
+    fn watch_folder_is_opt_in_and_roundtrips() {
+        assert!(!AppSettings::default().watch_folder);
+        let settings = AppSettings {
+            watch_folder: true,
+            ..AppSettings::default()
+        };
+        let text = serialize_settings(&settings);
+        assert!(text.contains("watch_folder: true"));
+        assert!(parse_config(&text).watch_folder);
+        assert!(!parse_config("(watch_folder: false)").watch_folder);
     }
 
     #[test]

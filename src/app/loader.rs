@@ -810,10 +810,28 @@ impl PhotonApp {
             let _ = tx.send(files);
         });
 
-        // Watch the directory: re-walk on debounced changes and send fresh
-        // listings. Dropping `dir_watch_stop` (replaced here) stops any
-        // previous watcher thread; the Debouncer lives in the thread, so its
-        // drop unregisters the watch on exit.
+        // Remember the open folder for the opt-in watcher. `load_directory`
+        // also accepts a file (the CLI single-path launch), where the folder
+        // is its parent. `watched_dir` is kept while watching is off so
+        // enabling it in Preferences starts watching the folder already open.
+        self.stop_dir_watch();
+        let watch_dir = if path.is_dir() {
+            path.to_path_buf()
+        } else {
+            path.parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+        };
+        if self.settings.watch_folder {
+            self.start_dir_watch(&watch_dir);
+        }
+        self.watched_dir = Some(watch_dir);
+    }
+
+    /// Start the filesystem watcher for `path`: re-walk on debounced changes
+    /// and send fresh listings. Dropping `dir_watch_stop` stops the thread; the
+    /// Debouncer lives in the thread, so its drop unregisters the watch.
+    fn start_dir_watch(&mut self, path: &Path) {
         let (watch_tx, watch_rx) = mpsc::channel::<DirWatchMessage>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         self.dir_watch_stop = Some(stop_tx);
@@ -880,6 +898,27 @@ impl PhotonApp {
         });
     }
 
+    /// Drop the watcher channels; the thread exits at its next 250 ms pass.
+    fn stop_dir_watch(&mut self) {
+        self.dir_watch_receiver = None;
+        self.dir_watch_stop = None;
+    }
+
+    /// Follow `settings.watch_folder` live: enabling it starts watching the
+    /// open folder, disabling it stops the watcher thread. `watched_dir` is
+    /// kept across the off state so the same folder resumes on opt-in.
+    pub(crate) fn sync_dir_watch(&mut self) {
+        let Some(dir) = self.watched_dir.clone() else {
+            return;
+        };
+        let watching = self.dir_watch_receiver.is_some() || self.dir_watch_stop.is_some();
+        if self.settings.watch_folder && !watching {
+            self.start_dir_watch(&dir);
+        } else if !self.settings.watch_folder && watching {
+            self.stop_dir_watch();
+        }
+    }
+
     /// Open an explicit list of files as a temporary playlist, in argument
     /// order — no walker, no sort (Roadmap §10). A playlist is an explicit
     /// list, so directory watching does not apply.
@@ -893,8 +932,8 @@ impl PhotonApp {
         self.displayed_image = None;
         self.reset_animation();
         self.dir_load_receiver = None;
-        self.dir_watch_receiver = None;
-        self.dir_watch_stop = None;
+        self.stop_dir_watch();
+        self.watched_dir = None;
 
         if files.is_empty() {
             return;
@@ -962,8 +1001,8 @@ impl PhotonApp {
     /// it — and a folder recreated at the same path stays gone-state until
     /// the user opens a folder again.
     fn apply_watch_dir_gone(&mut self, dir: PathBuf) {
-        self.dir_watch_receiver = None;
-        self.dir_watch_stop = None;
+        self.stop_dir_watch();
+        self.watched_dir = None;
         let name = dir
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -1122,28 +1161,25 @@ impl PhotonApp {
 }
 
 /// Pick the next message to process. Active loads and pastes preempt
-/// preloads. Picking anything drops pending preloads (stale folder state) —
-/// but never an Active load or paste. Pure; unit-tested.
+/// preloads and drop pending preloads (stale folder state). With only
+/// preloads queued, take the front one: the worker loop must make progress or
+/// the queue never empties and `recv` is never reached again.
 fn pick_message(pending: &mut VecDeque<WorkerMessage>) -> Option<WorkerMessage> {
-    let mut target_idx = None;
-    for (i, msg) in pending.iter().enumerate() {
-        match msg {
-            WorkerMessage::Load(request) if request.priority == Priority::Active => {
-                target_idx = Some(i);
-                break;
-            }
-            WorkerMessage::Paste { .. } => {
-                target_idx = Some(i);
-                break;
-            }
-            _ => {}
-        }
+    let urgent = pending.iter().position(|msg| match msg {
+        WorkerMessage::Load(request) => request.priority == Priority::Active,
+        WorkerMessage::Paste { .. } => true,
+        WorkerMessage::AnimationFetch { .. } => false,
+    });
+    if let Some(index) = urgent {
+        let picked = pending.remove(index)?;
+        pending.retain(
+            |msg| !matches!(msg, WorkerMessage::Load(request) if request.priority == Priority::Preload),
+        );
+        return Some(picked);
     }
-    let picked = target_idx.and_then(|index| pending.remove(index))?;
-    pending.retain(
-        |msg| !matches!(msg, WorkerMessage::Load(request) if request.priority == Priority::Preload),
-    );
-    Some(picked)
+    // No urgent work: drain the front (a preload, or an unrouted message the
+    // loop skips) so the pending queue empties and the loop blocks again.
+    pending.pop_front()
 }
 
 /// One active animation decoder. It lives on the dedicated animation worker
@@ -1710,6 +1746,104 @@ mod tests {
 
         assert_eq!(app.images.len(), 2);
         assert!(app.dir_watch_receiver.is_some());
+    }
+
+    fn load_request(path: &str, priority: Priority) -> WorkerMessage {
+        WorkerMessage::Load(LoadRequest {
+            path: PathBuf::from(path),
+            priority,
+            request_id: 1,
+        })
+    }
+
+    #[test]
+    fn pick_message_drains_preloads_without_spinning() {
+        let mut pending = VecDeque::from([
+            load_request("next.png", Priority::Preload),
+            load_request("prev.png", Priority::Preload),
+        ]);
+
+        match pick_message(&mut pending) {
+            Some(WorkerMessage::Load(request)) => {
+                assert_eq!(request.path, PathBuf::from("next.png"));
+                assert!(matches!(request.priority, Priority::Preload));
+            }
+            _ => panic!("expected the first preload"),
+        }
+        assert_eq!(pending.len(), 1, "the second preload stays queued");
+        assert!(matches!(pick_message(&mut pending), Some(WorkerMessage::Load(_))));
+        assert!(pending.is_empty(), "the worker loop can block in recv again");
+        assert!(pick_message(&mut pending).is_none());
+    }
+
+    #[test]
+    fn pick_message_prefers_active_and_drops_pending_preloads() {
+        let mut pending = VecDeque::from([
+            load_request("next.png", Priority::Preload),
+            load_request("active.png", Priority::Active),
+            load_request("prev.png", Priority::Preload),
+        ]);
+
+        match pick_message(&mut pending) {
+            Some(WorkerMessage::Load(request)) => {
+                assert_eq!(request.path, PathBuf::from("active.png"));
+            }
+            _ => panic!("expected the active load"),
+        }
+        assert!(pending.is_empty(), "preloads are stale once a target is active");
+    }
+
+    #[test]
+    fn disabling_folder_watching_stops_the_watcher() {
+        let mut app = PhotonApp::new();
+        app.watched_dir = Some(PathBuf::from("pictures"));
+        let (_tx, rx) = mpsc::channel::<DirWatchMessage>();
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        app.dir_watch_receiver = Some(rx);
+        app.dir_watch_stop = Some(stop_tx);
+
+        app.sync_dir_watch();
+
+        assert!(app.dir_watch_receiver.is_none());
+        assert!(app.dir_watch_stop.is_none());
+        assert_eq!(app.watched_dir, Some(PathBuf::from("pictures")));
+        assert!(matches!(
+            stop_rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn enabling_folder_watching_starts_watching_the_open_folder() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = PhotonApp::new();
+        app.watched_dir = Some(dir.path().to_path_buf());
+        app.settings.watch_folder = true;
+
+        app.sync_dir_watch();
+        assert!(app.dir_watch_receiver.is_some());
+        assert!(app.dir_watch_stop.is_some());
+
+        app.settings.watch_folder = false;
+        app.sync_dir_watch();
+        assert!(app.dir_watch_receiver.is_none());
+        assert!(app.dir_watch_stop.is_none());
+        assert_eq!(app.watched_dir.as_deref(), Some(dir.path()));
+    }
+
+    #[test]
+    fn single_file_launch_watches_its_parent_and_not_by_default() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("a.png");
+        std::fs::write(&file, b"x").expect("write");
+        let mut app = PhotonApp::new();
+        app.target_path = Some(file.clone());
+
+        app.load_directory(&file);
+
+        assert_eq!(app.watched_dir.as_deref(), Some(dir.path()));
+        assert!(app.dir_watch_receiver.is_none());
+        assert!(app.dir_watch_stop.is_none());
     }
 
     #[test]

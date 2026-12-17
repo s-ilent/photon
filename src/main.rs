@@ -189,6 +189,7 @@ impl eframe::App for app::PhotonApp {
         self.check_load_complete(&ctx);
         self.check_texture_sidebar(&ctx);
         self.check_dir_load_complete();
+        self.sync_dir_watch();
         self.check_dir_watch();
         // Advance the displayed animation and schedule the next frame deadline.
         self.tick_animation(&ctx);

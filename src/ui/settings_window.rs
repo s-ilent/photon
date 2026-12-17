@@ -210,6 +210,16 @@ impl app::PhotonApp {
                 crate::ui::metrics::CONTROL_COLUMN,
                 |ui| self.sidebar_align_control(ui),
             );
+            crate::ui::widgets::settings_separator(ui);
+            crate::ui::widgets::setting_row(
+                ui,
+                "Folder watching",
+                Some("Refresh when files change on disk."),
+                crate::ui::metrics::CHECKBOX_SIDE,
+                |ui| {
+                    crate::ui::widgets::checkbox(ui, &mut self.settings.watch_folder, "");
+                },
+            );
         });
         ui.add_space(crate::ui::metrics::SECTION_GAP);
         crate::ui::widgets::settings_card(ui, "Metadata", |ui| {
