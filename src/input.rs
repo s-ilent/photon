@@ -186,6 +186,12 @@ mod tests {
     }
 
     #[test]
+    fn escape_dispatches_quit() {
+        let commands = with_events(vec![key_event(egui::Key::Escape, egui::Modifiers::NONE)]);
+        assert!(commands.contains(&Command::Quit));
+    }
+
+    #[test]
     fn f11_toggles_fullscreen() {
         let commands = with_events(vec![key_event(egui::Key::F11, egui::Modifiers::NONE)]);
         assert!(commands.contains(&Command::ToggleFullscreen));

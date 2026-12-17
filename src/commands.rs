@@ -15,6 +15,7 @@ use eframe::egui;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Command {
     Open,
+    Quit,
     SaveImageAs,
     SaveSelectionAs,
     Copy,
@@ -92,7 +93,8 @@ impl Command {
             | Command::SaveSelectionAs
             | Command::OpenBatchConvert
             | Command::ImageInformation
-            | Command::ToggleSettings => MenuGroup::File,
+            | Command::ToggleSettings
+            | Command::Quit => MenuGroup::File,
             Command::UndoEdit | Command::RedoEdit | Command::Copy | Command::Paste => {
                 MenuGroup::Edit
             }
@@ -176,6 +178,7 @@ impl Command {
     pub(crate) fn all() -> &'static [Command] {
         &[
             Command::Open,
+            Command::Quit,
             Command::SaveImageAs,
             Command::SaveSelectionAs,
             Command::OpenBatchConvert,
@@ -212,6 +215,7 @@ impl Command {
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Command::Open => "Open…",
+            Command::Quit => "Quit",
             Command::SaveImageAs => "Save As…",
             Command::SaveSelectionAs => "Save Selection As…",
             Command::Copy => "Copy",
@@ -250,6 +254,7 @@ impl Command {
     pub(crate) fn cli_name(&self) -> &'static str {
         match self {
             Command::Open => "open",
+            Command::Quit => "quit",
             Command::SaveImageAs => "save-as",
             Command::SaveSelectionAs => "save-selection",
             Command::Copy => "copy",
@@ -300,10 +305,14 @@ impl Command {
 pub(crate) fn default_bindings() -> &'static [(Command, Option<egui::KeyboardShortcut>)] {
     use egui::{Key, KeyboardShortcut, Modifiers};
 
-    static BINDINGS: [(Command, Option<KeyboardShortcut>); 33] = [
+    static BINDINGS: [(Command, Option<KeyboardShortcut>); 34] = [
         (
             Command::Open,
             Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::O)),
+        ),
+        (
+            Command::Quit,
+            Some(KeyboardShortcut::new(Modifiers::NONE, Key::Escape)),
         ),
         (
             Command::SaveImageAs,
@@ -512,6 +521,7 @@ impl PhotonApp {
     pub(crate) fn run_command(&mut self, command: Command, ctx: &egui::Context) {
         match command {
             Command::Open => self.open_file(),
+            Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Command::SaveImageAs => {
                 log::debug!("Save triggered");
                 self.save_image_as();
@@ -643,6 +653,15 @@ mod tests {
             assert!(!name.is_empty(), "{command:?} has an empty cli_name");
             assert!(seen.insert(name), "duplicate cli_name {name:?}");
         }
+    }
+
+    #[test]
+    fn quit_is_bound_to_escape_by_default() {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        assert!(default_bindings().contains(&(
+            Command::Quit,
+            Some(KeyboardShortcut::new(Modifiers::NONE, Key::Escape))
+        )));
     }
 
     #[test]
